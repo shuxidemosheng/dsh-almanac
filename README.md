@@ -24,10 +24,10 @@ DeepSeek Harness（dsh）的黄历工具箱插件：**今日黄历（宜忌）�
 dsh plugin --profile <profile名> add @shuxidemosheng/dsh-almanac --registry=https://registry.npmjs.org
 
 # 方式二：git 直装
-dsh plugin --profile <profile名> add https://github.com/shuxidemosheng/dsh-tool-almanac-plus
+dsh plugin --profile <profile名> add https://github.com/shuxidemosheng/dsh-almanac
 
 # 本地开发迭代
-dsh plugin --profile headless add link:D:/AIcoding/dsh-tool-almanac-plus
+dsh plugin --profile headless add link:D:/AIcoding/dsh-almanac
 ```
 
 桌面端装完需**完全退出应用（含托盘）再启动**。`--registry` 参数很重要：走镜像源会因

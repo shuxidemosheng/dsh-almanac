@@ -14,13 +14,13 @@
     "fortune",
     "tool"
   ],
-  "homepage": "https://github.com/shuxidemosheng/dsh-tool-almanac-plus#readme",
+  "homepage": "https://github.com/shuxidemosheng/dsh-almanac#readme",
   "bugs": {
-    "url": "https://github.com/shuxidemosheng/dsh-tool-almanac-plus/issues"
+    "url": "https://github.com/shuxidemosheng/dsh-almanac/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/shuxidemosheng/dsh-tool-almanac-plus.git"
+    "url": "git+https://github.com/shuxidemosheng/dsh-almanac.git"
   },
   "version": "0.1.0",
   "license": "MIT",
