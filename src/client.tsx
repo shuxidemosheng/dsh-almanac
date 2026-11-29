@@ -1,34 +1,48 @@
 /**
- * dsh-almanac 客户端半：会话输入区的"今日宜忌"小卡片。
+ * dsh-almanac 客户端半：可拖动、可改大小的"今日宜忌"浮动卡片。
  *
- * 架构（比 todo-plus 的浮窗简单一档——宜忌数据只依赖日期、不依赖会话，
- * 所以完全不需要投影/独立 React 根）：
+ * 架构（照 todo-plus 的浮层配方——dock 槽位只放零尺寸锚点，卡片本体挂在
+ * 独立 React 根上，position:fixed 浮层）：
  *
  *   conversation.input.dock 槽位
- *     └─ AlmanacDockCard：直接渲染在输入区上方
- *        ├─ 收起态：一行胶囊（农历 + 干支日 + 宜/忌前几项 + 展开箭头）
- *        └─ 展开态：完整卡片（宜/忌全量、冲煞、吉时/凶时、节日）
+ *     └─ DockMarker：零尺寸锚点（初始定位参照）+ 会话界面活跃标记
  *
  *   conversation.session.header.actions 槽位
- *     └─ AlmanacHeaderAction：显示/隐藏卡片的开关（关掉后的手动入口）
+ *     └─ HeaderAction：卡片隐藏后的 🧧 再入口
  *
- * 数据在渲染进程本地计算：lunar-javascript（纯 JS 零依赖）直接打进 client
- * bundle，复用宿主半的 buildAlmanac 封装——客户端与工具输出永远一致，且零
- * 网络请求、零宿主往返。跨天由 60s 轮询检测日期串变化触发重算。
+ *   独立 React 根（body 下 fixed 全幅容器，pointer-events 只落在面板上）
+ *     └─ AlmanacOverlay：可拖动（标题栏按住拖）、可改大小（右下角握把）、
+ *        可最小化（只留标题条）、可关闭（× / 标题栏按钮再开）
+ *
+ * 数据在渲染进程本地计算：lunar-javascript（纯 JS 零依赖）打进 client bundle，
+ * 复用宿主半的 buildAlmanac——卡片与工具输出永远一致，零网络、零宿主往返。
+ * 跨天由 60s 轮询检测日期串变化触发重算。
  *
  * 纪律（沿用 todo-plus 的教训）：
  * - 产物是懒 CJS 工厂（平台模块表解析 react/react-dom），两者必须 external；
- * - 其余一律 inline styles，避免平台模块表之外的模块请求；
- * - 两个跨组件共享的值（偏好开关、当日黄历快照）都是"模块级 store +
- *   useSyncExternalStore"成对订阅（官方 postmortem：漏订阅 = 界面冻结）。
+ * - 其余一律 inline styles，材质走宿主 token（--dsw-*），亮暗主题自动跟随；
+ * - 所有跨组件共享值（几何/开关/当日快照）都是"模块级 store +
+ *   useSyncExternalStore"成对订阅——漏订阅 = 拖动了也不重渲染（0.5.3 同类事故）；
+ * - apply 有重入守卫：宿主重复调用 apply 不翻倍 interval/不重复挂根。
  *
  * @module dsh-almanac/client
  */
 
-import { useSyncExternalStore } from 'react'
-import type { CSSProperties, ReactNode } from 'react'
+import { useSyncExternalStore, useEffect, useRef, useState } from 'react'
+import type { CSSProperties, ReactElement, ReactNode, PointerEvent as ReactPointerEvent } from 'react'
+import { createRoot } from 'react-dom'
 import { buildAlmanac } from './lunar-core.js'
 import type { AlmanacDay } from './types.js'
+
+// @types/react-dom 只在 'react-dom/client' 子路径声明 createRoot，而平台模块表
+// 只提供 'react-dom' 主入口（运行时主入口确实导出 createRoot）。声明合并让主
+// 入口导入通过类型检查；运行时代码不变。
+declare module 'react-dom' {
+  export function createRoot(container: Element | DocumentFragment): {
+    render(node: ReactNode): void
+    unmount(): void
+  }
+}
 
 // —— 客户端 ctx 的最小本地类型 ——
 interface ClientCtx {
@@ -40,45 +54,82 @@ interface ClientCtx {
 }
 
 // —— 槽位注册条目 id ——
-const CARD_ID = 'almanac-dock-card'
+const MARKER_ID = 'almanac-dock-marker'
 const HEADER_ACTION_ID = 'almanac-header-action'
-// —— localStorage 键（记住收起/隐藏/展开偏好） ——
+const OVERLAY_HOST_ID = 'dsh-almanac-overlay'
+// —— localStorage 键（几何 + 开关偏好） ——
 const PREF_KEY = 'dsh-almanac-card-prefs'
 
-interface CardPrefs {
-  /** 用户点了 × 隐藏卡片（header action 可再打开）。 */
-  hidden: boolean
-  /** 卡片展开（false = 一行胶囊）。 */
-  expanded: boolean
+// 尺寸约束
+const MIN_W = 280
+const MIN_H = 150
+const DEF_W = 372
+const COLLAPSED_H = 34
+/** 锚定模式下的默认顶部（给应用工具栏留空间，todo-plus 实测 100px 不遮挡）。 */
+const DEFAULT_TOP = 100
+
+// —— UI 偏好与几何 store（单一快照源，localStorage 持久化） ——
+
+interface Geom {
+  /** 自由模式坐标（用户拖过即有值；null = 锚定默认模式）。 */
+  x: number | null
+  y: number | null
+  /** 面板宽度；null = 默认宽。高度仅在用户拖过握把后固定，否则自适应内容。 */
+  w: number | null
+  h: number | null
 }
 
-function loadPrefs(): CardPrefs {
+interface UiState {
+  hidden: boolean
+  /** false = 展开完整卡片；true = 只留标题条。 */
+  minimized: boolean
+  geom: Geom
+}
+
+const DEF_GEOM: Geom = { x: null, y: null, w: null, h: null }
+
+function loadState(): UiState {
   try {
     const raw = window.localStorage.getItem(PREF_KEY)
     if (raw !== null) {
-      const parsed = JSON.parse(raw) as Partial<CardPrefs>
-      return { hidden: parsed.hidden === true, expanded: parsed.expanded === true }
+      const parsed = JSON.parse(raw) as Partial<UiState>
+      const geom = (parsed.geom ?? {}) as Partial<Geom>
+      return {
+        hidden: parsed.hidden === true,
+        minimized: parsed.minimized === true,
+        geom: {
+          x: typeof geom.x === 'number' ? geom.x : null,
+          y: typeof geom.y === 'number' ? geom.y : null,
+          w: typeof geom.w === 'number' ? geom.w : null,
+          h: typeof geom.h === 'number' ? geom.h : null,
+        },
+      }
     }
   } catch { /* localStorage 不可用或损坏：用默认值 */ }
-  return { hidden: false, expanded: false }
+  return { hidden: false, minimized: false, geom: { ...DEF_GEOM } }
 }
 
-/**
- * 偏好 store：hidden/expanded 两个渲染值共用一个快照源。
- * useSyncExternalStore 纪律：getSnapshot 返回稳定引用，变化才 emit。
- */
-const prefsStore = (() => {
-  let prefs = loadPrefs()
+const uiStore = (() => {
+  let state = loadState()
   const listeners = new Set<() => void>()
+  function persist(): void {
+    try {
+      window.localStorage.setItem(PREF_KEY, JSON.stringify(state))
+    } catch { /* 持久化失败不影响当次渲染 */ }
+  }
   return {
-    getSnapshot(): CardPrefs {
-      return prefs
+    getSnapshot(): UiState {
+      return state
     },
-    setPrefs(next: Partial<CardPrefs>): void {
-      prefs = { ...prefs, ...next }
-      try {
-        window.localStorage.setItem(PREF_KEY, JSON.stringify(prefs))
-      } catch { /* 持久化失败不影响当次渲染 */ }
+    set(next: Partial<UiState>, { persist: save = false } = {}): void {
+      state = { ...state, ...next }
+      if (save) persist()
+      listeners.forEach(listener => listener())
+    },
+    /** 拖动/缩放过程中只更新几何并 emit，不写盘（pointerup 才落盘）。 */
+    setGeom(geom: Geom, save = false): void {
+      state = { ...state, geom }
+      if (save) persist()
       listeners.forEach(listener => listener())
     },
     subscribe(listener: () => void): () => void {
@@ -88,10 +139,8 @@ const prefsStore = (() => {
   }
 })()
 
-/**
- * 当日黄历快照 store：按日期串缓存 buildAlmanac 结果，跨天重算。
- * 快照是 { dateText, data } 对象或 { dateText, error }——引用稳定直到变化。
- */
+// —— 当日黄历快照 store（按日期串缓存，跨天重算） ——
+
 const almanacStore = (() => {
   interface Snapshot {
     dateText: string
@@ -118,17 +167,13 @@ const almanacStore = (() => {
 
   return {
     getSnapshot(): Snapshot {
-      // getSnapshot 要求纯函数语义：只在日期变化时重算并 emit（在 tick 里做）。
       return snapshot ?? (snapshot = recompute())
     },
-    /** 60s 轮询入口：跨天时重算并通知订阅者。 */
     tick(): void {
-      const current = snapshot ?? recompute()
-      if (snapshot === null || current.dateText !== snapshot.dateText) {
-        snapshot = recompute()
+      const probe = recompute()
+      if (snapshot === null || probe.dateText !== snapshot.dateText) {
+        snapshot = probe
         listeners.forEach(listener => listener())
-      } else if (snapshot === null) {
-        snapshot = current
       }
     },
     subscribe(listener: () => void): () => void {
@@ -138,169 +183,368 @@ const almanacStore = (() => {
   }
 })()
 
-// —— inline styles（避免平台模块表之外的模块请求）——
+// —— 会话界面活跃标记（todo-plus 模式：dock 桥卸载 = 离开会话视图，浮窗隐藏） ——
 
-const cardStyle: CSSProperties = {
-  margin: '0 12px 8px',
-  padding: '8px 12px',
-  borderRadius: 10,
-  background: 'rgba(30, 32, 36, 0.92)',
-  border: '1px solid rgba(255,255,255,0.09)',
-  color: '#e6e4e0',
-  fontSize: 12,
-  lineHeight: 1.6,
-  userSelect: 'none',
+let conversationActive = false
+
+function setConversationActive(active: boolean): void {
+  if (conversationActive === active) return
+  conversationActive = active
+  // 活跃标记不属于任何 store，借 uiStore 的订阅广播一次重渲染。
+  uiStore.set({}, { persist: false })
 }
 
-const pillStyle: CSSProperties = {
-  ...cardStyle,
-  padding: '5px 12px',
+// —— inline styles（材质走宿主 token，亮暗主题自动跟随） ——
+
+const panelBaseStyle: CSSProperties = {
+  pointerEvents: 'auto',
+  background: 'var(--dsw-menu-surface-fill, rgba(67, 69, 74, 0.45))',
+  backdropFilter: 'blur(40px) saturate(1.5)',
+  WebkitBackdropFilter: 'blur(40px) saturate(1.5)',
+  boxShadow: '0 0 0 0.5px var(--dsw-alias-border-l3, rgba(255,255,255,0.16)), 0 3px 8px rgba(0,0,0,0.04), 0 0 20px rgba(0,0,0,0.05)',
+  borderRadius: 'var(--dsw-radius-lg, 16px)',
+  color: 'var(--dsw-alias-label-primary, #e6e6e6)',
+  overflow: 'hidden',
+}
+
+const headerBarStyle: CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   gap: 8,
-  cursor: 'pointer',
+  padding: '7px 10px 7px 12px',
+  cursor: 'move',
+  userSelect: 'none',
+  touchAction: 'none',
+}
+
+const titleStyle: CSSProperties = {
+  fontSize: 12,
+  fontWeight: 600,
+  color: 'var(--dsw-alias-label-primary, #e6e6e6)',
   whiteSpace: 'nowrap',
   overflow: 'hidden',
 }
 
-const rowLabelStyle: CSSProperties = { flexShrink: 0, color: '#9a9a92', marginRight: 6 }
-const yiColor = '#8fbf8f'
-const jiColor = '#df8f8f'
-const closeBtnStyle: CSSProperties = {
-  marginLeft: 'auto',
+const iconBtnStyle: CSSProperties = {
   flexShrink: 0,
   border: 'none',
   background: 'transparent',
-  color: '#8a8a84',
+  color: 'var(--dsw-alias-label-secondary, #9a9a92)',
   cursor: 'pointer',
   fontSize: 12,
-  padding: '0 2px',
+  padding: '0 4px',
+  lineHeight: 1,
+}
+
+const bodyStyle: CSSProperties = {
+  padding: '2px 14px 10px',
+  fontSize: 12,
+  lineHeight: 1.65,
+}
+
+const rowLabelStyle: CSSProperties = { flexShrink: 0, color: 'var(--dsw-alias-label-secondary, #9a9a92)', marginRight: 6 }
+const yiColor = 'var(--dsw-alias-success, #8fbf8f)'
+const jiColor = 'var(--dsw-alias-danger, #df8f8f)'
+
+const gripStyle: CSSProperties = {
+  position: 'absolute',
+  right: 0,
+  bottom: 0,
+  width: 18,
+  height: 18,
+  cursor: 'nwse-resize',
+  touchAction: 'none',
 }
 
 /** 宜/忌列表压缩成前 n 项 + "等"。 */
 function shortList(items: readonly string[], max: number): string {
-  const valid = items.filter(item => item !== '无' && item !== '馀事勿取' && item !== '诸事不宜' && item !== '无')
-  if (valid.length === 0 || valid[0] === '诸事不宜') return valid.length > 0 ? valid[0] : '无'
+  const valid = items.filter(item => item !== '无' && item !== '馀事勿取' && item !== '诸事不宜')
+  if (valid.length === 0) return '无'
+  if (valid[0] === '诸事不宜') return valid[0]
   const head = valid.slice(0, max).join(' ')
   return valid.length > max ? `${head} 等` : head
 }
 
-/** 吉时串：黄道且吉的时辰，如 "辰(07:00) 巳(09:00)"。 */
+/** 吉时串：天神吉的时辰，如 "寅(03:00) 巳(09:00)"。 */
 function luckyHoursText(almanac: AlmanacDay): string {
   const lucky = almanac.times.filter(slot => slot.tianShenLuck === '吉')
   return lucky.map(slot => `${slot.name}(${slot.start})`).join(' ') || '无'
 }
 
-// —— 组件 ——
-
-/** 展开态卡片。 */
+/** 卡片正文（展开态）。 */
 function AlmanacCardBody({ almanac }: { almanac: AlmanacDay }): ReactNode {
   return (
     <div>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
         <strong style={{ fontSize: 13 }}>{almanac.date} {almanac.weekday}</strong>
-        <span style={{ color: '#c9c5bd' }}>{almanac.lunarText}</span>
+        <span style={{ color: 'var(--dsw-alias-label-secondary, #c9c5bd)' }}>{almanac.lunarText}</span>
       </div>
-      <div style={{ color: '#b5b1a9' }}>
+      <div style={{ color: 'var(--dsw-alias-label-secondary, #b5b1a9)' }}>
         {almanac.ganzhi.year}年 {almanac.ganzhi.month}月 {almanac.ganzhi.day}日 · {almanac.tianShenType}（{almanac.tianShen}，{almanac.tianShenLuck}）· 值{almanac.zhiXing}日
         {almanac.jieQi !== '' ? ` · ${almanac.jieQi}` : ''}
       </div>
       <div><span style={rowLabelStyle}>宜</span><span style={{ color: yiColor }}>{almanac.yi.join('、')}</span></div>
       <div><span style={rowLabelStyle}>忌</span><span style={{ color: jiColor }}>{almanac.ji.join('、')}</span></div>
-      <div style={{ color: '#b5b1a9' }}>
+      <div style={{ color: 'var(--dsw-alias-label-secondary, #b5b1a9)' }}>
         冲{almanac.chongSha.zodiac}煞{almanac.chongSha.sha} · 吉时 {luckyHoursText(almanac)}
         {almanac.festivals.length > 0 || almanac.otherFestivals.length > 0
           ? ` · ${[...almanac.festivals, ...almanac.otherFestivals].join('、')}`
           : ''}
       </div>
-      <div style={{ color: '#7a7a74', fontSize: 11 }}>{almanac.disclaimer}</div>
+      <div style={{ color: 'var(--dsw-alias-label-tertiary, #7a7a74)', fontSize: 11 }}>{almanac.disclaimer}</div>
     </div>
   )
 }
 
-/** dock 槽位组件：收起态一行胶囊 / 展开态完整卡片，× 隐藏。 */
-function AlmanacDockCard(): ReactNode {
-  const prefs = useSyncExternalStore(prefsStore.subscribe, prefsStore.getSnapshot)
-  const almanac = useSyncExternalStore(almanacStore.subscribe, almanacStore.getSnapshot)
+// —— 拖动 / 缩放状态（模块级，pointer capture 期间跨事件保持上下文） ——
 
-  if (prefs.hidden) return null
-  if (almanac.data === null) {
-    // 当日计算失败：给一行静默的占位（不抛错、不撑破布局）。
+const dragState: {
+  mode: 'idle' | 'drag' | 'resize'
+  startX: number
+  startY: number
+  baseX: number
+  baseY: number
+  baseW: number
+  baseH: number
+} = { mode: 'idle', startX: 0, startY: 0, baseX: 0, baseY: 0, baseW: 0, baseH: 0 }
+
+/** 把坐标钳进视口：至少保留 60px 宽 / 36px 高在可视区内。 */
+function clampPos(x: number, y: number, w: number, h: number): { x: number; y: number } {
+  const maxX = window.innerWidth - Math.min(w, 60)
+  const maxY = window.innerHeight - Math.min(h, 36)
+  return {
+    x: Math.max(-(w - 60), Math.min(x, maxX)),
+    y: Math.max(0, Math.min(y, maxY)),
+  }
+}
+
+// —— 浮层面板 ——
+
+function AlmanacPanel(): ReactElement {
+  const state = useSyncExternalStore(uiStore.subscribe, uiStore.getSnapshot)
+  const snap = useSyncExternalStore(almanacStore.subscribe, almanacStore.getSnapshot)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  // 窗口尺寸变化时锚定位置会变，强制重算一次
+  const [, resizeTick] = useState(0)
+  useEffect(() => {
+    const onResize = (): void => resizeTick(n => n + 1)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  const minimized = state.minimized
+  const width = state.geom.w ?? DEF_W
+  const height = state.geom.h
+
+  // 定位两种模式：自由模式（拖过，钳制进视口）优先；锚定模式贴对话内容列右缘
+  // （从 dock 锚点向上找第一个 ≥500px 宽的祖先，即对话列），缺失时回退窗口右缘。
+  let x: number
+  let y: number
+  if (state.geom.x !== null && state.geom.y !== null) {
+    const clamped = clampPos(state.geom.x, state.geom.y, width, height ?? (minimized ? COLLAPSED_H : 220))
+    x = clamped.x
+    y = clamped.y
+  } else {
+    let anchorRight = NaN
+    let el: HTMLElement | null = document.getElementById(MARKER_ID)
+    while (el !== null && el !== document.body) {
+      const rect = el.getBoundingClientRect()
+      if (rect.width >= 500) {
+        anchorRight = rect.right
+        break
+      }
+      el = el.parentElement
+    }
+    x = Number.isFinite(anchorRight)
+      ? Math.max(12, Math.min(anchorRight - width, window.innerWidth - width - 12))
+      : window.innerWidth - width - 20
+    y = DEFAULT_TOP
+  }
+
+  // —— 拖动（标题栏） ——
+  const onHeaderPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.button !== 0) return
+    const panel = panelRef.current
+    if (panel === null) return
+    const rect = panel.getBoundingClientRect()
+    dragState.mode = 'drag'
+    dragState.startX = event.clientX
+    dragState.startY = event.clientY
+    dragState.baseX = rect.left
+    dragState.baseY = rect.top
+    event.currentTarget.setPointerCapture(event.pointerId)
+    event.preventDefault()
+  }
+  const onHeaderPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (dragState.mode !== 'drag') return
+    const next = clampPos(
+      dragState.baseX + (event.clientX - dragState.startX),
+      dragState.baseY + (event.clientY - dragState.startY),
+      width,
+      height ?? (minimized ? COLLAPSED_H : 220),
+    )
+    uiStore.setGeom({ ...uiStore.getSnapshot().geom, x: next.x, y: next.y })
+  }
+  const onHeaderPointerUp = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (dragState.mode !== 'drag') return
+    dragState.mode = 'idle'
+    event.currentTarget.releasePointerCapture(event.pointerId)
+    uiStore.setGeom({ ...uiStore.getSnapshot().geom }, true) // 拖完落盘
+  }
+
+  // —— 缩放（右下角握把） ——
+  const onGripPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.button !== 0 || minimized) return
+    const panel = panelRef.current
+    if (panel === null) return
+    const rect = panel.getBoundingClientRect()
+    dragState.mode = 'resize'
+    dragState.startX = event.clientX
+    dragState.startY = event.clientY
+    dragState.baseW = rect.width
+    dragState.baseH = rect.height
+    event.currentTarget.setPointerCapture(event.pointerId)
+    event.preventDefault()
+  }
+  const onGripPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (dragState.mode !== 'resize') return
+    const nextW = Math.max(MIN_W, Math.min(dragState.baseW + (event.clientX - dragState.startX), window.innerWidth - 24))
+    const nextH = Math.max(MIN_H, Math.min(dragState.baseH + (event.clientY - dragState.startY), window.innerHeight - 40))
+    uiStore.setGeom({ ...uiStore.getSnapshot().geom, w: nextW, h: nextH })
+  }
+  const onGripPointerUp = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (dragState.mode !== 'resize') return
+    dragState.mode = 'idle'
+    event.currentTarget.releasePointerCapture(event.pointerId)
+    uiStore.setGeom({ ...uiStore.getSnapshot().geom }, true) // 缩完落盘
+  }
+
+  // 数据异常兜底：当天计算失败给一条窄提示（面板仍可拖动/关闭）。
+  if (snap.data === null) {
     return (
-      <div style={pillStyle} title={almanac.error ?? ''}>
-        <span style={{ color: '#9a9a92' }}>🧧 黄历暂不可用</span>
+      <div ref={panelRef} style={{ ...panelBaseStyle, position: 'absolute', left: x, top: y, width: Math.max(width, 200) }}>
+        <div style={headerBarStyle} onPointerDown={onHeaderPointerDown} onPointerMove={onHeaderPointerMove} onPointerUp={onHeaderPointerUp}>
+          <span style={titleStyle}>🧧 黄历暂不可用</span>
+          <button style={iconBtnStyle} onClick={() => uiStore.set({ hidden: true }, { persist: true })} title="隐藏">×</button>
+        </div>
       </div>
     )
   }
 
-  // 只用 stopPropagation 一个能力：结构化参数与 React 的 MouseEventHandler 天然兼容。
-  const toggleExpand = (event: { stopPropagation(): void }): void => {
-    event.stopPropagation()
-    prefsStore.setPrefs({ expanded: !prefs.expanded })
-  }
-  const hide = (event: { stopPropagation(): void }): void => {
-    event.stopPropagation()
-    prefsStore.setPrefs({ hidden: true })
-  }
-
-  if (!prefs.expanded) {
-    return (
-      <div style={pillStyle} onClick={toggleExpand} title="点击展开今日黄历">
-        <span>🧧 {almanac.data.lunarText.replace(/^[^(]*\(/, '').replace(/\)/, '')} {almanac.data.ganzhi.day}日</span>
-        <span style={{ color: yiColor }}>宜 {shortList(almanac.data.yi, 3)}</span>
-        <span style={{ color: jiColor }}>忌 {shortList(almanac.data.ji, 3)}</span>
-        <button style={closeBtnStyle} onClick={hide} title="隐藏（会话标题栏 🧧 可再打开）">×</button>
-      </div>
-    )
+  const panelStyle: CSSProperties = {
+    ...panelBaseStyle,
+    position: 'absolute',
+    left: x,
+    top: y,
+    width,
+    ...(height !== null && !minimized ? { height } : {}),
   }
 
   return (
-    <div style={cardStyle}>
-      <div style={{ display: 'flex', alignItems: 'flex-start' }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <AlmanacCardBody almanac={almanac.data} />
-        </div>
-        <button style={{ ...closeBtnStyle, marginLeft: 8 }} onClick={toggleExpand} title="收起">▾</button>
-        <button style={closeBtnStyle} onClick={hide} title="隐藏（会话标题栏 🧧 可再打开）">×</button>
+    <div ref={panelRef} style={panelStyle}>
+      {/* 标题栏：拖动把手 + 最小化/关闭 */}
+      <div style={headerBarStyle} onPointerDown={onHeaderPointerDown} onPointerMove={onHeaderPointerMove} onPointerUp={onHeaderPointerUp}>
+        <span style={titleStyle}>🧧 今日黄历 · {snap.data.lunarText.replace(/^[^(]*\(/, '').replace(/\)/, '')}</span>
+        <span style={{ flex: 1 }} />
+        <button
+          style={iconBtnStyle}
+          title={minimized ? '展开卡片' : '最小化为标题条'}
+          onClick={(event) => {
+            event.stopPropagation()
+            uiStore.set({ minimized: !minimized }, { persist: true })
+          }}
+        >{minimized ? '▸' : '▾'}</button>
+        <button
+          style={iconBtnStyle}
+          title="隐藏（会话标题栏 🧧 可再打开）"
+          onClick={(event) => {
+            event.stopPropagation()
+            uiStore.set({ hidden: true }, { persist: true })
+          }}
+        >×</button>
       </div>
+      {/* 正文：最小化时只留标题条；展开时卡片正文 + 右下角缩放握把 */}
+      {!minimized && (
+        <div style={{ ...bodyStyle, ...(height !== null ? { height: height - COLLAPSED_H, overflowY: 'auto' } : {}) }}>
+          <AlmanacCardBody almanac={snap.data} />
+        </div>
+      )}
+      {!minimized && (
+        <div style={gripStyle} onPointerDown={onGripPointerDown} onPointerMove={onGripPointerMove} onPointerUp={onGripPointerUp} />
+      )}
     </div>
   )
 }
 
-/** 会话标题栏按钮：卡片隐藏后的再入口。 */
-function AlmanacHeaderAction(): ReactNode {
-  const prefs = useSyncExternalStore(prefsStore.subscribe, prefsStore.getSnapshot)
-  if (!prefs.hidden) return null
+// —— 浮层容器（独立 React 根，与槽位渲染树完全分离） ——
+
+function AlmanacOverlay(): ReactElement | null {
+  const state = useSyncExternalStore(uiStore.subscribe, uiStore.getSnapshot)
+  // 只在会话界面显示：dock 桥卸载（去了插件页等）时 conversationActive=false
+  if (state.hidden || !conversationActive) return null
+  return <AlmanacPanel />
+}
+
+let overlayMounted = false
+
+function ensureOverlayRoot(): void {
+  if (overlayMounted || typeof document === 'undefined') return
+  const host = document.createElement('div')
+  host.id = OVERLAY_HOST_ID
+  // 容器不拦截任何事件；只有面板本体（pointerEvents:auto）可交互
+  host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:9999;'
+  document.body.appendChild(host)
+  createRoot(host).render(<AlmanacOverlay />)
+  overlayMounted = true
+}
+
+// —— dock 槽位：零尺寸锚点 + 会话活跃标记 ——
+
+function DockMarker(): ReactElement {
+  useEffect(() => {
+    setConversationActive(true)
+    return () => { setConversationActive(false) }
+  }, [])
+  // 零尺寸标记：浮窗初始定位用它向上找对话内容列（≥500px 宽的祖先）。
+  return <span id={MARKER_ID} aria-hidden style={{ position: 'absolute', width: 0, height: 0 }} />
+}
+
+/** 会话标题栏的 🧧 按钮：卡片被隐藏后的再入口。 */
+function HeaderAction(): ReactElement | null {
+  const state = useSyncExternalStore(uiStore.subscribe, uiStore.getSnapshot)
+  if (!state.hidden) return null
   return (
     <button
+      type="button"
+      title="今日黄历"
+      aria-label="今日黄历"
+      onClick={() => uiStore.set({ hidden: false }, { persist: true })}
       style={{
-        border: 'none', background: 'transparent', cursor: 'pointer',
-        fontSize: 13, color: '#c9c5bd', padding: '0 6px',
+        display: 'inline-flex', alignItems: 'center', gap: 4,
+        fontSize: 12, padding: '3px 9px', borderRadius: 'var(--dsw-radius-sm, 8px)',
+        border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))', background: 'transparent',
+        color: 'var(--dsw-alias-label-primary, #e6e6e6)', cursor: 'pointer',
       }}
-      onClick={() => prefsStore.setPrefs({ hidden: false })}
-      title="显示今日黄历卡片"
-    >🧧</button>
+    >🧧 黄历</button>
   )
 }
 
-/** 浮窗 React 根其实不需要——卡片直接渲染在槽位里；只挂标题栏按钮吗？也不必：
- * 两个槽位组件都在宿主的槽位渲染树里活，直接注册即可。 */
-function registerSlots(ctx: ClientCtx): void {
+// —— 客户端入口 ——
+
+let applied = false
+
+export function apply(ctx: ClientCtx): void {
+  // 重入守卫：宿主重复调用 apply（禁用后重新启用等）不翻倍 interval、不重复挂根。
+  if (applied) return
+  applied = true
+  ensureOverlayRoot()
+
   ctx.slots.inject('conversation.input.dock', () => {
-    ctx.slots.register({ name: 'conversation.input.dock', id: CARD_ID, order: 45 }, AlmanacDockCard)
+    ctx.slots.register({ name: 'conversation.input.dock', id: MARKER_ID, order: 45 }, DockMarker)
   })
   ctx.slots.inject('conversation.session.header.actions', () => {
-    ctx.slots.register({ name: 'conversation.session.header.actions', id: HEADER_ACTION_ID, order: 45 }, AlmanacHeaderAction)
+    ctx.slots.register({ name: 'conversation.session.header.actions', id: HEADER_ACTION_ID, order: 45 }, HeaderAction)
   })
-}
-
-let slotsRegistered = false
-
-/** 客户端入口（平台经 dsh.client 声明加载本 bundle）。 */
-export function apply(ctx: ClientCtx): void {
-  if (slotsRegistered) return
-  slotsRegistered = true
-  registerSlots(ctx)
   // 跨天检测：60s 轮询一次日期串，变了就重算当日黄历并广播。
   window.setInterval(() => { almanacStore.tick() }, 60_000)
 }
