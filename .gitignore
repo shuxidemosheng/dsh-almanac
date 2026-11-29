@@ -5,3 +5,4 @@ node_modules/
 scripts/e2e/out/
 .mimosa/
 assets/
+HANDOFF.md
