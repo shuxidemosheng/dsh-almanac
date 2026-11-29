@@ -36,6 +36,10 @@
       "types": "./lib/skill-entry.d.ts",
       "default": "./lib/skill-entry.js"
     },
+    "./client": {
+      "types": "./lib/client.d.ts",
+      "default": "./lib/client.js"
+    },
     "./skill/locale/*.json": "./locale-skill/*.json",
     "./skill/icon": "./icon.svg",
     "./locale/*.json": "./locale/*.json",
@@ -63,10 +67,17 @@
     "manifestVersion": 1,
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "client-ui-slots",
+        "client-ui-conversation"
+      ]
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && esbuild src/index.ts --bundle --format=esm --platform=node --target=node24 --outfile=lib/index.js --legal-comments=none --packages=external && esbuild src/skill-entry.ts --bundle --format=esm --platform=node --target=node24 --outfile=lib/skill-entry.js --legal-comments=none --packages=external",
+    "build": "tsc -p tsconfig.json && esbuild src/index.ts --bundle --format=esm --platform=node --target=node24 --outfile=lib/index.js --legal-comments=none --packages=external && esbuild src/skill-entry.ts --bundle --format=esm --platform=node --target=node24 --outfile=lib/skill-entry.js --legal-comments=none --packages=external && esbuild src/client.tsx --bundle --format=cjs --platform=browser --target=chrome120 --outfile=lib/client.js --external:react --external:react/jsx-runtime --external:react-dom --legal-comments=none --banner:js=\"window.__ModuleLoader__.load({ id: \\\"@shuxidemosheng/dsh-almanac\\\", factory: (require) => { var module = { exports: {} }; var exports = module.exports;\" --footer:js=\"return module.exports; } });\"",
     "test": "npm run build && node --test tests/almanac.test.mjs",
     "prepublishOnly": "npm run build"
   },
@@ -83,6 +94,8 @@
     "@deepseek-ai/dsh-skill": "0.2.1-rc.2",
     "@deepseek-ai/dsh-tools": "0.2.1-rc.2",
     "@types/node": "^24.0.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",
     "opencc-js": "^1.4.2",
     "opentype.js": "^2.0.0",
