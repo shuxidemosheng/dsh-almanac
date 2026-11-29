@@ -72,6 +72,12 @@ node scripts/e2e-headless.mjs   # 真实宿主 e2e（见下）
 - `data/guanyin-100.json`：100 签签文（编号/签题/等级/签诗/浅释/象辞/分项断语），构建期由
   `scripts/build-fortune-data.mjs` 从 [yumi966/guanyin-lingqian](https://github.com/yumi966/guanyin-lingqian)
   （MIT）提取并繁转简（opencc-js）。原文为民间流传电子文本，不同庙宇版本存在差异，原样采用、不擅自补写。
+- `icon.svg`：插件卡片图标（白底红「吉」）。字形由 `scripts/build-icon.mjs` 从华文行楷字体转成
+  矢量路径嵌入——SVG 以图片渲染时加载不了外部字体，转路径才能保证毛笔字效果不依赖系统字体。
+  重新生成：`node scripts/build-icon.mjs "C:/Windows/Fonts/STXINGKA.TTF" icon.svg`（需 devDependency `opentype.js`）。
+- `locale/`：插件页显示名与描述的本地化（宿主 readPluginMeta 机制，`locale/en.json` 为锚点，
+  `zh.json` 提供中文标题「黄历·八字 (dsh-almanac)」）；`locale-skill/` 服务于 skill 子路径组件行
+  （经 exports `./skill/locale/*.json` 暴露）。
 - `scripts/probe-lunar.mjs`：lunar-javascript API 探测（开发期核对字段名用）。
 - `scripts/e2e-headless.mjs`：真实 dsh 运行时 e2e（四场景断言 + 证据落盘）。注意：dsh 0.2.2 起
   headless 一次性任务改用 launch-time credentials，官方账号通道需桌面端在线；历史网关通道需
