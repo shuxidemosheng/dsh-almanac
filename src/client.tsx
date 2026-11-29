@@ -31,7 +31,11 @@
 import { useSyncExternalStore, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactElement, ReactNode, PointerEvent as ReactPointerEvent } from 'react'
 import { createRoot } from 'react-dom'
-import { buildAlmanac } from './lunar-core.js'
+import { buildAlmanac, ZODIAC_LIST } from './lunar-core.js'
+import { dailyFortune } from './fortune-daily.js'
+import { applyCheckIn, effectiveStreak, loadCheckIn, milestoneFor } from './checkin-core.js'
+import type { CheckInState } from './checkin-core.js'
+import { dailyQuote } from './quotes.js'
 import type { AlmanacDay } from './types.js'
 
 // @types/react-dom 只在 'react-dom/client' 子路径声明 createRoot，而平台模块表
@@ -141,6 +145,13 @@ const uiStore = (() => {
 
 // —— 当日黄历快照 store（按日期串缓存，跨天重算） ——
 
+/** 本机时区的今天（YYYY-MM-DD）。 */
+function todayYmd(): string {
+  const now = new Date()
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
 const almanacStore = (() => {
   interface Snapshot {
     dateText: string
@@ -150,14 +161,8 @@ const almanacStore = (() => {
   let snapshot: Snapshot | null = null
   const listeners = new Set<() => void>()
 
-  function todayText(): string {
-    const now = new Date()
-    const pad = (n: number): string => String(n).padStart(2, '0')
-    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
-  }
-
   function recompute(): Snapshot {
-    const dateText = todayText()
+    const dateText = todayYmd()
     try {
       return { dateText, data: buildAlmanac(undefined), error: null }
     } catch (error) {
@@ -179,6 +184,52 @@ const almanacStore = (() => {
     subscribe(listener: () => void): () => void {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
+    },
+  }
+})()
+
+// —— 打卡 store（0.4.0）：状态存 localStorage，纯逻辑在 checkin-core，成对订阅纪律同上 ——
+
+const CHECKIN_KEY = 'dsh-almanac-checkin'
+
+function readLocalRaw(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+const checkinStore = (() => {
+  let state: CheckInState = loadCheckIn(readLocalRaw(CHECKIN_KEY))
+  const listeners = new Set<() => void>()
+  function persist(): void {
+    try {
+      window.localStorage.setItem(CHECKIN_KEY, JSON.stringify(state))
+    } catch { /* 落盘失败不影响当次渲染，同 uiStore 口径 */ }
+  }
+  return {
+    getSnapshot(): CheckInState {
+      return state
+    },
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    /** 打今天卡：同日幂等（applyCheckIn 返回同一引用时不广播）。 */
+    checkIn(today: string): void {
+      const next = applyCheckIn(state, today)
+      if (next === state) return
+      state = next
+      persist()
+      listeners.forEach(listener => listener())
+    },
+    /** 设置/清除生肖联动（undefined = 清除）。 */
+    setZodiac(zodiac: string | undefined): void {
+      state = { ...state, ...(zodiac !== undefined ? { zodiac } : {}) }
+      if (zodiac === undefined) delete (state as { zodiac?: string }).zodiac
+      persist()
+      listeners.forEach(listener => listener())
     },
   }
 })()
@@ -467,14 +518,140 @@ function AlmanacPanel(): ReactElement {
           }}
         >×</button>
       </div>
-      {/* 正文：最小化时只留标题条；展开时卡片正文 + 右下角缩放握把 */}
+      {/* 正文：最小化时只留标题条；展开时卡片正文 + 打卡区（同在滚动区内，
+          卡片被用户缩矮时打卡区随正文滚动可达，不会被 overflow:hidden 裁掉） */}
       {!minimized && (
         <div style={{ ...bodyStyle, ...(height !== null ? { height: height - COLLAPSED_H, overflowY: 'auto' } : {}) }}>
           <AlmanacCardBody almanac={snap.data} />
+          <CheckInSection almanac={snap.data} />
         </div>
       )}
       {!minimized && (
         <div style={gripStyle} onPointerDown={onGripPointerDown} onPointerMove={onGripPointerMove} onPointerUp={onGripPointerUp} />
+      )}
+    </div>
+  )
+}
+
+// —— 每日打卡（0.4.0）：点击翻开今日运势 + 连续计数 + 每日一句古语 ——
+
+const checkinBtnStyle: CSSProperties = {
+  border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))',
+  background: 'transparent',
+  color: 'var(--dsw-alias-label-primary, #e6e6e6)',
+  borderRadius: 'var(--dsw-radius-sm, 8px)',
+  padding: '4px 20px',
+  fontSize: 12,
+  cursor: 'pointer',
+}
+
+const checkinBtnDoneStyle: CSSProperties = {
+  ...checkinBtnStyle,
+  opacity: 0.55,
+  cursor: 'default',
+}
+
+const checkinChipStyle: CSSProperties = {
+  border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))',
+  background: 'transparent',
+  color: 'var(--dsw-alias-label-secondary, #9a9a92)',
+  borderRadius: 'var(--dsw-radius-sm, 8px)',
+  padding: '1px 8px',
+  fontSize: 11,
+  cursor: 'pointer',
+  lineHeight: 1.6,
+}
+
+const revealStyle: CSSProperties = {
+  marginTop: 8,
+  padding: '10px 10px 9px',
+  borderRadius: 'var(--dsw-radius-sm, 8px)',
+  background: 'var(--dsw-alias-fill-primary, rgba(128,128,128,0.08))',
+  textAlign: 'center',
+}
+
+const revealSecondaryStyle: CSSProperties = {
+  fontSize: 11,
+  color: 'var(--dsw-alias-label-secondary, #9a9a92)',
+}
+
+/** 打卡区：未打卡显示按钮，打卡后翻开运势面（与 fortune_draw daily 同一份实现）。 */
+function CheckInSection({ almanac }: { almanac: AlmanacDay }): ReactElement {
+  const state = useSyncExternalStore(checkinStore.subscribe, checkinStore.getSnapshot)
+  const [editingZodiac, setEditingZodiac] = useState(false)
+  const dateStr = almanac.date
+  const checked = state.lastCheckIn === dateStr
+
+  // 面板未展开（未打卡）不算运势，避免每次渲染都白算一遍完整黄历。
+  const fortune = checked ? dailyFortune(undefined, state.zodiac) : null
+  const milestone = checked ? milestoneFor(state.streak) : undefined
+  const quote = dailyQuote(dateStr)
+  // 设了生肖时 advice[0] 是冲煞/无冲提示行（fortune-daily 保证生成）。
+  const clashLine = fortune !== null && state.zodiac !== undefined ? (fortune.advice[0] ?? '') : ''
+
+  return (
+    <div style={{ borderTop: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.16))', marginTop: 2, paddingTop: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <button
+          style={checked ? checkinBtnDoneStyle : checkinBtnStyle}
+          title={checked ? '今天已经打过卡了' : '翻开今日运势'}
+          onClick={() => { if (!checked) checkinStore.checkIn(dateStr) }}
+        >{checked ? '今日已打卡 ✓' : '打 卡'}</button>
+        <span style={{ flex: 1 }} />
+        {effectiveStreak(state, todayYmd()) > 0 && (
+          <span style={revealSecondaryStyle}>已连续 {effectiveStreak(state, todayYmd())} 天</span>
+        )}
+      </div>
+      {checked && fortune !== null && (
+        <div style={revealStyle}>
+          <div style={{
+            fontSize: 26,
+            fontWeight: 700,
+            letterSpacing: 6,
+            color: fortune.score >= 4 ? yiColor : fortune.score <= 2 ? jiColor : 'var(--dsw-alias-label-primary, #e6e6e6)',
+          }}>§ {fortune.rating} §</div>
+          <div style={revealSecondaryStyle}>{fortune.stars} {fortune.score}/5 · 黄历因子 + 确定性评分</div>
+          {clashLine !== '' && (
+            <div style={{ marginTop: 4, fontSize: 11, color: fortune.score <= 2 ? jiColor : 'var(--dsw-alias-label-secondary, #9a9a92)' }}>{clashLine}</div>
+          )}
+          <div style={{ marginTop: 6, fontSize: 12 }}>
+            <span style={{ color: yiColor }}>宜</span> {shortList(almanac.yi, 3)}
+            {'　'}<span style={{ color: jiColor }}>忌</span> {shortList(almanac.ji, 3)}
+          </div>
+          <div style={{ marginTop: 2, ...revealSecondaryStyle }}>吉时 {luckyHoursText(almanac)}</div>
+          {milestone !== undefined && (
+            <div style={{ marginTop: 6, fontSize: 12, color: 'var(--dsw-alias-warning, #d9b96c)' }}>
+              {milestone.label} ·「{milestone.quote}」（{milestone.source}）
+            </div>
+          )}
+          <div style={{ marginTop: 6, ...revealSecondaryStyle }}>「{quote.text}」—— {quote.source}</div>
+          <div style={{ marginTop: 6, ...revealSecondaryStyle }}>
+            已连续打卡 {state.streak} 天（最长 {state.bestStreak} 天）· 记录在本机
+          </div>
+          {state.zodiac !== undefined && !editingZodiac && (
+            <div style={{ marginTop: 4 }}>
+              <button style={checkinChipStyle} onClick={() => setEditingZodiac(true)}>生肖联动：属{state.zodiac}（更改）</button>
+            </div>
+          )}
+          {(state.zodiac === undefined || editingZodiac) && (
+            <div style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 4, justifyContent: 'center', alignItems: 'center' }}>
+              <span style={revealSecondaryStyle}>生肖联动（冲煞提示，记在本机）：</span>
+              {ZODIAC_LIST.map(zodiac => (
+                <button
+                  key={zodiac}
+                  style={{ ...checkinChipStyle, ...(state.zodiac === zodiac ? { color: yiColor, borderColor: yiColor } : {}) }}
+                  onClick={() => { checkinStore.setZodiac(zodiac); setEditingZodiac(false) }}
+                >{zodiac}</button>
+              ))}
+              {editingZodiac && state.zodiac !== undefined && (
+                <button
+                  style={checkinChipStyle}
+                  onClick={() => { checkinStore.setZodiac(undefined); setEditingZodiac(false) }}
+                >不联动</button>
+              )}
+            </div>
+          )}
+        </div>
       )}
     </div>
   )

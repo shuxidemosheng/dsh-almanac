@@ -6,6 +6,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildAlmanac, buildBazi, pickDays, resolveEvent, ZODIAC_LIST } from '../lib/lunar-core.js'
 import { fortuneDraw } from '../lib/fortune.js'
+import { dailyFortune } from '../lib/fortune-daily.js'
+import { applyCheckIn, effectiveStreak, loadCheckIn, milestoneFor } from '../lib/checkin-core.js'
+import { dailyQuote, QUOTE_COUNT } from '../lib/quotes.js'
 import { parseBaziArgs, parsePickArgs } from '../lib/commands.js'
 import { renderAlmanac, renderPick } from '../lib/render.js'
 
@@ -354,4 +357,84 @@ test('parsePickArgs：事项/生肖/日期组合', () => {
   assert.deepEqual(parsePickArgs('嫁娶 属虎'), { event: '嫁娶', zodiac: '虎' })
   // 非 12 生肖的 token 不会被误当生肖
   assert.deepEqual(parsePickArgs('签约 属实'), { event: '签约 属实' })
+})
+
+// —— 打卡（0.4.0） ——
+
+test('checkin streak：连续累加、断签重置、同日幂等、best 记录', () => {
+  let s = applyCheckIn(loadCheckIn(null), '2026-11-27')
+  assert.equal(s.streak, 1)
+  s = applyCheckIn(s, '2026-11-28')
+  s = applyCheckIn(s, '2026-11-29')
+  assert.equal(s.streak, 3)
+  assert.equal(s.bestStreak, 3)
+  assert.equal(s.lastCheckIn, '2026-11-29')
+
+  // 同日重复打卡：幂等（同一引用，不广播不重算）
+  const again = applyCheckIn(s, '2026-11-29')
+  assert.equal(again, s)
+
+  // 断一天：streak 从 1 重来，bestStreak 保留
+  const s2 = applyCheckIn(s, '2026-12-01')
+  assert.equal(s2.streak, 1)
+  assert.equal(s2.bestStreak, 3)
+  assert.equal(effectiveStreak(s2, '2026-12-01'), 1)
+  // 生肖字段在重置时保留
+  const s3 = applyCheckIn({ lastCheckIn: '2026-11-29', streak: 3, bestStreak: 3, zodiac: '马' }, '2026-12-01')
+  assert.equal(s3.zodiac, '马')
+})
+
+test('checkin effectiveStreak：昨天打过仍算连续中，更早则归零', () => {
+  const yesterday = applyCheckIn(loadCheckIn(null), '2026-11-28')
+  assert.equal(effectiveStreak(yesterday, '2026-11-29'), 1)
+  const gapped = loadCheckIn(JSON.stringify({ lastCheckIn: '2026-11-20', streak: 5, bestStreak: 5 }))
+  assert.equal(effectiveStreak(gapped, '2026-11-29'), 0)
+  assert.equal(effectiveStreak(loadCheckIn(null), '2026-11-29'), 0)
+  const today = applyCheckIn(loadCheckIn(null), '2026-11-29')
+  assert.equal(effectiveStreak(today, '2026-11-29'), 1)
+})
+
+test('checkin loadCheckIn：损坏数据回默认，合法字段恢复', () => {
+  assert.deepEqual(loadCheckIn(null), { lastCheckIn: null, streak: 0, bestStreak: 0 })
+  assert.deepEqual(loadCheckIn('not json{'), { lastCheckIn: null, streak: 0, bestStreak: 0 })
+  assert.deepEqual(loadCheckIn('{"streak":"x"}'), { lastCheckIn: null, streak: 0, bestStreak: 0 })
+  const s = loadCheckIn(JSON.stringify({ lastCheckIn: '2026-11-29', streak: 2.7, bestStreak: 9, zodiac: '马' }))
+  assert.equal(s.streak, 2)
+  assert.equal(s.bestStreak, 9)
+  assert.equal(s.zodiac, '马')
+})
+
+test('checkin 里程碑：7/30/100 有真实引文彩蛋，其余天数无', () => {
+  assert.equal(milestoneFor(6), undefined)
+  assert.equal(milestoneFor(8), undefined)
+  assert.equal(milestoneFor(29), undefined)
+  assert.equal(milestoneFor(7)?.days, 7)
+  assert.equal(milestoneFor(7)?.quote, '锲而不舍，金石可镂')
+  assert.equal(milestoneFor(30)?.days, 30)
+  assert.equal(milestoneFor(100)?.days, 100)
+})
+
+test('dailyQuote：同日同句、池内取值、池子够大', () => {
+  const a = dailyQuote('2026-11-29')
+  const b = dailyQuote('2026-11-29')
+  assert.equal(a.text, b.text)
+  assert.ok(a.text.length >= 4)
+  assert.ok(typeof a.source === 'string' && a.source.length > 0)
+  assert.ok(QUOTE_COUNT >= 30)
+  // 抽查若干日期都有产出（确定性）
+  for (const day of ['2026-01-01', '2026-06-15', '2027-03-08']) {
+    assert.ok(dailyQuote(day).text.length > 0)
+  }
+})
+
+test('fortune-daily 直连与 fortuneDraw daily 等价（重构不换行为），冲煞压 2 分', () => {
+  const direct = dailyFortune('2026-11-29', '牛')
+  const viaDraw = fortuneDraw('daily', { date: '2026-11-29', zodiac: '牛' })
+  assert.deepEqual(direct, viaDraw)
+  assert.equal(direct.score, 2)
+
+  // 无生肖：确定性、1-5 分
+  const plain = dailyFortune('2026-11-29', undefined)
+  assert.equal(plain.score, fortuneDraw('daily', { date: '2026-11-29' }).score)
+  assert.ok(plain.score >= 1 && plain.score <= 5)
 })

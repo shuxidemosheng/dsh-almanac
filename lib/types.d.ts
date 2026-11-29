@@ -335,3 +335,7 @@ export type FortuneResult = {
     seed: number;
     disclaimer: string;
 };
+/** daily 分支的精确类型（dailyFortune 恒返回该分支，客户端打卡面直接用）。 */
+export type DailyFortuneResult = Extract<FortuneResult, {
+    mode: 'daily';
+}>;
