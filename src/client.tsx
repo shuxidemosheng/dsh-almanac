@@ -364,6 +364,10 @@ function AlmanacPanel(): ReactElement {
   // —— 拖动（标题栏） ——
   const onHeaderPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0) return
+    // ▾/× 按钮不当作拖动把手：这里一旦 setPointerCapture，后续 pointerup 会被
+    // 重定向到标题栏，浏览器合成的 click 就落在标题栏而不是按钮上——按钮的
+    // onClick 永远不触发。目标命中按钮时直接放行，让 click 正常落在按钮上。
+    if (event.target instanceof Element && event.target.closest('button') !== null) return
     const panel = panelRef.current
     if (panel === null) return
     const rect = panel.getBoundingClientRect()
