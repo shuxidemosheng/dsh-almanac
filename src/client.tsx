@@ -88,6 +88,8 @@ interface UiState {
   /** false = 展开完整卡片；true = 只留标题条。 */
   minimized: boolean
   geom: Geom
+  /** 翻开面收起日（YYYY-MM-DD，0.4.1）：当天用户手动收起运势面后不再自动展开，跨天重置。 */
+  revealCollapsedDate?: string
 }
 
 const DEF_GEOM: Geom = { x: null, y: null, w: null, h: null }
@@ -101,6 +103,9 @@ function loadState(): UiState {
       return {
         hidden: parsed.hidden === true,
         minimized: parsed.minimized === true,
+        revealCollapsedDate: typeof parsed.revealCollapsedDate === 'string' && parsed.revealCollapsedDate !== ''
+          ? parsed.revealCollapsedDate
+          : undefined,
         geom: {
           x: typeof geom.x === 'number' ? geom.x : null,
           y: typeof geom.y === 'number' ? geom.y : null,
@@ -294,8 +299,61 @@ const bodyStyle: CSSProperties = {
 }
 
 const rowLabelStyle: CSSProperties = { flexShrink: 0, color: 'var(--dsw-alias-label-secondary, #9a9a92)', marginRight: 6 }
-const yiColor = 'var(--dsw-alias-success, #8fbf8f)'
-const jiColor = 'var(--dsw-alias-danger, #df8f8f)'
+
+// —— 主题相关配色（0.4.1） ——
+
+// 宿主没有 success/danger/warning 语义 token（ui-theme 只有 label/border/bg/button
+// 等别名），暗色调 fallback 直接怼在浅色底上会发灰。这里按宿主的明暗主题属性
+// （body[data-ds-dark-theme]，缺省浅色）取两套色板：浅色走"签文纸面"（米白纸底、
+// 朱红印章字、深色宜忌墨），深色维持暗面底、提亮朱红。
+
+/** 宿主是否处于深色主题（缺省浅色）。 */
+function isDarkTheme(): boolean {
+  try {
+    return document.body.hasAttribute('data-ds-dark-theme')
+  } catch {
+    return false
+  }
+}
+
+interface Palette {
+  /** 宜色 */
+  yi: string
+  /** 忌色 */
+  ji: string
+  /** § 印记色（朱红） */
+  seal: string
+  /** 翻开面底色 */
+  revealBg: string
+  /** 翻开面描边 */
+  revealBorder: string
+  /** 翻开面正文墨色 */
+  ink: string
+  /** 里程碑彩蛋 / 星色 */
+  gold: string
+}
+
+function paletteFor(dark: boolean): Palette {
+  return dark
+    ? {
+        yi: 'var(--dsw-alias-success, #8fbf8f)',
+        ji: 'var(--dsw-alias-danger, #df8f8f)',
+        seal: '#e06550',
+        revealBg: 'rgba(255, 255, 255, 0.04)',
+        revealBorder: 'rgba(255, 255, 255, 0.08)',
+        ink: 'var(--dsw-alias-label-secondary, #9a9a92)',
+        gold: 'var(--dsw-alias-warning, #d9b96c)',
+      }
+    : {
+        yi: '#2e7d32',
+        ji: '#b3402e',
+        seal: '#c0392b',
+        revealBg: '#f6efdf',
+        revealBorder: 'rgba(176, 140, 70, 0.4)',
+        ink: '#6b5a48',
+        gold: '#a0742c',
+      }
+}
 
 const gripStyle: CSSProperties = {
   position: 'absolute',
@@ -323,7 +381,7 @@ function luckyHoursText(almanac: AlmanacDay): string {
 }
 
 /** 卡片正文（展开态）。 */
-function AlmanacCardBody({ almanac }: { almanac: AlmanacDay }): ReactNode {
+function AlmanacCardBody({ almanac, palette }: { almanac: AlmanacDay; palette: Palette }): ReactNode {
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
@@ -334,8 +392,8 @@ function AlmanacCardBody({ almanac }: { almanac: AlmanacDay }): ReactNode {
         {almanac.ganzhi.year}年 {almanac.ganzhi.month}月 {almanac.ganzhi.day}日 · {almanac.tianShenType}（{almanac.tianShen}，{almanac.tianShenLuck}）· 值{almanac.zhiXing}日
         {almanac.jieQi !== '' ? ` · ${almanac.jieQi}` : ''}
       </div>
-      <div><span style={rowLabelStyle}>宜</span><span style={{ color: yiColor }}>{almanac.yi.join('、')}</span></div>
-      <div><span style={rowLabelStyle}>忌</span><span style={{ color: jiColor }}>{almanac.ji.join('、')}</span></div>
+      <div><span style={rowLabelStyle}>宜</span><span style={{ color: palette.yi }}>{almanac.yi.join('、')}</span></div>
+      <div><span style={rowLabelStyle}>忌</span><span style={{ color: palette.ji }}>{almanac.ji.join('、')}</span></div>
       <div style={{ color: 'var(--dsw-alias-label-secondary, #b5b1a9)' }}>
         冲{almanac.chongSha.zodiac}煞{almanac.chongSha.sha} · 吉时 {luckyHoursText(almanac)}
         {almanac.festivals.length > 0 || almanac.otherFestivals.length > 0
@@ -486,12 +544,19 @@ function AlmanacPanel(): ReactElement {
     )
   }
 
+  // 明暗主题色板：每次渲染按宿主 body 属性现取（主题切换由 MutationObserver 触发重渲染）。
+  const palette = paletteFor(isDarkTheme())
+
+  // 卡片纵向 flex：标题条 + 可滚动正文 + 钉在底部的打卡行（0.4.1——打卡行不再
+  // 混在正文流里被滚走/被裁掉，永远可见）。
   const panelStyle: CSSProperties = {
     ...panelBaseStyle,
     position: 'absolute',
     left: x,
     top: y,
     width,
+    display: 'flex',
+    flexDirection: 'column',
     ...(height !== null && !minimized ? { height } : {}),
   }
 
@@ -520,10 +585,15 @@ function AlmanacPanel(): ReactElement {
       </div>
       {/* 正文：最小化时只留标题条；展开时卡片正文 + 打卡区（同在滚动区内，
           卡片被用户缩矮时打卡区随正文滚动可达，不会被 overflow:hidden 裁掉） */}
+      {/* 正文（flex:1 滚动区）+ 钉底的打卡行（flexShrink:0，永远可见；运势面超高时行内滚动） */}
       {!minimized && (
-        <div style={{ ...bodyStyle, ...(height !== null ? { height: height - COLLAPSED_H, overflowY: 'auto' } : {}) }}>
-          <AlmanacCardBody almanac={snap.data} />
-          <CheckInSection almanac={snap.data} />
+        <div style={{ ...bodyStyle, flex: '1 1 auto', minHeight: 40, overflowY: 'auto' }}>
+          <AlmanacCardBody almanac={snap.data} palette={palette} />
+        </div>
+      )}
+      {!minimized && (
+        <div style={{ padding: '0 14px 10px', flexShrink: 0, overflowY: 'auto', maxHeight: '62%' }}>
+          <CheckInSection almanac={snap.data} palette={palette} />
         </div>
       )}
       {!minimized && (
@@ -566,7 +636,6 @@ const revealStyle: CSSProperties = {
   marginTop: 8,
   padding: '10px 10px 9px',
   borderRadius: 'var(--dsw-radius-sm, 8px)',
-  background: 'var(--dsw-alias-fill-primary, rgba(128,128,128,0.08))',
   textAlign: 'center',
 }
 
@@ -575,56 +644,69 @@ const revealSecondaryStyle: CSSProperties = {
   color: 'var(--dsw-alias-label-secondary, #9a9a92)',
 }
 
-/** 打卡区：未打卡显示按钮，打卡后翻开运势面（与 fortune_draw daily 同一份实现）。 */
-function CheckInSection({ almanac }: { almanac: AlmanacDay }): ReactElement {
+/** 打卡区：未打卡显示按钮；打卡后翻开运势面，再点按钮可单独收起（三档折叠的中间档）。 */
+function CheckInSection({ almanac, palette }: { almanac: AlmanacDay; palette: Palette }): ReactElement {
   const state = useSyncExternalStore(checkinStore.subscribe, checkinStore.getSnapshot)
+  const uiState = useSyncExternalStore(uiStore.subscribe, uiStore.getSnapshot)
   const [editingZodiac, setEditingZodiac] = useState(false)
   const dateStr = almanac.date
   const checked = state.lastCheckIn === dateStr
+  // 翻开面可见性：已打卡且当天未被用户手动收起。
+  const panelOpen = checked && uiState.revealCollapsedDate !== dateStr
 
-  // 面板未展开（未打卡）不算运势，避免每次渲染都白算一遍完整黄历。
-  const fortune = checked ? dailyFortune(undefined, state.zodiac) : null
-  const milestone = checked ? milestoneFor(state.streak) : undefined
+  // 面板收起时不计算运势，避免每次渲染都白算一遍完整黄历。
+  const fortune = panelOpen ? dailyFortune(undefined, state.zodiac) : null
+  const milestone = panelOpen ? milestoneFor(state.streak) : undefined
   const quote = dailyQuote(dateStr)
   // 设了生肖时 advice[0] 是冲煞/无冲提示行（fortune-daily 保证生成）。
   const clashLine = fortune !== null && state.zodiac !== undefined ? (fortune.advice[0] ?? '') : ''
 
+  const handleButtonClick = (): void => {
+    if (!checked) {
+      checkinStore.checkIn(dateStr)
+      return
+    }
+    // 已打卡：按钮变成翻开面的收起/展开开关（跨天自动恢复展开）。
+    uiStore.set({ revealCollapsedDate: panelOpen ? dateStr : undefined }, { persist: true })
+  }
+
   return (
-    <div style={{ borderTop: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.16))', marginTop: 2, paddingTop: 8 }}>
+    <div style={{ borderTop: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.16))', marginTop: 10, paddingTop: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <button
           style={checked ? checkinBtnDoneStyle : checkinBtnStyle}
-          title={checked ? '今天已经打过卡了' : '翻开今日运势'}
-          onClick={() => { if (!checked) checkinStore.checkIn(dateStr) }}
-        >{checked ? '今日已打卡 ✓' : '打 卡'}</button>
+          title={checked ? (panelOpen ? '收起运势面' : '展开运势面') : '翻开今日运势'}
+          onClick={handleButtonClick}
+        >{checked ? (panelOpen ? '今日已打卡 ✓ ▾' : '今日已打卡 ✓ ▸') : '打 卡'}</button>
         <span style={{ flex: 1 }} />
         {effectiveStreak(state, todayYmd()) > 0 && (
           <span style={revealSecondaryStyle}>已连续 {effectiveStreak(state, todayYmd())} 天</span>
         )}
       </div>
-      {checked && fortune !== null && (
-        <div style={revealStyle}>
-          <div style={{
-            fontSize: 26,
-            fontWeight: 700,
-            letterSpacing: 6,
-            color: fortune.score >= 4 ? yiColor : fortune.score <= 2 ? jiColor : 'var(--dsw-alias-label-primary, #e6e6e6)',
-          }}>§ {fortune.rating} §</div>
-          <div style={revealSecondaryStyle}>{fortune.stars} {fortune.score}/5 · 黄历因子 + 确定性评分</div>
+      {panelOpen && fortune !== null && (
+        <div style={{ ...revealStyle, background: palette.revealBg, border: `1px solid ${palette.revealBorder}` }}>
+          {/* 签文纸面：§ 用朱印色，等级字用墨色，不按吉凶变色（印章只管仪式感） */}
+          <div style={{ fontSize: 26, fontWeight: 700, letterSpacing: 6, color: palette.ink }}>
+            <span style={{ color: palette.seal }}>§ </span>
+            {fortune.rating}
+            <span style={{ color: palette.seal }}> §</span>
+          </div>
+          <div style={{ ...revealSecondaryStyle, color: palette.gold }}>{fortune.stars} {fortune.score}/5</div>
+          <div style={{ ...revealSecondaryStyle, marginTop: 2 }}>黄历因子 + 确定性评分 · 同日同结果</div>
           {clashLine !== '' && (
-            <div style={{ marginTop: 4, fontSize: 11, color: fortune.score <= 2 ? jiColor : 'var(--dsw-alias-label-secondary, #9a9a92)' }}>{clashLine}</div>
+            <div style={{ marginTop: 4, fontSize: 11, color: fortune.score <= 2 ? palette.ji : palette.ink }}>{clashLine}</div>
           )}
-          <div style={{ marginTop: 6, fontSize: 12 }}>
-            <span style={{ color: yiColor }}>宜</span> {shortList(almanac.yi, 3)}
-            {'　'}<span style={{ color: jiColor }}>忌</span> {shortList(almanac.ji, 3)}
+          <div style={{ marginTop: 6, fontSize: 12, color: 'var(--dsw-alias-label-primary, #e6e6e6)' }}>
+            <span style={{ color: palette.yi }}>宜</span> {shortList(almanac.yi, 3)}
+            {'　'}<span style={{ color: palette.ji }}>忌</span> {shortList(almanac.ji, 3)}
           </div>
           <div style={{ marginTop: 2, ...revealSecondaryStyle }}>吉时 {luckyHoursText(almanac)}</div>
           {milestone !== undefined && (
-            <div style={{ marginTop: 6, fontSize: 12, color: 'var(--dsw-alias-warning, #d9b96c)' }}>
+            <div style={{ marginTop: 6, fontSize: 12, color: palette.gold }}>
               {milestone.label} ·「{milestone.quote}」（{milestone.source}）
             </div>
           )}
-          <div style={{ marginTop: 6, ...revealSecondaryStyle }}>「{quote.text}」—— {quote.source}</div>
+          <div style={{ marginTop: 6, fontSize: 11, color: palette.ink }}>「{quote.text}」—— {quote.source}</div>
           <div style={{ marginTop: 6, ...revealSecondaryStyle }}>
             已连续打卡 {state.streak} 天（最长 {state.bestStreak} 天）· 记录在本机
           </div>
@@ -639,7 +721,7 @@ function CheckInSection({ almanac }: { almanac: AlmanacDay }): ReactElement {
               {ZODIAC_LIST.map(zodiac => (
                 <button
                   key={zodiac}
-                  style={{ ...checkinChipStyle, ...(state.zodiac === zodiac ? { color: yiColor, borderColor: yiColor } : {}) }}
+                  style={{ ...checkinChipStyle, ...(state.zodiac === zodiac ? { color: palette.seal, borderColor: palette.seal } : {}) }}
                   onClick={() => { checkinStore.setZodiac(zodiac); setEditingZodiac(false) }}
                 >{zodiac}</button>
               ))}
@@ -668,8 +750,15 @@ function AlmanacOverlay(): ReactElement | null {
 
 let overlayMounted = false
 
+/**
+ * 挂浮层容器。守卫必须落在 DOM 上（查 OVERLAY_HOST_ID 是否已存在）而不是模块
+ * 变量：宿主可能用新模块实例重复 apply（web 端会话重挂载等场景），模块级 applied
+ * 拦不住跨实例重入，会叠出多个浮层根并把宿主 SPA 挤挂。发现旧容器直接移除重建，
+ * 让新实例接管渲染。
+ */
 function ensureOverlayRoot(): void {
-  if (overlayMounted || typeof document === 'undefined') return
+  if (typeof document === 'undefined') return
+  document.getElementById(OVERLAY_HOST_ID)?.remove()
   const host = document.createElement('div')
   host.id = OVERLAY_HOST_ID
   // 容器不拦截任何事件；只有面板本体（pointerEvents:auto）可交互
@@ -727,7 +816,20 @@ export function apply(ctx: ClientCtx): void {
     ctx.slots.register({ name: 'conversation.session.header.actions', id: HEADER_ACTION_ID, order: 45 }, HeaderAction)
   })
   // 跨天检测：60s 轮询一次日期串，变了就重算当日黄历并广播。
-  window.setInterval(() => { almanacStore.tick() }, 60_000)
+  // interval / 观察器同样防跨实例重入（apply 被宿主重复调用时不叠加）。
+  const win = window as unknown as {
+    __dshAlmanacTick?: number
+    __dshAlmanacThemeObserver?: MutationObserver
+  }
+  if (win.__dshAlmanacTick !== undefined) window.clearInterval(win.__dshAlmanacTick)
+  win.__dshAlmanacTick = window.setInterval(() => { almanacStore.tick() }, 60_000)
+  // 主题切换即时重绘：观察宿主 body 的 data-ds-dark-theme 属性（0.4.1 配色按主题分支）。
+  try {
+    win.__dshAlmanacThemeObserver?.disconnect()
+    const observer = new MutationObserver(() => { uiStore.set({}, { persist: false }) })
+    observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] })
+    win.__dshAlmanacThemeObserver = observer
+  } catch { /* 老宿主无该机制时忽略：主题色随下次交互刷新 */ }
 }
 
 export const inject = ['slots']

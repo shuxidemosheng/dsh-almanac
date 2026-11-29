@@ -8,7 +8,7 @@ import { buildAlmanac, buildBazi, pickDays, resolveEvent, ZODIAC_LIST } from '..
 import { fortuneDraw } from '../lib/fortune.js'
 import { dailyFortune } from '../lib/fortune-daily.js'
 import { applyCheckIn, effectiveStreak, loadCheckIn, milestoneFor } from '../lib/checkin-core.js'
-import { dailyQuote, QUOTE_COUNT } from '../lib/quotes.js'
+import { dailyQuote, QUOTE_COUNT, QUOTE_LIST } from '../lib/quotes.js'
 import { parseBaziArgs, parsePickArgs } from '../lib/commands.js'
 import { renderAlmanac, renderPick } from '../lib/render.js'
 
@@ -414,13 +414,18 @@ test('checkin 里程碑：7/30/100 有真实引文彩蛋，其余天数无', () 
   assert.equal(milestoneFor(100)?.days, 100)
 })
 
-test('dailyQuote：同日同句、池内取值、池子够大', () => {
+test('dailyQuote：同日同句、池内取值、200 条且不重复', () => {
   const a = dailyQuote('2026-11-29')
   const b = dailyQuote('2026-11-29')
   assert.equal(a.text, b.text)
   assert.ok(a.text.length >= 4)
   assert.ok(typeof a.source === 'string' && a.source.length > 0)
-  assert.ok(QUOTE_COUNT >= 30)
+  assert.equal(QUOTE_COUNT, 200)
+  // 文本无重复（同句不同出处也算重复，保证日签不撞句）
+  const texts = QUOTE_LIST.map(quote => quote.text)
+  assert.equal(new Set(texts).size, texts.length)
+  // 每条都带出处
+  assert.ok(QUOTE_LIST.every(quote => quote.source.length > 0))
   // 抽查若干日期都有产出（确定性）
   for (const day of ['2026-01-01', '2026-06-15', '2027-03-08']) {
     assert.ok(dailyQuote(day).text.length > 0)
