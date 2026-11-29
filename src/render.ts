@@ -35,6 +35,26 @@ export function renderAlmanac(value: AlmanacDay): string {
   lines.push(`彭祖百忌：${value.pengZu.gan}；${value.pengZu.zhi}`)
   lines.push(`日禄 ${value.dayLu} · 胎神占方 ${value.positionTai}`)
   lines.push(`星宿：${value.xiu28.gong}方${value.xiu28.shou} · ${value.xiu28.xiu}${value.xiu28.zheng}${value.xiu28.animal}`)
+
+  // 吉时栏：天神为吉的时辰合并成一行（times 来自库的 13 时辰数组）。
+  if (Array.isArray(value.times) && value.times.length > 0) {
+    const luckySlots = value.times.filter(slot => slot.tianShenLuck === '吉')
+    lines.push(`吉时：${luckySlots.map(slot => `${slot.name}(${slot.start})`).join(' ') || '无'}`)
+    const unluckySlots = value.times.filter(slot => slot.tianShenLuck !== '吉')
+    lines.push(`凶时：${unluckySlots.map(slot => `${slot.name}(${slot.start})`).join(' ') || '无'}`)
+  }
+  // 指定时辰的完整宜忌（hour 参数命中时）。
+  if (value.hourDetail !== undefined && typeof value.hourDetail === 'object') {
+    const detail = value.hourDetail
+    if (typeof detail.ganZhi === 'string') {
+      lines.push('')
+      lines.push(
+        `**${detail.start} ${detail.name}时（${detail.ganZhi}）**：${detail.tianShenType}（${detail.tianShen}，${detail.tianShenLuck}）`,
+      )
+      lines.push(`宜：${Array.isArray(detail.yi) ? detail.yi.join('、') : ''}`)
+      lines.push(`忌：${Array.isArray(detail.ji) ? detail.ji.join('、') : ''}`)
+    }
+  }
   lines.push('')
   lines.push(disclaimerLine(value.disclaimer))
   return lines.join('\n')
@@ -102,8 +122,9 @@ export function renderPick(value: PickResult): string {
   } else {
     lines.push(`命中 ${value.matched} 天：`)
     for (const day of value.days) {
+      const chong = typeof day.chongZodiac === 'string' && day.chongZodiac !== '' ? ` 冲${day.chongZodiac}` : ''
       lines.push(
-        `- **${day.date}**（${day.lunarText}，${day.dayGanZhi}日）${day.tianShenType}·${day.tianShen} · 值${day.zhiXing}日 — 宜${day.yi.join('、')}`,
+        `- **${day.date}**（${day.lunarText}，${day.dayGanZhi}日${chong}）${day.tianShenType}·${day.tianShen} · 值${day.zhiXing}日 — 宜${day.yi.join('、')}`,
       )
     }
   }

@@ -4,8 +4,8 @@ export declare const DISCLAIMER = "\u4F20\u7EDF\u5386\u6CD5\u4E0E\u547D\u7406\u5
 export declare const PICK_MAX_DAYS = 62;
 /** 择日返回明细的上限：超过 40 条命中说明范围内吉日很密，列表没必要全给。 */
 export declare const PICK_MAX_LISTED = 40;
-/** 生成单日完整黄历数据。date 未提供时取今天。 */
-export declare function buildAlmanac(date: string | undefined): import('./types.js').AlmanacDay;
+/** 生成单日完整黄历数据。date 未提供时取今天；hour 提供时附该时辰完整宜忌。 */
+export declare function buildAlmanac(date: string | undefined, hour?: number): import('./types.js').AlmanacDay;
 /**
  * 2020–2030 扫描得到的宜词条全集（构建期探测固化）。
  * 末尾的 "无" / "馀事勿取" / "诸事不宜" 是占位词，不参与事项匹配。
@@ -21,8 +21,8 @@ export interface ResolvedEvent {
  * ③ 与标准词条互为子串。全失败返回空数组。
  */
 export declare function resolveEvent(input: string): ResolvedEvent;
-/** 逐日扫描 [start, end] 闭区间，筛出"宜"含任一目标词条的日子。 */
-export declare function pickDays(event: string, start: string, end: string): import('./types.js').PickResult;
+/** 逐日扫描 [start, end] 闭区间，筛出"宜"含任一目标词条的日子；zodiac 给定时剔除冲煞日。 */
+export declare function pickDays(event: string, start: string, end: string, zodiac?: string): import('./types.js').PickResult;
 export interface BaziInput {
     year: number;
     month: number;

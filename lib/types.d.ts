@@ -15,6 +15,30 @@ export interface AlmanacConfig {
         fortune?: string;
     };
 }
+/** 十二时辰吉时格的紧凑条目（13 条：子时跨 00:00 与 23:00 各一条）。 */
+export interface TimeSlot {
+    /** 该时辰起始时刻，如 "00:00" */
+    start: string;
+    /** 时辰地支名，如 "子" */
+    name: string;
+    /** 时辰干支，如 "庚子" */
+    ganZhi: string;
+    /** 黄道 | 黑道 */
+    tianShenType: string;
+    /** 吉 | 凶 */
+    tianShenLuck: string;
+}
+/** 指定时辰的完整宜忌详情（hour 参数命中时输出）。 */
+export interface HourDetail {
+    start: string;
+    name: string;
+    ganZhi: string;
+    tianShen: string;
+    tianShenType: string;
+    tianShenLuck: string;
+    yi: string[];
+    ji: string[];
+}
 export interface ChongShaInfo {
     /** 完整冲煞描述，如 "(辛丑)牛" */
     desc: string;
@@ -92,6 +116,10 @@ export interface AlmanacDay {
     /** 传统节日 / 其他节日 */
     festivals: string[];
     otherFestivals: string[];
+    /** 十二时辰吉时格（13 条，含晚子时） */
+    times: TimeSlot[];
+    /** hour 参数命中时的该时辰完整宜忌 */
+    hourDetail?: HourDetail;
     /** 免责声明 */
     disclaimer: string;
 }
@@ -102,6 +130,8 @@ export interface PickedDay {
     tianShen: string;
     tianShenType: string;
     zhiXing: string;
+    /** 该日所冲生肖 */
+    chongZodiac: string;
     /** 该日完整宜列表 */
     yi: string[];
 }
@@ -114,10 +144,14 @@ export interface PickResult {
     rangeEnd: string;
     /** 实际扫描天数 */
     totalDays: number;
-    /** 命中天数（days 可能因截断少于 matched） */
+    /** 命中天数（days 可能因截断少于 matched；提供 zodiac 时已剔除冲煞日） */
     matched: number;
     /** 命中日明细（上限 40 条，截断时 notes 说明） */
     days: PickedDay[];
+    /** 生肖过滤时传入的生肖 */
+    zodiac?: string;
+    /** 生肖过滤时被剔除的冲煞日数量 */
+    excludedByClash?: number;
     /** 可选提示（截断说明等） */
     notes?: string[];
     /** 未命中时附带可选词条列表，便于模型给用户建议 */

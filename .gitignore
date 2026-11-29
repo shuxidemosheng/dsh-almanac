@@ -4,3 +4,4 @@ node_modules/
 *.log
 scripts/e2e/out/
 .mimosa/
+assets/

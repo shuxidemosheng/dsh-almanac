@@ -6,6 +6,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildAlmanac, buildBazi, pickDays, resolveEvent, ZODIAC_LIST } from '../lib/lunar-core.js'
 import { fortuneDraw } from '../lib/fortune.js'
+import { parseBaziArgs, parsePickArgs } from '../lib/commands.js'
+import { renderAlmanac, renderPick } from '../lib/render.js'
 
 // —— 今日黄历 ——
 
@@ -175,4 +177,92 @@ test('fortune 数据完整性：100 签编号连续', () => {
 
 test('生肖枚举：12 个', () => {
   assert.deepEqual(ZODIAC_LIST, ['鼠', '牛', '虎', '兔', '龙', '蛇', '马', '羊', '猴', '鸡', '狗', '猪'])
+})
+
+// —— 时辰吉时格（0.2.0） ——
+
+test('almanac times：13 时辰（子时跨 00:00 与 23:00），首条庚子黑道凶', () => {
+  const day = buildAlmanac('2026-11-29')
+  assert.equal(day.times.length, 13)
+  assert.deepEqual(day.times[0], { start: '00:00', name: '子', ganZhi: '庚子', tianShenType: '黑道', tianShenLuck: '凶' })
+  assert.equal(day.times[12].start, '23:00')
+  assert.equal(day.times[12].name, '子')
+  // 地支序连续：丑寅卯辰巳午未申酉戌亥
+  const names = day.times.map(slot => slot.name)
+  assert.deepEqual(names, ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥', '子'])
+  // 吉时栏渲染
+  const rendered = renderAlmanac(day)
+  assert.ok(rendered.includes('吉时：'))
+  assert.ok(rendered.includes('凶时：'))
+})
+
+test('almanac hourDetail：14 点 → 未时丁未；23 点 → 晚子壬子；越界报错', () => {
+  const h14 = buildAlmanac('2026-11-29', 14)
+  assert.equal(h14.hourDetail.start, '13:00')
+  assert.equal(h14.hourDetail.name, '未')
+  assert.equal(h14.hourDetail.ganZhi, '丁未')
+  assert.ok(Array.isArray(h14.hourDetail.yi) && h14.hourDetail.yi.length > 0)
+  assert.ok(Array.isArray(h14.hourDetail.ji))
+
+  const h23 = buildAlmanac('2026-11-29', 23)
+  assert.equal(h23.hourDetail.start, '23:00')
+  assert.equal(h23.hourDetail.name, '子')
+  assert.equal(h23.hourDetail.ganZhi, '壬子')
+
+  const h0 = buildAlmanac('2026-11-29', 0)
+  assert.equal(h0.hourDetail.start, '00:00')
+  assert.equal(h0.hourDetail.ganZhi, '庚子')
+
+  assert.throws(() => buildAlmanac('2026-11-29', 24), /0-23/)
+})
+
+// —— 择日生肖过滤（0.2.0） ——
+
+test('pick zodiac：属马过滤剔除冲马日（12-04 壬子日冲马），明细带 chongZodiac', () => {
+  const plain = pickDays('搬家', '2026-12-01', '2026-12-31')
+  assert.equal(plain.matched, 6)
+  for (const day of plain.days) {
+    assert.ok(typeof day.chongZodiac === 'string' && day.chongZodiac.length > 0)
+  }
+
+  const filtered = pickDays('搬家', '2026-12-01', '2026-12-31', '马')
+  assert.equal(filtered.zodiac, '马')
+  assert.equal(filtered.excludedByClash, 1)
+  assert.equal(filtered.matched, 5)
+  assert.equal(filtered.days.length, 5)
+  assert.equal(filtered.days.some(day => day.chongZodiac === '马'), false)
+  assert.ok(filtered.notes.some(note => note.includes('Zodiac filter')))
+
+  // 渲染带冲生肖标注
+  const rendered = renderPick(filtered)
+  assert.ok(rendered.includes('冲'))
+  assert.ok(!rendered.includes('2026-12-04'))
+})
+
+test('pick zodiac：非法生肖报错', () => {
+  assert.throws(() => pickDays('嫁娶', '2026-12-01', '2026-12-31', '猫'), /zodiac must be one of/)
+})
+
+// —— 斜杠命令参数解析（0.2.0） ——
+
+test('parseBaziArgs：中文日期/时刻/性别/农历闰月', () => {
+  assert.deepEqual(parseBaziArgs('1998年8月23日14点半 男'), {
+    gender: 'male', year: 1998, month: 8, day: 23, hour: 14, minute: 30,
+  })
+  assert.deepEqual(parseBaziArgs('农历 1998年闰7月2日 14点 女'), {
+    calendar: 'lunar', gender: 'female', year: 1998, month: -7, day: 2, hour: 14, minute: 0,
+  })
+  assert.deepEqual(parseBaziArgs('1998/8/23 9时15分'), { year: 1998, month: 8, day: 23, hour: 9, minute: 15 })
+  assert.deepEqual(parseBaziArgs('1998-08-23'), { year: 1998, month: 8, day: 23 })
+  assert.deepEqual(parseBaziArgs(''), {})
+})
+
+test('parsePickArgs：事项/生肖/日期组合', () => {
+  assert.deepEqual(parsePickArgs('搬家 属马 2026-12-01 2026-12-31'), {
+    event: '搬家', startDate: '2026-12-01', endDate: '2026-12-31', zodiac: '马',
+  })
+  assert.deepEqual(parsePickArgs('开业'), { event: '开业' })
+  assert.deepEqual(parsePickArgs('嫁娶 属虎'), { event: '嫁娶', zodiac: '虎' })
+  // 非 12 生肖的 token 不会被误当生肖
+  assert.deepEqual(parsePickArgs('签约 属实'), { event: '签约 属实' })
 })

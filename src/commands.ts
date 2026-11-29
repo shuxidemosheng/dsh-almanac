@@ -1,0 +1,252 @@
+/**
+ * 斜杠命令：/huangli /bazi /zeji /lingqian。
+ *
+ * 关键事实（宿主 packages/interaction/commands 文档）："Parse and execute a
+ * known command **without sending it to the model**"——handler 的返回文本直接
+ * 进会话展示，模型看不到。所以这里直接调用本插件的计算函数 + render 函数，
+ * 零模型 token、零工具调用往返，比让模型转述更快更稳。
+ *
+ * 注册纪律（照抄 dsh-skill-doctor/src/commands.ts 的成熟模式）：
+ * - 软探测 ctx.get('commands', false)，服务缺失时静默跳过（老版本宿主无此服务
+ *   也不影响四个工具）；不写进 inject，避免缺服务拖死整个插件加载；
+ * - 每条命令独立 try/catch，名字被占用只 warn 那一条；
+ * - 命令名必须匹配 /^[a-z][a-z0-9_-]*$/——中文命令名宿主不收，用拼音。
+ */
+import type { Context } from '@deepseek-ai/cordis'
+import { buildAlmanac, buildBazi, pickDays, ZODIAC_LIST } from './lunar-core.js'
+import { fortuneDraw } from './fortune.js'
+import { renderAlmanac, renderBazi, renderFortune, renderPick } from './render.js'
+
+/** 命令注册表的最小形状；只用到 register。 */
+interface CommandRegistry {
+  register?: (definition: unknown) => unknown
+}
+
+/** handler 收到的最小调用形状；只用到 rawInput。 */
+interface CommandInvocationLike {
+  rawInput?: unknown
+}
+
+// —— 参数解析（导出供单测）——
+
+/** /bazi 参数解析结果；date 为空表示没有可识别的出生日期。 */
+export interface ParsedBaziArgs {
+  year?: number
+  month?: number
+  day?: number
+  hour?: number
+  minute?: number
+  calendar?: 'solar' | 'lunar'
+  gender?: 'male' | 'female'
+}
+
+/**
+ * 解析 /bazi 的自由文本。识别：公历日期（1998-08-23 / 1998/8/23 / 1998年8月23日）、
+ * 时刻（14:30 / 14点 / 14点半 / 14时30分）、性别（男/女）、农历关键词（农历/lunar）。
+ * 农历日期不接受"年月日"以外的斜杠式（会与公历歧义），农历闰月写法如 "1998年闰7月2日"。
+ */
+export function parseBaziArgs(raw: string): ParsedBaziArgs {
+  const text = raw.trim()
+  const args: ParsedBaziArgs = {}
+  if (text.length === 0) return args
+
+  // 历法关键词。
+  if (/农历|阴历|lunar/i.test(text)) args.calendar = 'lunar'
+
+  // 性别。
+  if (/男|male/i.test(text)) args.gender = 'male'
+  else if (/女|female/i.test(text)) args.gender = 'female'
+
+  // 日期：ISO / 斜杠 / 中文年月日；"年"后可带"闰"字（农历闰月，月份转负数）。
+  const dateMatch = text.match(
+    /(\d{4})[-/年](闰?)(\d{1,2})[-/月](\d{1,2})日?/,
+  )
+  if (dateMatch !== null) {
+    args.year = Number(dateMatch[1])
+    const monthNumber = Number(dateMatch[3])
+    args.month = dateMatch[2] === '闰' ? -monthNumber : monthNumber
+    args.day = Number(dateMatch[4])
+  }
+
+  // 时刻：HH:MM / H点[半] / H时M分 / H点半。
+  const timeMatch = text.match(/(\d{1,2}):(\d{2})|(\d{1,2})点(?:半|(\d{1,2})分)?|(\d{1,2})时(\d{1,2})分?/)
+  if (timeMatch !== null) {
+    if (timeMatch[1] !== undefined) {
+      args.hour = Number(timeMatch[1])
+      args.minute = Number(timeMatch[2])
+    } else if (timeMatch[3] !== undefined) {
+      args.hour = Number(timeMatch[3])
+      args.minute = timeMatch[4] !== undefined ? Number(timeMatch[4]) : (timeMatch[0].includes('半') ? 30 : 0)
+    } else {
+      args.hour = Number(timeMatch[5])
+      args.minute = Number(timeMatch[6] ?? 0)
+    }
+  }
+  return args
+}
+
+/** /zeji 参数解析结果；event 为空表示没有事项。 */
+export interface ParsedPickArgs {
+  event: string
+  startDate?: string
+  endDate?: string
+  zodiac?: string
+}
+
+/** 把 YYYY-MM-DD 形态的 token 从文本里摘出来（择日起止日期）。 */
+const DATE_TOKEN = /^\d{4}-\d{2}-\d{2}$/
+// 生肖 token 正则从 ZODIAC_LIST 派生，避免两处枚举漂移。
+const ZODIAC_TOKEN = new RegExp(`^属?(${ZODIAC_LIST.join('|')})$`)
+
+/**
+ * 解析 /zeji 参数："搬家"、"搬家 2026-12-01 2026-12-31"、"搬家 属马"。
+ * 生肖 token：十二生肖名（"马"）或 "属X" 形态；命中即作为冲煞过滤。
+ */
+export function parsePickArgs(raw: string): ParsedPickArgs {
+  const tokens = raw.trim().split(/\s+/).filter(token => token.length > 0)
+  const dates: string[] = []
+  let zodiac: string | undefined
+  const eventTokens: string[] = []
+  for (const token of tokens) {
+    if (DATE_TOKEN.test(token)) {
+      dates.push(token)
+      continue
+    }
+    const zodiacMatch = token.match(ZODIAC_TOKEN)
+    if (zodiacMatch !== null && zodiac === undefined) {
+      zodiac = zodiacMatch[1]
+      continue
+    }
+    eventTokens.push(token)
+  }
+  return {
+    event: eventTokens.join(' '),
+    ...(dates.length > 0 ? { startDate: dates[0] } : {}),
+    ...(dates.length > 1 ? { endDate: dates[1] } : {}),
+    ...(zodiac !== undefined ? { zodiac } : {}),
+  }
+}
+
+/** 今天起往后 n 天的 YYYY-MM-DD（本机时区）。 */
+function dateAfterDays(days: number): string {
+  const now = new Date()
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}`
+}
+
+// —— 命令定义 ——
+
+interface CommandSpec {
+  name: string
+  description: string
+  hint: string
+  run: (rawInput: string) => string
+}
+
+function buildCommands(): CommandSpec[] {
+  return [
+    {
+      name: 'huangli',
+      description: '查黄历：今天的宜忌、吉时、冲煞（可带日期，如 /huangli 2026-12-01）',
+      hint: '可选日期 YYYY-MM-DD',
+      run(rawInput) {
+        const date = rawInput.trim() === '' ? undefined : rawInput.trim()
+        return renderAlmanac(buildAlmanac(date))
+      },
+    },
+    {
+      name: 'bazi',
+      description: '排八字：/bazi 1998-08-23 14:30 男（支持 1998年8月23日14点半、农历关键词）',
+      hint: '出生日期 [时间] [男/女] [农历]',
+      run(rawInput) {
+        // 解构后窄化：可选字段收窄成 number 再传给 buildBazi。
+        const { year, month, day, hour, minute, calendar, gender } = parseBaziArgs(rawInput)
+        if (year === undefined || month === undefined || day === undefined) {
+          return [
+            '用法：/bazi 出生日期 [时间] [男/女] [农历]',
+            '例：/bazi 1998-08-23 14:30 男',
+            '例：/bazi 1998年8月23日14点半 男',
+            '例：/bazi 农历 1998年7月2日 14点 女',
+            '没有时辰也能排（时柱按占位计算并标注不可靠），但建议带时间。',
+          ].join('\n')
+        }
+        return renderBazi(buildBazi({ year, month, day, hour, minute, calendar, gender }))
+      },
+    },
+    {
+      name: 'zeji',
+      description: '择吉日：/zeji 搬家 属马 2026-12-01 2026-12-31（日期与生肖可省，默认查未来 30 天）',
+      hint: '事项 [生肖] [起始日 结束日]',
+      run(rawInput) {
+        const args = parsePickArgs(rawInput)
+        if (args.event === '') {
+          return [
+            '用法：/zeji 事项 [生肖] [起始日 结束日]',
+            '例：/zeji 搬家',
+            '例：/zeji 搬家 属马',
+            '例：/zeji 开业 2027-01-01 2027-01-31',
+            '日期可省略（默认今天起 30 天）；带生肖则自动剔除冲煞日；范围最长 62 天。',
+          ].join('\n')
+        }
+        const start = args.startDate ?? dateAfterDays(0)
+        const end = args.endDate ?? dateAfterDays(29)
+        return renderPick(pickDays(args.event, start, end, args.zodiac))
+      },
+    },
+    {
+      name: 'lingqian',
+      description: '抽观音灵签：/lingqian 事业（所问之事可省）',
+      hint: '[所问之事]',
+      run(rawInput) {
+        const question = rawInput.trim()
+        return renderFortune(fortuneDraw('draw', question === '' ? {} : { question }))
+      },
+    },
+  ]
+}
+
+/** 命令名清单（供测试与文档）。 */
+export const COMMAND_NAMES = ['huangli', 'bazi', 'zeji', 'lingqian'] as const
+
+/**
+ * 尽力注册斜杠命令。由主入口 apply 里调用。
+ * @param ctx - 插件上下文。
+ */
+export function registerCommands(ctx: Context): void {
+  const lookup = (ctx as unknown as { get?: (name: string, strict?: boolean) => unknown }).get
+  let registry: CommandRegistry | undefined
+  try {
+    registry = typeof lookup === 'function'
+      ? lookup.call(ctx, 'commands', false) as CommandRegistry | undefined
+      : undefined
+  } catch {
+    registry = undefined
+  }
+  if (registry === undefined || typeof registry.register !== 'function') {
+    // 不当错误：老版本宿主可能没有命令服务，插件其余部分照常工作。
+    ctx.logger.info('dsh-almanac: command service not available — slash commands skipped')
+    return
+  }
+
+  for (const spec of buildCommands()) {
+    try {
+      registry.register({
+        name: spec.name,
+        description: spec.description,
+        input: { hint: spec.hint },
+        handler: async (invocation: CommandInvocationLike) => {
+          const input = typeof invocation.rawInput === 'string' ? invocation.rawInput : ''
+          try {
+            return { kind: 'success', text: spec.run(input) }
+          } catch (error) {
+            return { kind: 'error', text: `/${spec.name} 执行失败：${error instanceof Error ? error.message : String(error)}` }
+          }
+        },
+      })
+    } catch (error) {
+      // 名字被占用等：跳过这一条，不影响其他命令与工具。
+      ctx.logger.warn(`dsh-almanac: cannot register /${spec.name} — ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+}

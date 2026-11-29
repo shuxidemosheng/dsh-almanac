@@ -78,12 +78,42 @@ function lunarTextOf(lunar: any): string {
   return `${lunar.getYearInGanZhi()}(${lunar.getYearShengXiao()})年${leapPrefix}${lunar.getMonthInChinese()}月${lunar.getDayInChinese()}`
 }
 
-/** 生成单日完整黄历数据。date 未提供时取今天。 */
-export function buildAlmanac(date: string | undefined): import('./types.js').AlmanacDay {
+/** 校验可选的 hour 参数（0-23 整数）。 */
+function validateHourArg(hour: number | undefined): void {
+  if (hour !== undefined && (!Number.isInteger(hour) || hour < 0 || hour > 23)) {
+    throw new Error('hour must be an integer 0-23 (24h clock)')
+  }
+}
+
+/** 十二时辰吉时格：lunar.getTimes() 返回 13 条（子时跨 00:00 与 23:00 各一条）。 */
+function timesGridOf(lunar: any): import('./types.js').TimeSlot[] {
+  return (lunar.getTimes() as any[]).map(time => {
+    const ganZhi = time.getGanZhi() as string
+    return {
+      start: time.getMinHm() as string,
+      // 时辰名取干支第二字（地支）。
+      name: ganZhi.slice(1),
+      ganZhi,
+      tianShenType: time.getTianShenType() as string,
+      tianShenLuck: time.getTianShenLuck() as string,
+    }
+  })
+}
+
+/** 24 小时制 hour → getTimes() 数组下标（0=早子 00:00，12=晚子 23:00）。 */
+function hourIndex(hour: number): number {
+  if (hour === 0) return 0
+  if (hour === 23) return 12
+  return Math.floor((hour + 1) / 2)
+}
+
+/** 生成单日完整黄历数据。date 未提供时取今天；hour 提供时附该时辰完整宜忌。 */
+export function buildAlmanac(date: string | undefined, hour?: number): import('./types.js').AlmanacDay {
+  validateHourArg(hour)
   const solar = resolveSolar(date, 'date')
   const lunar = solar.getLunar()
   const nextJieQi = lunar.getNextJieQi()
-  return {
+  const result: import('./types.js').AlmanacDay = {
     date: solar.toYmd(),
     weekday: `周${solar.getWeekInChinese()}`,
     lunarText: lunarTextOf(lunar),
@@ -135,8 +165,24 @@ export function buildAlmanac(date: string | undefined): import('./types.js').Alm
     xunKong: lunar.getDayXunKong(),
     festivals: [...lunar.getFestivals()],
     otherFestivals: [...lunar.getOtherFestivals()],
+    times: timesGridOf(lunar),
     disclaimer: DISCLAIMER,
   }
+  if (hour !== undefined) {
+    const times = lunar.getTimes() as any[]
+    const selected = times[hourIndex(hour)]
+    result.hourDetail = {
+      start: selected.getMinHm(),
+      name: (selected.getGanZhi() as string).slice(1),
+      ganZhi: selected.getGanZhi(),
+      tianShen: selected.getTianShen(),
+      tianShenType: selected.getTianShenType(),
+      tianShenLuck: selected.getTianShenLuck(),
+      yi: [...(selected.getYi() as string[])],
+      ji: [...(selected.getJi() as string[])],
+    }
+  }
+  return result
 }
 
 // —— 择吉日 ——
@@ -263,8 +309,8 @@ export function resolveEvent(input: string): ResolvedEvent {
   return { terms: [...terms] }
 }
 
-/** 逐日扫描 [start, end] 闭区间，筛出"宜"含任一目标词条的日子。 */
-export function pickDays(event: string, start: string, end: string): import('./types.js').PickResult {
+/** 逐日扫描 [start, end] 闭区间，筛出"宜"含任一目标词条的日子；zodiac 给定时剔除冲煞日。 */
+export function pickDays(event: string, start: string, end: string, zodiac?: string): import('./types.js').PickResult {
   const from = parseYmd(start, 'startDate')
   const to = parseYmd(end, 'endDate')
   const startSolar = createSolar(from.year, from.month, from.day, 'startDate')
@@ -277,28 +323,37 @@ export function pickDays(event: string, start: string, end: string): import('./t
   if (totalDays > PICK_MAX_DAYS) {
     throw new Error(`date range too wide: ${totalDays} days; keep it within ${PICK_MAX_DAYS} days`)
   }
+  if (zodiac !== undefined && !ZODIAC_LIST.includes(zodiac)) {
+    throw new Error(`zodiac must be one of ${ZODIAC_LIST.join('/')}, got "${zodiac}"`)
+  }
 
   const { terms } = resolveEvent(event)
   const days: import('./types.js').PickedDay[] = []
+  let excludedByClash = 0
   if (terms.length > 0) {
     for (let i = 0; i < totalDays; i++) {
       const daySolar = startSolar.next(i)
       const lunar = daySolar.getLunar()
       const yi: string[] = [...lunar.getDayYi()]
-      if (yi.some(item => terms.includes(item))) {
-        days.push({
-          date: daySolar.toYmd(),
-          lunarText: lunarTextOf(lunar),
-          dayGanZhi: lunar.getDayInGanZhi(),
-          tianShen: lunar.getDayTianShen(),
-          tianShenType: lunar.getDayTianShenType(),
-          zhiXing: lunar.getZhiXing(),
-          yi,
-        })
-        // 明细条数达到上限就停：matched 语义要如实（见下方 notes）。
-        if (days.length >= PICK_MAX_LISTED) break
-        // 内层循环里已经 break，这里不需要额外逻辑。
+      if (!yi.some(item => terms.includes(item))) continue
+      const chongZodiac = lunar.getDayChongShengXiao() as string
+      // 生肖过滤：当日冲该生肖 → 剔除并计数（冲煞日大事勿用）。
+      if (zodiac !== undefined && chongZodiac === zodiac) {
+        excludedByClash++
+        continue
       }
+      days.push({
+        date: daySolar.toYmd(),
+        lunarText: lunarTextOf(lunar),
+        dayGanZhi: lunar.getDayInGanZhi(),
+        tianShen: lunar.getDayTianShen(),
+        tianShenType: lunar.getDayTianShenType(),
+        zhiXing: lunar.getZhiXing(),
+        chongZodiac,
+        yi,
+      })
+      // 明细条数达到上限就停：matched 语义要如实（见下方 notes）。
+      if (days.length >= PICK_MAX_LISTED) break
     }
   }
 
@@ -321,6 +376,11 @@ export function pickDays(event: string, start: string, end: string): import('./t
     notes.push(`Event "${event}" did not match any almanac term. Ask the user to pick from availableTerms, then retry.`)
   } else if (terms.length > 1) {
     notes.push(`Matched ${terms.length} almanac terms (${terms.join(' / ')}); a day counts if its 宜 list contains any of them.`)
+  }
+  if (zodiac !== undefined) {
+    result.zodiac = zodiac
+    result.excludedByClash = excludedByClash
+    notes.push(`Zodiac filter: days clashing ${zodiac} (当日冲${zodiac}) are excluded — ${excludedByClash} day(s) removed; each listed day shows its own 冲生肖 in chongZodiac.`)
   }
   if (days.length >= PICK_MAX_LISTED) {
     notes.push(`Match list truncated at ${PICK_MAX_LISTED} days; matched count covers the listed portion only when truncation happened.`)

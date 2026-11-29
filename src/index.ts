@@ -19,6 +19,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { buildAlmanac, buildBazi, pickDays, ZODIAC_LIST } from './lunar-core.js'
 import { fortuneDraw } from './fortune.js'
 import { renderAlmanac, renderBazi, renderFortune, renderPick } from './render.js'
+import { registerCommands } from './commands.js'
 import type { AlmanacConfig } from './types.js'
 
 export const name = 'almanac'
@@ -73,13 +74,15 @@ function resolveConfig(config: AlmanacConfig | undefined): { today: string; pick
 const DESCRIBE_TODAY =
   "Query the Chinese almanac (黄历) for one Gregorian date (defaults to today): lunar date, GanZhi, "
   + '宜/忌 lists, 冲煞, 黄道/黑道 deity, 12-day officer (建除), lucky-god directions, NaYin, PengZu taboos, '
-  + '28 lunar mansions, festivals. Use for questions like "今天宜什么 / 黄历 / 宜忌 / 农历 / 黄道吉日当天怎么样". '
+  + '28 lunar mansions, festivals, plus a 13-slot 时辰 grid (吉时/凶时 per hour). Pass `hour` (0-23) to also get '
+  + 'that 时辰\'s full 宜/忌 lists in hourDetail. Use for questions like "今天宜什么 / 黄历 / 宜忌 / 吉时 / 农历 / 黄道吉日当天怎么样". '
   + 'To find good days for a future event use almanac_pick_day instead. Offline computation, entertainment/reference only.'
 
 const DESCRIBE_PICK =
   'Pick auspicious days (择吉日 / 黄道吉日) for an event by scanning each day\'s 宜 list in a date range (max 62 days). '
   + '`event` accepts colloquial Chinese (搬家/结婚/开业/签约...) or a standard almanac term (移徙/嫁娶/开市...); '
   + 'when nothing matches, the response carries the full vocabulary list — ask the user to rephrase, never guess a date. '
+  + 'Pass `zodiac` (the asker\'s zodiac) to exclude days clashing them — ask for the zodiac when picking for a person. '
   + 'For a single day\'s details use almanac_today.'
 
 const DESCRIBE_BAZI =
@@ -114,6 +117,10 @@ function buildTodayTool(toolName: string) {
       date: {
         type: 'string',
         description: 'Gregorian date "YYYY-MM-DD" (e.g. 2026-01-15). Omit for today.',
+      },
+      hour: {
+        type: 'integer',
+        description: 'Optional hour 0-23 (24h clock): when given, the response adds hourDetail with that 时辰\'s full 宜/忌 lists. The 13-slot 吉时 grid is always included.',
       },
     },
     output: {
@@ -207,13 +214,42 @@ function buildTodayTool(toolName: string) {
           xunKong: { type: 'string', required: true },
           festivals: { type: 'array', required: true, items: { type: 'string' } },
           otherFestivals: { type: 'array', required: true, items: { type: 'string' } },
+          times: {
+            type: 'array',
+            required: true,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                start: { type: 'string', required: true },
+                name: { type: 'string', required: true },
+                ganZhi: { type: 'string', required: true },
+                tianShenType: { type: 'string', required: true },
+                tianShenLuck: { type: 'string', required: true },
+              },
+            },
+          },
+          hourDetail: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              start: { type: 'string', required: true },
+              name: { type: 'string', required: true },
+              ganZhi: { type: 'string', required: true },
+              tianShen: { type: 'string', required: true },
+              tianShenType: { type: 'string', required: true },
+              tianShenLuck: { type: 'string', required: true },
+              yi: { type: 'array', required: true, items: { type: 'string' } },
+              ji: { type: 'array', required: true, items: { type: 'string' } },
+            },
+          },
           disclaimer: { type: 'string', required: true },
         },
       },
       render: (_args, value) => [{ type: 'text', text: renderAlmanac(value) }],
     },
     execute(args) {
-      return Promise.resolve(buildAlmanac(args.date))
+      return Promise.resolve(buildAlmanac(args.date, args.hour))
     },
     presentCall: () => ({ card: 'generic', title: CARD_TITLES.today, kind: 'other' }),
   })
@@ -240,6 +276,11 @@ function buildPickTool(toolName: string) {
         required: true,
         description: 'Range end (inclusive), Gregorian "YYYY-MM-DD". Max 62 days from startDate.',
       },
+      zodiac: {
+        type: 'string',
+        enum: [...ZODIAC_LIST],
+        description: 'Optional asker zodiac (鼠牛虎兔龙蛇马羊猴鸡狗猪): days clashing that zodiac (当日冲X) are excluded from matches and counted in excludedByClash. Ask for the zodiac when picking days for a person.',
+      },
     },
     output: {
       schema: {
@@ -265,10 +306,13 @@ function buildPickTool(toolName: string) {
                 tianShen: { type: 'string', required: true },
                 tianShenType: { type: 'string', required: true },
                 zhiXing: { type: 'string', required: true },
+                chongZodiac: { type: 'string', required: true },
                 yi: { type: 'array', required: true, items: { type: 'string' } },
               },
             },
           },
+          zodiac: { type: 'string' },
+          excludedByClash: { type: 'integer' },
           notes: { type: 'array', items: { type: 'string' } },
           availableTerms: { type: 'array', items: { type: 'string' } },
           disclaimer: { type: 'string', required: true },
@@ -277,7 +321,7 @@ function buildPickTool(toolName: string) {
       render: (_args, value) => [{ type: 'text', text: renderPick(value) }],
     },
     execute(args) {
-      return Promise.resolve(pickDays(args.event, args.startDate, args.endDate))
+      return Promise.resolve(pickDays(args.event, args.startDate, args.endDate, args.zodiac))
     },
     presentCall: args => ({ card: 'generic', title: CARD_TITLES.pickDay, kind: 'other' }),
   })
@@ -570,4 +614,7 @@ export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
       )
     }
   }
+
+  // 斜杠命令：软探测注册（服务缺失/名字被占用都只降级，不影响工具）。
+  registerCommands(ctx)
 }
