@@ -92,7 +92,6 @@ cordis.patch.yml 两行组件均可带 config：
 npm install        # 安装依赖（含 devDeps）
 npm run build      # tsc 类型检查 + esbuild 打包（lib/ 提交进 git）
 npm test           # 构建 + node:test 单测（已知日期/八字命例/节气边界/事项判定/打卡连击/200 条古语池/抽签确定性，39 例）
-node scripts/e2e-headless.mjs   # 真实宿主 e2e（见下）
 ```
 
 数据与脚本说明：
@@ -107,9 +106,6 @@ node scripts/e2e-headless.mjs   # 真实宿主 e2e（见下）
   `zh.json` 提供中文标题「黄历·八字 (dsh-almanac)」）；`locale-skill/` 服务于 skill 子路径组件行
   （经 exports `./skill/locale/*.json` 暴露）。
 - `scripts/probe-lunar.mjs`：lunar-javascript API 探测（开发期核对字段名用）。
-- `scripts/e2e-headless.mjs`：真实 dsh 运行时 e2e（四场景断言 + 证据落盘）。注意：dsh 0.2.2 起
-  headless 一次性任务改用 launch-time credentials，官方账号通道需桌面端在线；历史网关通道需
-  127.0.0.1:7863 的 OpenAI 兼容网关在线。证据输出在 `scripts/e2e/out/`（已 gitignore）。
 
 ## 已知限制
 
