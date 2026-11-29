@@ -36,14 +36,21 @@
       "types": "./lib/skill-entry.d.ts",
       "default": "./lib/skill-entry.js"
     },
+    "./skill/locale/*.json": "./locale-skill/*.json",
+    "./skill/icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
   "files": [
     "lib",
     "data",
     "skills",
+    "locale",
+    "locale-skill",
+    "icon.svg",
     "cordis.patch.yml"
   ],
+  "icon": "icon.svg",
   "engines": {
     "node": ">=24",
     "dsh": ">=0.2.0-rc.2 <0.3.0"
