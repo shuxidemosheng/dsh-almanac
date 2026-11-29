@@ -4,8 +4,21 @@ export declare const DISCLAIMER = "\u4F20\u7EDF\u5386\u6CD5\u4E0E\u547D\u7406\u5
 export declare const PICK_MAX_DAYS = 62;
 /** 择日返回明细的上限：超过 40 条命中说明范围内吉日很密，列表没必要全给。 */
 export declare const PICK_MAX_LISTED = 40;
-/** 生成单日完整黄历数据。date 未提供时取今天；hour 提供时附该时辰完整宜忌。 */
-export declare function buildAlmanac(date: string | undefined, hour?: number): import('./types.js').AlmanacDay;
+/** forward 模式向后扫描的天数上限（返回值有 limit 封顶，token 可控，所以范围可以放宽）。 */
+export declare const PICK_FORWARD_MAX_DAYS = 180;
+/** forward 模式默认命中上限。 */
+export declare const PICK_FORWARD_DEFAULT_LIMIT = 5;
+/** 生成单日完整黄历数据。date 未提供时取今天；hour 提供时附该时辰完整宜忌；event 提供时附单事项判定。 */
+export declare function buildAlmanac(date: string | undefined, hour?: number, event?: string): import('./types.js').AlmanacDay;
+/**
+ * 五档判定（对照 zeri-mcp 的 checkDate 语义，馀事勿取日显式判"不宜"）：
+ * - 忌/宜：当日忌/宜列表直接含目标词条（忌优先——两表同提时按更严格的一档）；
+ * - 不宜：宜为"馀事勿取"或忌为"诸事不宜"——黄历未认可任何正经事项；
+ * - 未明确：两表都没提到该事项（黄历无表态）；
+ * - 未收录：事项不在词条表与别名映射里。
+ * hour 同时给出时附该时辰宜忌的复核（hourCheck），当日判定与时辰判定分开呈现。
+ */
+export declare function judgeEvent(day: import('./types.js').AlmanacDay, event: string, hour?: number): import('./types.js').EventVerdict;
 /**
  * 2020–2030 扫描得到的宜词条全集（构建期探测固化）。
  * 末尾的 "无" / "馀事勿取" / "诸事不宜" 是占位词，不参与事项匹配。
@@ -21,8 +34,29 @@ export interface ResolvedEvent {
  * ③ 与标准词条互为子串。全失败返回空数组。
  */
 export declare function resolveEvent(input: string): ResolvedEvent;
-/** 逐日扫描 [start, end] 闭区间，筛出"宜"含任一目标词条的日子；zodiac 给定时剔除冲煞日。 */
-export declare function pickDays(event: string, start: string, end: string, zodiac?: string): import('./types.js').PickResult;
+/** pickDays 的选项（0.3.0 起选项式：日期可省 → forward 模式）。 */
+export interface PickOptions {
+    /** 事项（口语词或标准词条） */
+    event: string;
+    /** 显式范围起点；不给 = forward 模式（两个必须同时给） */
+    startDate?: string;
+    /** 显式范围终点（含）；不给 = forward 模式（两个必须同时给） */
+    endDate?: string;
+    /** 择日对象生肖，剔除当日冲该生肖的日子 */
+    zodiac?: string;
+    /** 只保留周六/日的命中（婚嫁等需要亲友到场的场景） */
+    weekendOnly?: boolean;
+    /** forward 模式命中上限（1-10，默认 5）；range 模式忽略（按 40 上限截断） */
+    limit?: number;
+}
+/**
+ * 择吉日扫描。两种模式：
+ * - range：显式 [startDate, endDate] 闭区间（≤62 天），返回全部命中（明细上限 40 条）；
+ * - forward（0.3.0）：日期省略时从今天向后扫最多 180 天，凑满 limit（默认 5）个命中即停，
+ *   rangeStart/rangeEnd/totalDays 反映实际扫过的区间。
+ * zodiac/weekendOnly 两种模式都生效；事项未收录时 matchedEvent=false 且不扫描。
+ */
+export declare function pickDays(options: PickOptions): import('./types.js').PickResult;
 export interface BaziInput {
     year: number;
     month: number;

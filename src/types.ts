@@ -19,6 +19,37 @@ export interface AlmanacConfig {
   }
 }
 
+// —— 事项判定（almanac_today 的 event 参数，0.3.0） ——
+
+/** 单日单事项的五档判定。 */
+export type EventVerdictLevel = '宜' | '忌' | '不宜' | '未明确' | '未收录'
+
+/** 指定时辰时对同一事项的复核（该时辰的宜忌列表怎么讲）。 */
+export interface EventHourCheck {
+  /** 时辰起始时刻，如 "13:00" */
+  start: string
+  /** 时辰地支名，如 "未" */
+  name: string
+  /** 宜 | 忌 | 未明确 */
+  verdict: '宜' | '忌' | '未明确'
+  /** 判定依据一句话 */
+  reason: string
+}
+
+/** almanac_today 带 event 参数时的判定结果。 */
+export interface EventVerdict {
+  /** 用户原始事项 */
+  event: string
+  /** 解析出的黄历词条（空数组 = 未收录） */
+  resolvedTerms: string[]
+  /** 五档判定 */
+  verdict: EventVerdictLevel
+  /** 判定依据一句话（转述给用户可直接引用） */
+  reason: string
+  /** hour 参数同时给出时才有：该时辰的复核 */
+  hourCheck?: EventHourCheck
+}
+
 // —— almanac_today 输出 ——
 
 /** 十二时辰吉时格的紧凑条目（13 条：子时跨 00:00 与 23:00 各一条）。 */
@@ -105,6 +136,8 @@ export interface AlmanacDay {
   times: TimeSlot[]
   /** hour 参数命中时的该时辰完整宜忌 */
   hourDetail?: HourDetail
+  /** event 参数给出时的单事项判定 */
+  eventVerdict?: EventVerdict
   /** 免责声明 */
   disclaimer: string
 }
@@ -113,6 +146,8 @@ export interface AlmanacDay {
 
 export interface PickedDay {
   date: string
+  /** 星期几（中文，如 "周日"） */
+  weekday: string
   lunarText: string
   dayGanZhi: string
   tianShen: string
@@ -127,16 +162,26 @@ export interface PickedDay {
 export interface PickResult {
   /** 用户原始事项 */
   event: string
+  /** 扫描模式：range = 显式日期范围；forward = 从今天向后扫描（0.3.0） */
+  mode: 'range' | 'forward'
+  /** 事项是否命中黄历词条表（false = 未收录，days 恒为空） */
+  matchedEvent: boolean
   /** 实际用于匹配的黄历标准词条 */
   resolvedTerms: string[]
   rangeStart: string
   rangeEnd: string
-  /** 实际扫描天数 */
+  /** 实际扫描天数（forward 模式 = 停下前扫过的天数） */
   totalDays: number
   /** 命中天数（days 可能因截断少于 matched；提供 zodiac 时已剔除冲煞日） */
   matched: number
-  /** 命中日明细（上限 40 条，截断时 notes 说明） */
+  /** 命中日明细（range 模式上限 40 条，截断时 notes 说明） */
   days: PickedDay[]
+  /** 仅周末过滤（true 时只保留周六/日命中） */
+  weekendOnly?: boolean
+  /** 仅周末过滤时被跳过的非周末命中日数量 */
+  excludedByWeekend?: number
+  /** forward 模式的命中上限（1-10，默认 5） */
+  limit?: number
   /** 生肖过滤时传入的生肖 */
   zodiac?: string
   /** 生肖过滤时被剔除的冲煞日数量 */

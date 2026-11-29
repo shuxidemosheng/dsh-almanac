@@ -127,14 +127,6 @@ export function parsePickArgs(raw: string): ParsedPickArgs {
   }
 }
 
-/** 今天起往后 n 天的 YYYY-MM-DD（本机时区）。 */
-function dateAfterDays(days: number): string {
-  const now = new Date()
-  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days)
-  const pad = (n: number): string => String(n).padStart(2, '0')
-  return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}`
-}
-
 // —— 命令定义 ——
 
 interface CommandSpec {
@@ -176,22 +168,24 @@ function buildCommands(): CommandSpec[] {
     },
     {
       name: 'zeji',
-      description: '择吉日：/zeji 搬家 属马 2026-12-01 2026-12-31（日期与生肖可省，默认查未来 30 天）',
+      description: '择吉日：/zeji 搬家 属马 2026-12-01 2026-12-31（日期可省，省略时从今天向后找前几个好日子）',
       hint: '事项 [生肖] [起始日 结束日]',
       run(rawInput) {
         const args = parsePickArgs(rawInput)
         if (args.event === '') {
           return [
             '用法：/zeji 事项 [生肖] [起始日 结束日]',
-            '例：/zeji 搬家',
-            '例：/zeji 搬家 属马',
-            '例：/zeji 开业 2027-01-01 2027-01-31',
-            '日期可省略（默认今天起 30 天）；带生肖则自动剔除冲煞日；范围最长 62 天。',
+            '例：/zeji 搬家（从今天向后找，返回前 5 个好日子）',
+            '例：/zeji 搬家 属马（自动剔除冲马日）',
+            '例：/zeji 开业 2027-01-01 2027-01-31（显式范围，最长 62 天）',
           ].join('\n')
         }
-        const start = args.startDate ?? dateAfterDays(0)
-        const end = args.endDate ?? dateAfterDays(29)
-        return renderPick(pickDays(args.event, start, end, args.zodiac))
+        return renderPick(pickDays({
+          event: args.event,
+          ...(args.startDate !== undefined ? { startDate: args.startDate } : {}),
+          ...(args.endDate !== undefined ? { endDate: args.endDate } : {}),
+          ...(args.zodiac !== undefined ? { zodiac: args.zodiac } : {}),
+        }))
       },
     },
     {

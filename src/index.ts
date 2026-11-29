@@ -75,15 +75,21 @@ const DESCRIBE_TODAY =
   "Query the Chinese almanac (黄历) for one Gregorian date (defaults to today): lunar date, GanZhi, "
   + '宜/忌 lists, 冲煞, 黄道/黑道 deity, 12-day officer (建除), lucky-god directions, NaYin, PengZu taboos, '
   + '28 lunar mansions, festivals, plus a 13-slot 时辰 grid (吉时/凶时 per hour). Pass `hour` (0-23) to also get '
-  + 'that 时辰\'s full 宜/忌 lists in hourDetail. Use for questions like "今天宜什么 / 黄历 / 宜忌 / 吉时 / 农历 / 黄道吉日当天怎么样". '
+  + 'that 时辰\'s full 宜/忌 lists in hourDetail. Pass `event` (e.g. 签约/搬家/结婚) to also get a verdict for '
+  + 'that one activity: 宜 / 忌 / 不宜 (馀事勿取 day) / 未明确 (not on that day\'s lists) / 未收录 (unknown term), '
+  + 'with an hour-level recheck in eventVerdict.hourCheck when `hour` is also given. '
+  + 'Use for questions like "今天宜什么 / 明天适合签约吗 / 黄历 / 宜忌 / 吉时 / 农历 / 黄道吉日当天怎么样". '
   + 'To find good days for a future event use almanac_pick_day instead. Offline computation, entertainment/reference only.'
 
 const DESCRIBE_PICK =
-  'Pick auspicious days (择吉日 / 黄道吉日) for an event by scanning each day\'s 宜 list in a date range (max 62 days). '
-  + '`event` accepts colloquial Chinese (搬家/结婚/开业/签约...) or a standard almanac term (移徙/嫁娶/开市...); '
-  + 'when nothing matches, the response carries the full vocabulary list — ask the user to rephrase, never guess a date. '
+  'Pick auspicious days (择吉日 / 黄道吉日) for an event by scanning each day\'s 宜 list. '
+  + '`event` accepts colloquial Chinese (搬家/结婚/开业/签约...) or a standard almanac term (移徙/嫁娶/开市...). '
+  + 'Two scan modes: give BOTH `startDate`+`endDate` (inclusive, max 62 days) for an explicit window, '
+  + 'or give NEITHER to scan forward from today and return the first `limit` (default 5, max 10) hits within 180 days. '
+  + '`weekendOnly` keeps 周六/周日 matches only — use it when guests are involved (weddings, openings). '
   + 'Pass `zodiac` (the asker\'s zodiac) to exclude days clashing them — ask for the zodiac when picking for a person. '
-  + 'For a single day\'s details use almanac_today.'
+  + 'When `matchedEvent` is false the event matched no almanac term and the response carries the full vocabulary '
+  + 'list — ask the user to rephrase, never guess a date. For a single day\'s details or verdict use almanac_today.'
 
 const DESCRIBE_BAZI =
   'BaZi (八字/四柱) chart from a birth date (+ optional time): four GanZhi pillars, WuXing counts, NaYin, '
@@ -121,6 +127,10 @@ function buildTodayTool(toolName: string) {
       hour: {
         type: 'integer',
         description: 'Optional hour 0-23 (24h clock): when given, the response adds hourDetail with that 时辰\'s full 宜/忌 lists. The 13-slot 吉时 grid is always included.',
+      },
+      event: {
+        type: 'string',
+        description: 'Optional activity to judge for that day (口语词或词条, e.g. 签约/搬家/结婚). The response adds eventVerdict: 宜 | 忌 | 不宜 (馀事勿取 day) | 未明确 (not on that day\'s lists) | 未收录 (unknown term); with `hour` also given, eventVerdict.hourCheck rechecks that 时辰\'s 宜/忌.',
       },
     },
     output: {
@@ -243,13 +253,33 @@ function buildTodayTool(toolName: string) {
               ji: { type: 'array', required: true, items: { type: 'string' } },
             },
           },
+          eventVerdict: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              event: { type: 'string', required: true },
+              resolvedTerms: { type: 'array', required: true, items: { type: 'string' } },
+              verdict: { type: 'string', required: true, enum: ['宜', '忌', '不宜', '未明确', '未收录'] },
+              reason: { type: 'string', required: true },
+              hourCheck: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  start: { type: 'string', required: true },
+                  name: { type: 'string', required: true },
+                  verdict: { type: 'string', required: true, enum: ['宜', '忌', '未明确'] },
+                  reason: { type: 'string', required: true },
+                },
+              },
+            },
+          },
           disclaimer: { type: 'string', required: true },
         },
       },
       render: (_args, value) => [{ type: 'text', text: renderAlmanac(value) }],
     },
     execute(args) {
-      return Promise.resolve(buildAlmanac(args.date, args.hour))
+      return Promise.resolve(buildAlmanac(args.date, args.hour, args.event))
     },
     presentCall: () => ({ card: 'generic', title: CARD_TITLES.today, kind: 'other' }),
   })
@@ -268,18 +298,24 @@ function buildPickTool(toolName: string) {
       },
       startDate: {
         type: 'string',
-        required: true,
-        description: 'Range start, Gregorian "YYYY-MM-DD".',
+        description: 'Explicit range start, Gregorian "YYYY-MM-DD". Give BOTH startDate and endDate for an explicit window (max 62 days) — or give NEITHER to scan forward from today (returns the first `limit` hits within 180 days).',
       },
       endDate: {
         type: 'string',
-        required: true,
-        description: 'Range end (inclusive), Gregorian "YYYY-MM-DD". Max 62 days from startDate.',
+        description: 'Explicit range end (inclusive), Gregorian "YYYY-MM-DD". Must be given together with startDate.',
       },
       zodiac: {
         type: 'string',
         enum: [...ZODIAC_LIST],
         description: 'Optional asker zodiac (鼠牛虎兔龙蛇马羊猴鸡狗猪): days clashing that zodiac (当日冲X) are excluded from matches and counted in excludedByClash. Ask for the zodiac when picking days for a person.',
+      },
+      weekendOnly: {
+        type: 'boolean',
+        description: 'Keep 周六/周日 matches only (skipped non-weekend hits are counted in excludedByWeekend). Use when guests are involved — weddings, openings, gatherings.',
+      },
+      limit: {
+        type: 'integer',
+        description: 'Forward scan only (no startDate/endDate): stop after this many hits, 1-10, default 5.',
       },
     },
     output: {
@@ -288,6 +324,8 @@ function buildPickTool(toolName: string) {
         additionalProperties: false,
         properties: {
           event: { type: 'string', required: true },
+          mode: { type: 'string', required: true, enum: ['range', 'forward'] },
+          matchedEvent: { type: 'boolean', required: true },
           resolvedTerms: { type: 'array', required: true, items: { type: 'string' } },
           rangeStart: { type: 'string', required: true },
           rangeEnd: { type: 'string', required: true },
@@ -301,6 +339,7 @@ function buildPickTool(toolName: string) {
               additionalProperties: false,
               properties: {
                 date: { type: 'string', required: true },
+                weekday: { type: 'string', required: true },
                 lunarText: { type: 'string', required: true },
                 dayGanZhi: { type: 'string', required: true },
                 tianShen: { type: 'string', required: true },
@@ -311,6 +350,9 @@ function buildPickTool(toolName: string) {
               },
             },
           },
+          weekendOnly: { type: 'boolean' },
+          excludedByWeekend: { type: 'integer' },
+          limit: { type: 'integer' },
           zodiac: { type: 'string' },
           excludedByClash: { type: 'integer' },
           notes: { type: 'array', items: { type: 'string' } },
@@ -321,7 +363,14 @@ function buildPickTool(toolName: string) {
       render: (_args, value) => [{ type: 'text', text: renderPick(value) }],
     },
     execute(args) {
-      return Promise.resolve(pickDays(args.event, args.startDate, args.endDate, args.zodiac))
+      return Promise.resolve(pickDays({
+        event: args.event,
+        startDate: args.startDate,
+        endDate: args.endDate,
+        zodiac: args.zodiac,
+        weekendOnly: args.weekendOnly,
+        limit: args.limit,
+      }))
     },
     presentCall: args => ({ card: 'generic', title: CARD_TITLES.pickDay, kind: 'other' }),
   })

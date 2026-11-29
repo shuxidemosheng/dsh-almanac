@@ -102,27 +102,33 @@ test('bazi 非法输入：越界时辰与不存在的农历日期', () => {
 
 // —— 择吉日 ——
 
-test('pick 搬家：映射到移徙，命中日宜列表都含该词条', () => {
-  const result = pickDays('搬家', '2026-12-01', '2026-12-31')
+test('pick 搬家：映射到移徙，命中日宜列表都含该词条，输出带 mode/matchedEvent/weekday', () => {
+  const result = pickDays({ event: '搬家', startDate: '2026-12-01', endDate: '2026-12-31' })
+  assert.equal(result.mode, 'range')
+  assert.equal(result.matchedEvent, true)
   assert.deepEqual(result.resolvedTerms, ['移徙'])
   assert.ok(result.matched > 0)
   for (const day of result.days) {
     assert.ok(day.yi.includes('移徙'))
     assert.ok(day.tianShenType === '黄道' || day.tianShenType === '黑道')
+    assert.ok(/^周[一二三四五六日]$/.test(day.weekday))
   }
 })
 
-test('pick 未知事项：返回可用词条表并给引导 notes', () => {
-  const result = pickDays('开摇滚演唱会', '2026-12-01', '2026-12-31')
+test('pick 未知事项：返回可用词条表并给引导 notes，matchedEvent=false', () => {
+  const result = pickDays({ event: '开摇滚演唱会', startDate: '2026-12-01', endDate: '2026-12-31' })
   assert.deepEqual(result.resolvedTerms, [])
+  assert.equal(result.matchedEvent, false)
   assert.equal(result.days.length, 0)
   assert.ok(Array.isArray(result.availableTerms) && result.availableTerms.length > 50)
   assert.ok(result.notes.some(note => note.includes('did not match')))
 })
 
-test('pick 范围校验：超过 62 天抛错，倒置范围抛错', () => {
-  assert.throws(() => pickDays('嫁娶', '2026-01-01', '2026-12-31'), /too wide/)
-  assert.throws(() => pickDays('嫁娶', '2026-12-31', '2026-12-01'), /on or after/)
+test('pick 范围校验：超过 62 天抛错，倒置范围抛错，只给单边日期抛错', () => {
+  assert.throws(() => pickDays({ event: '嫁娶', startDate: '2026-01-01', endDate: '2026-12-31' }), /too wide/)
+  assert.throws(() => pickDays({ event: '嫁娶', startDate: '2026-12-31', endDate: '2026-12-01' }), /on or after/)
+  assert.throws(() => pickDays({ event: '嫁娶', startDate: '2026-12-01' }), /together/)
+  assert.throws(() => pickDays({ event: '嫁娶', endDate: '2026-12-31' }), /together/)
 })
 
 test('pick 事件别名解析：口语词与标准词条', () => {
@@ -219,13 +225,13 @@ test('almanac hourDetail：14 点 → 未时丁未；23 点 → 晚子壬子；�
 // —— 择日生肖过滤（0.2.0） ——
 
 test('pick zodiac：属马过滤剔除冲马日（12-04 壬子日冲马），明细带 chongZodiac', () => {
-  const plain = pickDays('搬家', '2026-12-01', '2026-12-31')
+  const plain = pickDays({ event: '搬家', startDate: '2026-12-01', endDate: '2026-12-31' })
   assert.equal(plain.matched, 6)
   for (const day of plain.days) {
     assert.ok(typeof day.chongZodiac === 'string' && day.chongZodiac.length > 0)
   }
 
-  const filtered = pickDays('搬家', '2026-12-01', '2026-12-31', '马')
+  const filtered = pickDays({ event: '搬家', startDate: '2026-12-01', endDate: '2026-12-31', zodiac: '马' })
   assert.equal(filtered.zodiac, '马')
   assert.equal(filtered.excludedByClash, 1)
   assert.equal(filtered.matched, 5)
@@ -240,7 +246,90 @@ test('pick zodiac：属马过滤剔除冲马日（12-04 壬子日冲马），明
 })
 
 test('pick zodiac：非法生肖报错', () => {
-  assert.throws(() => pickDays('嫁娶', '2026-12-01', '2026-12-31', '猫'), /zodiac must be one of/)
+  assert.throws(() => pickDays({ event: '嫁娶', startDate: '2026-12-01', endDate: '2026-12-31', zodiac: '猫' }), /zodiac must be one of/)
+})
+
+// —— 单事项判定（0.3.0） ——
+
+test('verdict 宜/忌：2026-11-29 祭祀→宜，结婚（别名→嫁娶）→忌', () => {
+  const yi = buildAlmanac('2026-11-29', undefined, '祭祀')
+  assert.equal(yi.eventVerdict.verdict, '宜')
+  assert.deepEqual(yi.eventVerdict.resolvedTerms, ['祭祀'])
+  assert.ok(yi.eventVerdict.reason.includes('祭祀'))
+
+  const ji = buildAlmanac('2026-11-29', undefined, '结婚')
+  assert.equal(ji.eventVerdict.verdict, '忌')
+  assert.deepEqual(ji.eventVerdict.resolvedTerms, ['嫁娶'])
+  assert.ok(ji.eventVerdict.reason.includes('嫁娶'))
+})
+
+test('verdict 未明确/未收录：栽种两表无提名；未知事项不给词条', () => {
+  const unclear = buildAlmanac('2026-11-29', undefined, '栽种')
+  assert.equal(unclear.eventVerdict.verdict, '未明确')
+
+  const unknown = buildAlmanac('2026-11-29', undefined, '开摇滚演唱会')
+  assert.equal(unknown.eventVerdict.verdict, '未收录')
+  assert.deepEqual(unknown.eventVerdict.resolvedTerms, [])
+})
+
+test('verdict 不宜：2026-12-07 馀事勿取日搬家→不宜，但已列出的祭祀→宜', () => {
+  const blocked = buildAlmanac('2026-12-07', undefined, '搬家')
+  assert.equal(blocked.eventVerdict.verdict, '不宜')
+
+  const allowed = buildAlmanac('2026-12-07', undefined, '祭祀')
+  assert.equal(allowed.eventVerdict.verdict, '宜')
+})
+
+test('verdict hourCheck：1998-08-23 14 点未时宜含嫁娶 → 结婚复核宜；不带 hour 无复核', () => {
+  const withHour = buildAlmanac('1998-08-23', 14, '结婚')
+  assert.equal(withHour.eventVerdict.hourCheck.name, '未')
+  assert.equal(withHour.eventVerdict.hourCheck.start, '13:00')
+  assert.equal(withHour.eventVerdict.hourCheck.verdict, '宜')
+
+  const noHour = buildAlmanac('1998-08-23', undefined, '结婚')
+  assert.equal(noHour.eventVerdict.hourCheck, undefined)
+})
+
+test('verdict 渲染：renderAlmanac 输出判定行与时辰复核', () => {
+  const rendered = renderAlmanac(buildAlmanac('1998-08-23', 14, '结婚'))
+  assert.ok(rendered.includes('事项判定：'))
+  assert.ok(rendered.includes('时辰复核：'))
+})
+
+// —— forward 模式与 weekendOnly（0.3.0） ——
+
+test('pick forward：省略日期从今天向后扫，limit 命中即停且升序', () => {
+  const fwd = pickDays({ event: '搬家', limit: 3 })
+  assert.equal(fwd.mode, 'forward')
+  assert.equal(fwd.matchedEvent, true)
+  assert.equal(fwd.limit, 3)
+  assert.ok(fwd.matched >= 1 && fwd.matched <= 3, `matched=${fwd.matched}`)
+  assert.ok(fwd.totalDays >= 1 && fwd.totalDays <= 180)
+  for (const day of fwd.days) {
+    assert.ok(day.yi.includes('移徙'))
+    assert.ok(day.date >= fwd.rangeStart)
+  }
+  const dates = fwd.days.map(day => day.date)
+  assert.deepEqual(dates, [...dates].sort())
+})
+
+test('pick forward：不传 limit 默认 5', () => {
+  const fwd = pickDays({ event: '嫁娶' })
+  assert.equal(fwd.limit, 5)
+  assert.ok(fwd.matched <= 5)
+})
+
+test('pick weekendOnly：2026-12 只留周日命中（12-06/20/27），跳过 3 个非周末', () => {
+  const result = pickDays({ event: '搬家', startDate: '2026-12-01', endDate: '2026-12-31', weekendOnly: true })
+  assert.equal(result.weekendOnly, true)
+  assert.equal(result.matched, 3)
+  assert.equal(result.excludedByWeekend, 3)
+  assert.deepEqual(result.days.map(day => day.date), ['2026-12-06', '2026-12-20', '2026-12-27'])
+  for (const day of result.days) assert.equal(day.weekday, '周日')
+  assert.ok(result.notes.some(note => note.includes('Weekend filter')))
+
+  const rendered = renderPick(result)
+  assert.ok(rendered.includes('周日'))
 })
 
 // —— 斜杠命令参数解析（0.2.0） ——
