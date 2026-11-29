@@ -1,0 +1,94 @@
+# @shuxidemosheng/dsh-almanac
+
+DeepSeek Harness（dsh）的黄历工具箱插件：**今日黄历（宜忌）、八字排盘、择吉日、观音灵签 + 每日运势**。
+手机日历上那种"今天宜嫁娶、忌动土"的黄历体验，直接搬进对话里。
+
+全部计算离线完成（历法/八字用 [lunar-javascript](https://github.com/6tail/lunar-javascript)，签文数据离线内嵌），运行时零网络请求。
+
+## 功能与工具
+
+| 工具 | 功能 | 关键参数 |
+|---|---|---|
+| `almanac_today` | 单日黄历：农历、干支、节气、宜/忌、冲煞、黄道/黑道、建除十二神、喜神/财神/福神方位、纳音、彭祖百忌、二十八宿、节日 | `date`（YYYY-MM-DD，缺省今天） |
+| `almanac_pick_day` | 择吉日：扫描日期范围内每天"宜"列表，筛出适合某事项的日子 | `event`（口语词或黄历词条）、`startDate`、`endDate`（≤62 天） |
+| `bazi_chart` | 八字排盘：四柱干支、五行统计、十神、藏干、纳音、胎元/命宫/身宫；给性别则排大运 | 公历/农历输入（农历闰月用负数月份，如 2023 闰二月 → `month: -2`）、`hour`、`gender`、`sect`（晚子时流派） |
+| `fortune_draw` | 观音灵签（100 签离线）+ 每日运势（黄道/黑道、建除、冲煞因子 + 同日确定性种子） | `mode: daily/draw`、`zodiac`、`question`、`seed` |
+
+配套技能 `chinese-almanac`：教模型何时用哪个工具、排八字前如何问齐历法/时辰/性别、
+晚子时歧义如何确认，并统一转述免责声明。技能与工具是两行独立组件，可在插件页分别开关。
+
+## 安装
+
+```bash
+# 方式一：npm 包名（发布后）
+dsh plugin --profile <profile名> add @shuxidemosheng/dsh-almanac --registry=https://registry.npmjs.org
+
+# 方式二：git 直装
+dsh plugin --profile <profile名> add https://github.com/shuxidemosheng/dsh-tool-almanac-plus
+
+# 本地开发迭代
+dsh plugin --profile headless add link:D:/AIcoding/dsh-tool-almanac-plus
+```
+
+桌面端装完需**完全退出应用（含托盘）再启动**。`--registry` 参数很重要：走镜像源会因
+平台包元数据缺失触发 `minimumReleaseAge` 拦停。
+
+## 兼容性
+
+`engines.dsh: >=0.2.0-rc.2 <0.3.0`，peerDependencies 锁同区间（devDependencies 锁 0.2.1-rc.2 实测版本）。
+Node ≥ 24。运行时依赖仅 `lunar-javascript`（零依赖纯 JS，无平台二进制）。
+
+## 配置
+
+cordis.patch.yml 两行组件均可带 config：
+
+```yaml
+- insert:
+    - id: almanac
+      name: '@shuxidemosheng/dsh-almanac'
+      config:
+        toolNames:            # 与其他插件工具重名时改名并存
+          today: almanac_today
+          pickDay: almanac_pick_day
+          bazi: bazi_chart
+          fortune: fortune_draw
+    - id: almanac-skill
+      name: '@shuxidemosheng/dsh-almanac/skill'
+      config:
+        dir: skills/chinese-almanac
+```
+
+## 开发
+
+```bash
+npm install        # 安装依赖（含 devDeps）
+npm run build      # tsc 类型检查 + esbuild 打包（lib/ 提交进 git）
+npm test           # 构建 + node:test 单测（已知日期/八字命例/节气边界/抽签确定性，19 例）
+node scripts/e2e-headless.mjs   # 真实宿主 e2e（见下）
+```
+
+数据与脚本说明：
+
+- `data/guanyin-100.json`：100 签签文（编号/签题/等级/签诗/浅释/象辞/分项断语），构建期由
+  `scripts/build-fortune-data.mjs` 从 [yumi966/guanyin-lingqian](https://github.com/yumi966/guanyin-lingqian)
+  （MIT）提取并繁转简（opencc-js）。原文为民间流传电子文本，不同庙宇版本存在差异，原样采用、不擅自补写。
+- `scripts/probe-lunar.mjs`：lunar-javascript API 探测（开发期核对字段名用）。
+- `scripts/e2e-headless.mjs`：真实 dsh 运行时 e2e（四场景断言 + 证据落盘）。注意：dsh 0.2.2 起
+  headless 一次性任务改用 launch-time credentials，官方账号通道需桌面端在线；历史网关通道需
+  127.0.0.1:7863 的 OpenAI 兼容网关在线。证据输出在 `scripts/e2e/out/`（已 gitignore）。
+
+## 已知限制
+
+- 宜忌数据来自 lunar-javascript 作者整理的查表（十余年黄历规律），作者自注"可能与其他数据
+  存在出入"，仅供参考。
+- 观音灵签 27 签原文未标吉凶等级（数据源如此），输出显示为空。
+- 每日运势的分数是把黄历因子（黄道/黑道、建除、冲煞）娱乐化的粗略合成，非命理学结论。
+
+## 免责声明
+
+传统历法、命理与占卜内容仅供参考与娱乐，不构成医疗、法律、投资、心理等专业建议。
+
+## 许可
+
+MIT。签文数据整理自 [yumi966/guanyin-lingqian](https://github.com/yumi966/guanyin-lingqian)（MIT），
+历法计算依赖 [lunar-javascript](https://github.com/6tail/lunar-javascript)（MIT）。

@@ -1,0 +1,573 @@
+/**
+ * dsh-almanac：DeepSeek Harness 的黄历工具箱。
+ *
+ * 四个模型工具，全部纯本地计算（lunar-javascript + 离线签文 JSON），无网络请求：
+ * - almanac_today   单日黄历（宜忌/干支/冲煞/黄黑道/吉神方位/纳音/彭祖/星宿/节日）
+ * - almanac_pick_day 择吉日：扫描日期范围内"宜"含目标事项的日子
+ * - bazi_chart      八字排盘（四柱/五行/十神/纳音/胎元命宫/大运）
+ * - fortune_draw    观音灵签（100 签离线）+ 每日运势（黄历因子 + 确定性种子）
+ *
+ * 纪律（沿用 dsh-tool-todo-plus 的教训）：
+ * - 绝不 export default（Loader 的 unwrapExports 会折叠模块并丢弃 inject）；
+ * - 每个工具注册各自 try/catch，注册失败记日志后继续（entry 激活失败会让
+ *   会话创建失败，输家必须优雅退出）；
+ * - 注册前用 ctx.tools.get 冲突守卫，同名工具让位不硬抢；
+ * - output.schema 与 types.ts 一一对应，宿主对返回值强制校验。
+ */
+import type { Context } from '@deepseek-ai/cordis'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { buildAlmanac, buildBazi, pickDays, ZODIAC_LIST } from './lunar-core.js'
+import { fortuneDraw } from './fortune.js'
+import { renderAlmanac, renderBazi, renderFortune, renderPick } from './render.js'
+import type { AlmanacConfig } from './types.js'
+
+export const name = 'almanac'
+
+/** 宿主服务依赖：tools（注册模型工具）。 */
+export const inject = ['tools'] as const
+
+// —— 配置 ——
+
+/** 默认工具名（patch config 的 toolNames 可覆盖，用于与其他插件并存）。 */
+const DEFAULT_NAMES = {
+  today: 'almanac_today',
+  pickDay: 'almanac_pick_day',
+  bazi: 'bazi_chart',
+  fortune: 'fortune_draw',
+} as const
+
+/** 手写配置校验：未知键直接抛错，让部署笔误启动时就炸出来。 */
+function resolveConfig(config: AlmanacConfig | undefined): { today: string; pickDay: string; bazi: string; fortune: string } {
+  if (config === undefined) return { ...DEFAULT_NAMES }
+  const unknown = Object.keys(config).filter(key => key !== 'toolNames')
+  if (unknown.length > 0) {
+    throw new Error(
+      `@shuxidemosheng/dsh-almanac config has unknown key(s) ${unknown.join(', ')}`
+      + ' — config is { toolNames?: { today?, pickDay?, bazi?, fortune? } }',
+    )
+  }
+  const names = config.toolNames ?? {}
+  const unknownNames = Object.keys(names).filter(
+    key => key !== 'today' && key !== 'pickDay' && key !== 'bazi' && key !== 'fortune',
+  )
+  if (unknownNames.length > 0) {
+    throw new Error(
+      `@shuxidemosheng/dsh-almanac config.toolNames has unknown key(s) ${unknownNames.join(', ')}`,
+    )
+  }
+  for (const [key, value] of Object.entries(names)) {
+    if (value !== undefined && (typeof value !== 'string' || value.trim() === '')) {
+      throw new Error(`@shuxidemosheng/dsh-almanac config.toolNames.${key} must be a non-empty string`)
+    }
+  }
+  return {
+    today: names.today?.trim() ?? DEFAULT_NAMES.today,
+    pickDay: names.pickDay?.trim() ?? DEFAULT_NAMES.pickDay,
+    bazi: names.bazi?.trim() ?? DEFAULT_NAMES.bazi,
+    fortune: names.fortune?.trim() ?? DEFAULT_NAMES.fortune,
+  }
+}
+
+// —— 工具 description（模型每次调用都可见，是行为纪律的主要载体）——
+
+const DESCRIBE_TODAY =
+  "Query the Chinese almanac (黄历) for one Gregorian date (defaults to today): lunar date, GanZhi, "
+  + '宜/忌 lists, 冲煞, 黄道/黑道 deity, 12-day officer (建除), lucky-god directions, NaYin, PengZu taboos, '
+  + '28 lunar mansions, festivals. Use for questions like "今天宜什么 / 黄历 / 宜忌 / 农历 / 黄道吉日当天怎么样". '
+  + 'To find good days for a future event use almanac_pick_day instead. Offline computation, entertainment/reference only.'
+
+const DESCRIBE_PICK =
+  'Pick auspicious days (择吉日 / 黄道吉日) for an event by scanning each day\'s 宜 list in a date range (max 62 days). '
+  + '`event` accepts colloquial Chinese (搬家/结婚/开业/签约...) or a standard almanac term (移徙/嫁娶/开市...); '
+  + 'when nothing matches, the response carries the full vocabulary list — ask the user to rephrase, never guess a date. '
+  + 'For a single day\'s details use almanac_today.'
+
+const DESCRIBE_BAZI =
+  'BaZi (八字/四柱) chart from a birth date (+ optional time): four GanZhi pillars, WuXing counts, NaYin, '
+  + 'Ten Gods (十神), hidden stems, 胎元/命宫/身宫, and 大运 (DaYun) when `gender` is provided. '
+  + 'Accepts solar or lunar birth dates (lunar leap months use negative month, e.g. 2023 leap 2nd month -> month -2). '
+  + 'Without `hour` the hour pillar is a 12:00 placeholder flagged unreliable — ask the user for birth time first, then call. '
+  + 'Entertainment/reference only.'
+
+const DESCRIBE_FORTUNE =
+  'Guanyin oracle lots (观音灵签, 100 lots, offline) and per-zodiac daily fortune. '
+  + 'mode=draw: draw one lot (optionally with the user\'s question); '
+  + 'mode=daily: day-level fortune for a zodiac, derived from that day\'s 黄道/黑道, 12-day officer and 冲煞 '
+  + '(deterministic for the same day+zodiac, not pure random). Entertainment only.'
+
+/** 统一的 presentCall 卡片标题。 */
+const CARD_TITLES = {
+  today: 'Query almanac (黄历)',
+  pickDay: 'Pick auspicious days (择吉日)',
+  bazi: 'BaZi chart (八字排盘)',
+  fortune: 'Fortune (运势/抽签)',
+} as const
+
+// —— 工具定义 ——
+
+/** almanac_today：单日黄历。 */
+function buildTodayTool(toolName: string) {
+  return defineTool({
+    name: toolName,
+    description: DESCRIBE_TODAY,
+    parameters: {
+      date: {
+        type: 'string',
+        description: 'Gregorian date "YYYY-MM-DD" (e.g. 2026-01-15). Omit for today.',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          date: { type: 'string', required: true },
+          weekday: { type: 'string', required: true },
+          lunarText: { type: 'string', required: true },
+          ganzhi: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              year: { type: 'string', required: true },
+              month: { type: 'string', required: true },
+              day: { type: 'string', required: true },
+            },
+          },
+          shengXiao: { type: 'string', required: true },
+          jieQi: { type: 'string', required: true },
+          nextJieQi: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              name: { type: 'string', required: true },
+              date: { type: 'string', required: true },
+            },
+          },
+          yi: { type: 'array', required: true, items: { type: 'string' } },
+          ji: { type: 'array', required: true, items: { type: 'string' } },
+          chongSha: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              desc: { type: 'string', required: true },
+              zodiac: { type: 'string', required: true },
+              sha: { type: 'string', required: true },
+            },
+          },
+          zhiXing: { type: 'string', required: true },
+          tianShen: { type: 'string', required: true },
+          tianShenType: { type: 'string', required: true },
+          tianShenLuck: { type: 'string', required: true },
+          positions: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              xi: { type: 'string', required: true },
+              cai: { type: 'string', required: true },
+              fu: { type: 'string', required: true },
+            },
+          },
+          naYin: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              year: { type: 'string', required: true },
+              month: { type: 'string', required: true },
+              day: { type: 'string', required: true },
+            },
+          },
+          pengZu: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              gan: { type: 'string', required: true },
+              zhi: { type: 'string', required: true },
+            },
+          },
+          dayLu: { type: 'string', required: true },
+          positionTai: { type: 'string', required: true },
+          xiu28: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              xiu: { type: 'string', required: true },
+              zheng: { type: 'string', required: true },
+              animal: { type: 'string', required: true },
+              gong: { type: 'string', required: true },
+              shou: { type: 'string', required: true },
+            },
+          },
+          xunKong: { type: 'string', required: true },
+          festivals: { type: 'array', required: true, items: { type: 'string' } },
+          otherFestivals: { type: 'array', required: true, items: { type: 'string' } },
+          disclaimer: { type: 'string', required: true },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: renderAlmanac(value) }],
+    },
+    execute(args) {
+      return Promise.resolve(buildAlmanac(args.date))
+    },
+    presentCall: () => ({ card: 'generic', title: CARD_TITLES.today, kind: 'other' }),
+  })
+}
+
+/** almanac_pick_day：择吉日。 */
+function buildPickTool(toolName: string) {
+  return defineTool({
+    name: toolName,
+    description: DESCRIBE_PICK,
+    parameters: {
+      event: {
+        type: 'string',
+        required: true,
+        description: 'The activity to find good days for. Colloquial Chinese (搬家/结婚/开业...) or a standard almanac term (移徙/嫁娶/开市...).',
+      },
+      startDate: {
+        type: 'string',
+        required: true,
+        description: 'Range start, Gregorian "YYYY-MM-DD".',
+      },
+      endDate: {
+        type: 'string',
+        required: true,
+        description: 'Range end (inclusive), Gregorian "YYYY-MM-DD". Max 62 days from startDate.',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          event: { type: 'string', required: true },
+          resolvedTerms: { type: 'array', required: true, items: { type: 'string' } },
+          rangeStart: { type: 'string', required: true },
+          rangeEnd: { type: 'string', required: true },
+          totalDays: { type: 'integer', required: true },
+          matched: { type: 'integer', required: true },
+          days: {
+            type: 'array',
+            required: true,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                date: { type: 'string', required: true },
+                lunarText: { type: 'string', required: true },
+                dayGanZhi: { type: 'string', required: true },
+                tianShen: { type: 'string', required: true },
+                tianShenType: { type: 'string', required: true },
+                zhiXing: { type: 'string', required: true },
+                yi: { type: 'array', required: true, items: { type: 'string' } },
+              },
+            },
+          },
+          notes: { type: 'array', items: { type: 'string' } },
+          availableTerms: { type: 'array', items: { type: 'string' } },
+          disclaimer: { type: 'string', required: true },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: renderPick(value) }],
+    },
+    execute(args) {
+      return Promise.resolve(pickDays(args.event, args.startDate, args.endDate))
+    },
+    presentCall: args => ({ card: 'generic', title: CARD_TITLES.pickDay, kind: 'other' }),
+  })
+}
+
+/** bazi_chart：八字排盘。 */
+function buildBaziTool(toolName: string) {
+  return defineTool({
+    name: toolName,
+    description: DESCRIBE_BAZI,
+    parameters: {
+      year: { type: 'integer', required: true, description: 'Birth year, e.g. 1998.' },
+      month: { type: 'integer', required: true, description: 'Birth month 1-12; lunar leap months use NEGATIVE month (2023 leap 2nd month -> -2).' },
+      day: { type: 'integer', required: true, description: 'Birth day of month.' },
+      hour: { type: 'integer', description: 'Birth hour 0-23 (24h clock). Omitting it makes the hour pillar a placeholder — ask first.' },
+      minute: { type: 'integer', description: 'Birth minute 0-59, default 0.' },
+      calendar: {
+        type: 'string',
+        enum: ['solar', 'lunar'],
+        description: 'Calendar of the input date: solar (default) or lunar.',
+      },
+      gender: {
+        type: 'string',
+        enum: ['male', 'female'],
+        description: 'Required for DaYun (大运): direction depends on gender + year-stem polarity.',
+      },
+      sect: {
+        type: 'integer',
+        enum: [1, 2],
+        description: 'Zi-hour convention: 1 = 23:00 counts as NEXT day pillar; 2 = late Zi-hour keeps current day (default).',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          calendar: { type: 'string', required: true },
+          solarText: { type: 'string', required: true },
+          lunarText: { type: 'string', required: true },
+          pillars: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              year: { type: 'string', required: true },
+              month: { type: 'string', required: true },
+              day: { type: 'string', required: true },
+              time: { type: 'string', required: true },
+            },
+          },
+          wuXing: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              year: { type: 'string', required: true },
+              month: { type: 'string', required: true },
+              day: { type: 'string', required: true },
+              time: { type: 'string', required: true },
+            },
+          },
+          wuXingCounts: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              木: { type: 'integer', required: true },
+              火: { type: 'integer', required: true },
+              土: { type: 'integer', required: true },
+              金: { type: 'integer', required: true },
+              水: { type: 'integer', required: true },
+            },
+          },
+          naYin: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              year: { type: 'string', required: true },
+              month: { type: 'string', required: true },
+              day: { type: 'string', required: true },
+              time: { type: 'string', required: true },
+            },
+          },
+          shiShenGan: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              year: { type: 'string', required: true },
+              month: { type: 'string', required: true },
+              time: { type: 'string', required: true },
+            },
+          },
+          shiShenZhi: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              year: { type: 'array', required: true, items: { type: 'string' } },
+              month: { type: 'array', required: true, items: { type: 'string' } },
+              day: { type: 'array', required: true, items: { type: 'string' } },
+              time: { type: 'array', required: true, items: { type: 'string' } },
+            },
+          },
+          hideGan: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              year: { type: 'array', required: true, items: { type: 'string' } },
+              month: { type: 'array', required: true, items: { type: 'string' } },
+              day: { type: 'array', required: true, items: { type: 'string' } },
+              time: { type: 'array', required: true, items: { type: 'string' } },
+            },
+          },
+          shengXiao: { type: 'string', required: true },
+          taiYuan: { type: 'string', required: true },
+          mingGong: { type: 'string', required: true },
+          shenGong: { type: 'string', required: true },
+          timeKnown: { type: 'boolean', required: true },
+          sect: { type: 'integer', required: true },
+          yun: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              startSolar: { type: 'string', required: true },
+              startYearOffset: { type: 'integer', required: true },
+              startMonthOffset: { type: 'integer', required: true },
+              startDayOffset: { type: 'integer', required: true },
+              forward: { type: 'boolean', required: true },
+              dayun: {
+                type: 'array',
+                required: true,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    ganZhi: { type: 'string', required: true },
+                    startAge: { type: 'integer', required: true },
+                    endAge: { type: 'integer', required: true },
+                    startYear: { type: 'integer', required: true },
+                    endYear: { type: 'integer', required: true },
+                  },
+                },
+              },
+            },
+          },
+          notes: { type: 'array', items: { type: 'string' } },
+          disclaimer: { type: 'string', required: true },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: renderBazi(value) }],
+    },
+    execute(args) {
+      return Promise.resolve(buildBazi(args))
+    },
+    presentCall: () => ({ card: 'generic', title: CARD_TITLES.bazi, kind: 'other' }),
+  })
+}
+
+/** fortune_draw：观音灵签 + 每日运势。 */
+function buildFortuneTool(toolName: string) {
+  return defineTool({
+    name: toolName,
+    description: DESCRIBE_FORTUNE,
+    parameters: {
+      mode: {
+        type: 'string',
+        required: true,
+        enum: ['daily', 'draw'],
+        description: 'daily = per-zodiac day fortune (deterministic per day+zodiac); draw = draw one Guanyin lot.',
+      },
+      date: {
+        type: 'string',
+        description: 'daily only: Gregorian "YYYY-MM-DD", omit for today.',
+      },
+      zodiac: {
+        type: 'string',
+        enum: [...ZODIAC_LIST],
+        description: 'daily only: the asker\'s zodiac (鼠牛虎兔龙蛇马羊猴鸡狗猪). Enables 冲煞-specific advice.',
+      },
+      question: {
+        type: 'string',
+        description: 'draw only: what the user is asking about, echoed on the lot.',
+      },
+      seed: {
+        type: 'integer',
+        description: 'draw only: explicit seed reproduces the same lot (debug/testing).',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          mode: { type: 'string', required: true, enum: ['daily', 'draw'] },
+          date: { type: 'string' },
+          zodiac: { type: 'string' },
+          score: { type: 'integer' },
+          stars: { type: 'string' },
+          rating: { type: 'string' },
+          summary: { type: 'string' },
+          advice: { type: 'array', items: { type: 'string' } },
+          basis: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              tianShen: { type: 'string', required: true },
+              tianShenType: { type: 'string', required: true },
+              zhiXing: { type: 'string', required: true },
+              chongZodiac: { type: 'string', required: true },
+              sha: { type: 'string', required: true },
+            },
+          },
+          seed: { type: 'integer', required: true },
+          sign: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              number: { type: 'integer', required: true },
+              title: { type: 'string', required: true },
+              level: { type: 'string', required: true },
+              poem: { type: 'array', required: true, items: { type: 'string' } },
+              gloss: { type: 'string', required: true },
+              xiang: { type: 'string', required: true },
+              items: {
+                type: 'array',
+                required: true,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    key: { type: 'string', required: true },
+                    value: { type: 'string', required: true },
+                  },
+                },
+              },
+            },
+          },
+          question: { type: 'string' },
+          disclaimer: { type: 'string', required: true },
+        },
+      },
+      // render 入参来自 schema 推断（字段全可选的扁平形状），运行时就是
+      // FortuneResult 的两种分支之一；这里显式收窄交给渲染器。
+      render: (_args, value) => [{ type: 'text', text: renderFortune(value as import('./types.js').FortuneResult) }],
+    },
+    execute(args) {
+      return Promise.resolve(fortuneDraw(args.mode, args))
+    },
+    presentCall: args => ({ card: 'generic', title: CARD_TITLES.fortune, kind: 'other' }),
+  })
+}
+
+// —— apply：注册入口 ——
+
+/**
+ * Cordis 插件主体。由 Loader 在组合挂载时调用。
+ * @param ctx - 携带 tools 注册表的 Cordis 上下文。
+ * @param config - patch 行里的 config（缺省用默认工具名）。
+ */
+export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
+  const names = resolveConfig(config)
+
+  const candidates = [
+    buildTodayTool(names.today),
+    buildPickTool(names.pickDay),
+    buildBaziTool(names.bazi),
+    buildFortuneTool(names.fortune),
+  ]
+
+  // 每个工具独立注册：同名让位（warn 后跳过），注册失败降级（error 后继续），
+  // 任何一个的失败都不允许让 entry 激活失败——那会拖死所有会话创建。
+  for (const tool of candidates) {
+    try {
+      if (ctx.tools.get(tool.name) !== undefined) {
+        ctx.logger.warn(
+          `@shuxidemosheng/dsh-almanac: tool "${tool.name}" is already registered by another plugin`
+          + ' — standing by (set `toolNames` in this bundle row\'s config to coexist)',
+        )
+        continue
+      }
+      ctx.tools.register(tool)
+    } catch (error) {
+      ctx.logger.error(
+        `@shuxidemosheng/dsh-almanac: failed to register tool "${tool.name}"`
+        + ` — ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+  }
+}

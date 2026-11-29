@@ -1,0 +1,154 @@
+/**
+ * 工具输出的 markdown 渲染（output.render 用）。
+ *
+ * dsh 的 ContentBlock 没有 markdown 块类型，markdown 就是 { type: 'text' } 块。
+ * render 必须是纯函数、不得抛错：宿主在回放旧调用参数时也会调用它，参数形状
+ * 不匹配时宁可输出兜底文案也不能抛。
+ */
+import type { AlmanacDay, BaziChart, FortuneResult, PickResult } from './types.js'
+
+/** 把免责声明折叠成一行引用块。 */
+function disclaimerLine(disclaimer: string): string {
+  return `> ${disclaimer}`
+}
+
+/** almanac_today 的 markdown 渲染。 */
+export function renderAlmanac(value: AlmanacDay): string {
+  const lines: string[] = []
+  lines.push(`## 📅 ${value.date} ${value.weekday} · ${value.lunarText}`)
+  lines.push(`干支：${value.ganzhi.year}年 ${value.ganzhi.month}月 ${value.ganzhi.day}日 · 生肖：${value.shengXiao}`)
+  const extras: string[] = []
+  if (value.jieQi !== '') extras.push(`节气：${value.jieQi}`)
+  extras.push(`下一节气：${value.nextJieQi.name} (${value.nextJieQi.date})`)
+  if (value.festivals.length > 0 || value.otherFestivals.length > 0) {
+    const festivals = [...value.festivals, ...value.otherFestivals]
+    extras.push(`节日：${festivals.join('、')}`)
+  }
+  lines.push(extras.join(' · '))
+  lines.push('')
+  lines.push(`**宜**：${value.yi.join('、')}`)
+  lines.push(`**忌**：${value.ji.join('、')}`)
+  lines.push(`冲煞：冲${value.chongSha.zodiac}（${value.chongSha.desc}）煞${value.chongSha.sha}`)
+  lines.push(`${value.tianShenType}（${value.tianShen}，${value.tianShenLuck}）· 值${value.zhiXing}日 · 空亡 ${value.xunKong}`)
+  lines.push(`喜神 ${value.positions.xi} · 财神 ${value.positions.cai} · 福神 ${value.positions.fu}`)
+  lines.push(`纳音：年${value.naYin.year} / 月${value.naYin.month} / 日${value.naYin.day}`)
+  lines.push(`彭祖百忌：${value.pengZu.gan}；${value.pengZu.zhi}`)
+  lines.push(`日禄 ${value.dayLu} · 胎神占方 ${value.positionTai}`)
+  lines.push(`星宿：${value.xiu28.gong}方${value.xiu28.shou} · ${value.xiu28.xiu}${value.xiu28.zheng}${value.xiu28.animal}`)
+  lines.push('')
+  lines.push(disclaimerLine(value.disclaimer))
+  return lines.join('\n')
+}
+
+/** bazi_chart 的 markdown 渲染。 */
+export function renderBazi(value: BaziChart): string {
+  const lines: string[] = []
+  lines.push(`## 🎴 八字排盘 · ${value.solarText}`)
+  lines.push(`农历 ${value.lunarText} · ${value.calendar === 'lunar' ? '农历输入' : '公历输入'} · 生肖 ${value.shengXiao}`)
+  lines.push('')
+  lines.push('| 柱 | 干支 | 五行 | 十神(干) | 纳音 |')
+  lines.push('|---|---|---|---|---|')
+  lines.push(`| 年柱 | ${value.pillars.year} | ${value.wuXing.year} | ${value.shiShenGan.year} | ${value.naYin.year} |`)
+  lines.push(`| 月柱 | ${value.pillars.month} | ${value.wuXing.month} | ${value.shiShenGan.month} | ${value.naYin.month} |`)
+  lines.push(`| 日柱 | ${value.pillars.day} | ${value.wuXing.day} | 日主 | ${value.naYin.day} |`)
+  lines.push(`| 时柱 | ${value.pillars.time} | ${value.wuXing.time} | ${value.shiShenGan.time} | ${value.naYin.time} |`)
+  lines.push('')
+  const counts = value.wuXingCounts
+  const bar = (n: number): string => '●'.repeat(n) + '○'.repeat(Math.max(0, 5 - n))
+  lines.push(
+    `五行：木 ${bar(counts.木)} ${counts.木} · 火 ${bar(counts.火)} ${counts.火} · 土 ${bar(counts.土)} ${counts.土}`
+    + ` · 金 ${bar(counts.金)} ${counts.金} · 水 ${bar(counts.水)} ${counts.水}`,
+  )
+  lines.push(`胎元 ${value.taiYuan} · 命宫 ${value.mingGong} · 身宫 ${value.shenGong} · 子时流派 ${value.sect}`)
+
+  if (value.yun !== undefined) {
+    lines.push('')
+    const dir = value.yun.forward ? '顺行' : '逆行'
+    lines.push(
+      `**大运（${dir}，${value.yun.startSolar} 起运，出生后 ${value.yun.startYearOffset} 年 ${value.yun.startMonthOffset} 月 ${value.yun.startDayOffset} 天）**`,
+    )
+    const rows = value.yun.dayun.map((dy) => {
+      const label = dy.ganZhi === '' ? '（起运前）' : dy.ganZhi
+      return `${label}：${dy.startAge}–${dy.endAge} 岁 (${dy.startYear}–${dy.endYear})`
+    })
+    lines.push(rows.join(' · '))
+  }
+
+  if (value.notes !== undefined && value.notes.length > 0) {
+    lines.push('')
+    for (const note of value.notes) lines.push(`> Note: ${note}`)
+    lines.push('> Ask for missing info first, then call again for an accurate chart.')
+  }
+  lines.push('')
+  lines.push(disclaimerLine(value.disclaimer))
+  return lines.join('\n')
+}
+
+/** almanac_pick_day 的 markdown 渲染。 */
+export function renderPick(value: PickResult): string {
+  const lines: string[] = []
+  lines.push(`## 🗓 择吉日：${value.event}`)
+  const terms = value.resolvedTerms.length > 0 ? value.resolvedTerms.join(' / ') : '（未识别）'
+  lines.push(`词条：${terms} · 范围 ${value.rangeStart} ~ ${value.rangeEnd}（${value.totalDays} 天）`)
+  lines.push('')
+  if (value.days.length === 0) {
+    lines.push(value.resolvedTerms.length === 0
+      ? '未能识别事项，可从下方词条中挑选后重试。'
+      : `范围内没有"宜 ${terms}"的日子，建议放宽日期范围或换近义词。`)
+    if (value.availableTerms !== undefined) {
+      lines.push('')
+      lines.push(`可选词条：${value.availableTerms.join('、')}`)
+    }
+  } else {
+    lines.push(`命中 ${value.matched} 天：`)
+    for (const day of value.days) {
+      lines.push(
+        `- **${day.date}**（${day.lunarText}，${day.dayGanZhi}日）${day.tianShenType}·${day.tianShen} · 值${day.zhiXing}日 — 宜${day.yi.join('、')}`,
+      )
+    }
+  }
+  if (value.notes !== undefined && value.notes.length > 0) {
+    lines.push('')
+    for (const note of value.notes) lines.push(`> ${note}`)
+  }
+  lines.push('')
+  lines.push(disclaimerLine(value.disclaimer))
+  return lines.join('\n')
+}
+
+/** fortune_draw 的 markdown 渲染。 */
+export function renderFortune(value: FortuneResult): string {
+  if (value.mode === 'daily') {
+    const lines: string[] = []
+    lines.push(`## 🔮 ${value.date} 每日运势${value.zodiac !== undefined ? ` · 属${value.zodiac}` : ''}`)
+    lines.push(`${value.stars} ${value.score}/5 · ${value.rating}`)
+    lines.push('')
+    lines.push(value.summary)
+    lines.push('')
+    for (const advice of value.advice) lines.push(`- ${advice}`)
+    lines.push('')
+    lines.push(disclaimerLine(value.disclaimer))
+    return lines.join('\n')
+  }
+
+  const sign = value.sign
+  const lines: string[] = []
+  const levelPart = sign.level === '' ? '' : `（${sign.level}）`
+  lines.push(`## 🎋 观音灵签 · 第${sign.number}签${levelPart}`)
+  if (value.question !== undefined) {
+    lines.push(`所问：${value.question}`)
+  }
+  lines.push(`签题：**${sign.title}**`)
+  lines.push('')
+  for (const poemLine of sign.poem) lines.push(`> ${poemLine}`)
+  lines.push('')
+  if (sign.xiang !== '') lines.push(`**象辞**：${sign.xiang}`)
+  if (sign.gloss !== '') lines.push(`**浅释**：${sign.gloss}`)
+  if (sign.items.length > 0) {
+    lines.push('')
+    lines.push(`分项断语：${sign.items.map(item => `${item.key}－${item.value}`).join('　')}`)
+  }
+  lines.push('')
+  lines.push(disclaimerLine(`第${sign.number}签·${sign.title}。${value.disclaimer}`))
+  return lines.join('\n')
+}

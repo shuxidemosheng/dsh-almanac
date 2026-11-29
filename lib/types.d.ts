@@ -1,0 +1,263 @@
+/**
+ * 共享类型：插件配置 + 四个工具的输出形状。
+ *
+ * 纪律：输出接口必须与 index.ts 里 output.schema 一一对应（宿主对工具返回值做
+ * 强制校验，多余/缺失字段直接 INVALID_TOOL_OUTPUT），改一边务必同步另一边。
+ */
+export interface AlmanacConfig {
+    /**
+     * 四个工具的注册名（默认见 resolveConfig）。仅在与其他插件工具重名需要并存时改。
+     */
+    toolNames?: {
+        today?: string;
+        pickDay?: string;
+        bazi?: string;
+        fortune?: string;
+    };
+}
+export interface ChongShaInfo {
+    /** 完整冲煞描述，如 "(辛丑)牛" */
+    desc: string;
+    /** 被冲的生肖，如 "牛" */
+    zodiac: string;
+    /** 煞方，如 "西" */
+    sha: string;
+}
+export interface AlmanacDay {
+    /** 公历日期 YYYY-MM-DD */
+    date: string;
+    /** 星期几（中文，如 "日"） */
+    weekday: string;
+    /** 农历描述，如 "丙午(马)年十月廿一" */
+    lunarText: string;
+    /** 年/月/日 干支 */
+    ganzhi: {
+        year: string;
+        month: string;
+        day: string;
+    };
+    /** 年生肖 */
+    shengXiao: string;
+    /** 当日节气名（无则空串） */
+    jieQi: string;
+    /** 下一节气 */
+    nextJieQi: {
+        name: string;
+        date: string;
+    };
+    /** 宜（无内容时为 ["无"]） */
+    yi: string[];
+    /** 忌（无内容时为 ["无"]） */
+    ji: string[];
+    chongSha: ChongShaInfo;
+    /** 十二建除值神，如 "成" */
+    zhiXing: string;
+    /** 天神（黄道/黑道主神），如 "明堂" */
+    tianShen: string;
+    /** 黄道 | 黑道 */
+    tianShenType: string;
+    /** 天神吉凶，吉 | 凶 */
+    tianShenLuck: string;
+    /** 喜神/财神/福神 方位（中文方位描述） */
+    positions: {
+        xi: string;
+        cai: string;
+        fu: string;
+    };
+    /** 年/月/日 纳音 */
+    naYin: {
+        year: string;
+        month: string;
+        day: string;
+    };
+    /** 彭祖百忌两句 */
+    pengZu: {
+        gan: string;
+        zhi: string;
+    };
+    /** 日禄，如 "午命互禄" */
+    dayLu: string;
+    /** 胎神占方 */
+    positionTai: string;
+    /** 二十八宿信息 */
+    xiu28: {
+        xiu: string;
+        zheng: string;
+        animal: string;
+        gong: string;
+        shou: string;
+    };
+    /** 日旬空亡 */
+    xunKong: string;
+    /** 传统节日 / 其他节日 */
+    festivals: string[];
+    otherFestivals: string[];
+    /** 免责声明 */
+    disclaimer: string;
+}
+export interface PickedDay {
+    date: string;
+    lunarText: string;
+    dayGanZhi: string;
+    tianShen: string;
+    tianShenType: string;
+    zhiXing: string;
+    /** 该日完整宜列表 */
+    yi: string[];
+}
+export interface PickResult {
+    /** 用户原始事项 */
+    event: string;
+    /** 实际用于匹配的黄历标准词条 */
+    resolvedTerms: string[];
+    rangeStart: string;
+    rangeEnd: string;
+    /** 实际扫描天数 */
+    totalDays: number;
+    /** 命中天数（days 可能因截断少于 matched） */
+    matched: number;
+    /** 命中日明细（上限 40 条，截断时 notes 说明） */
+    days: PickedDay[];
+    /** 可选提示（截断说明等） */
+    notes?: string[];
+    /** 未命中时附带可选词条列表，便于模型给用户建议 */
+    availableTerms?: string[];
+    disclaimer: string;
+}
+export interface DaYunItem {
+    ganZhi: string;
+    startAge: number;
+    endAge: number;
+    startYear: number;
+    endYear: number;
+}
+export interface BaziChart {
+    /** 输入历法 solar | lunar */
+    calendar: string;
+    /** 输入的公历描述 YYYY-MM-DD HH:mm（lunar 输入时为换算后的公历） */
+    solarText: string;
+    /** 农历描述，如 "戊寅(虎)年七月廿二" */
+    lunarText: string;
+    /** 四柱干支 */
+    pillars: {
+        year: string;
+        month: string;
+        day: string;
+        time: string;
+    };
+    /** 四柱五行（每柱两字，如 "土木"） */
+    wuXing: {
+        year: string;
+        month: string;
+        day: string;
+        time: string;
+    };
+    /** 八字五行计数（按四柱干支 8 字） */
+    wuXingCounts: {
+        木: number;
+        火: number;
+        土: number;
+        金: number;
+        水: number;
+    };
+    /** 四柱纳音 */
+    naYin: {
+        year: string;
+        month: string;
+        day: string;
+        time: string;
+    };
+    /** 天干十神（日柱为日主，不列） */
+    shiShenGan: {
+        year: string;
+        month: string;
+        time: string;
+    };
+    /** 地支十神（含藏干全部） */
+    shiShenZhi: {
+        year: string[];
+        month: string[];
+        day: string[];
+        time: string[];
+    };
+    /** 地支藏干 */
+    hideGan: {
+        year: string[];
+        month: string[];
+        day: string[];
+        time: string[];
+    };
+    /** 年生肖 */
+    shengXiao: string;
+    taiYuan: string;
+    mingGong: string;
+    shenGong: string;
+    /** 时柱是否可信（false = 未提供时辰，按午时 12:00 计算） */
+    timeKnown: boolean;
+    /** 子时流派 1|2（默认 2：晚子时日柱按当天） */
+    sect: number;
+    /** 提供性别时才有的起运与大运 */
+    yun?: {
+        /** 起运公历日期 YYYY-MM-DD */
+        startSolar: string;
+        /** 起运偏移（几年几月几天） */
+        startYearOffset: number;
+        startMonthOffset: number;
+        startDayOffset: number;
+        /** 阳男阴女顺排 / 阴男阳女逆排 */
+        forward: boolean;
+        /** 大运列表（首条为起运前的空运段，ganZhi 为空串） */
+        dayun: DaYunItem[];
+    };
+    notes?: string[];
+    disclaimer: string;
+}
+/** 签文分项断语（键值对数组形式，避免动态 key 的 schema 问题） */
+export interface FortuneItem {
+    key: string;
+    value: string;
+}
+export interface FortuneSign {
+    /** 签号 1-100 */
+    number: number;
+    /** 签题典故，如 "宋太祖黄袍加身" */
+    title: string;
+    /** 吉凶等级（原文缺失时为空串） */
+    level: string;
+    /** 签诗逐句 */
+    poem: string[];
+    /** 浅释 */
+    gloss: string;
+    /** 象辞 */
+    xiang: string;
+    /** 分项断语 */
+    items: FortuneItem[];
+}
+export interface DailyBasis {
+    tianShen: string;
+    tianShenType: string;
+    zhiXing: string;
+    chongZodiac: string;
+    sha: string;
+}
+export type FortuneResult = {
+    mode: 'daily';
+    date: string;
+    zodiac?: string;
+    /** 1-5 星 */
+    score: number;
+    /** 星条示意，如 "★★★☆☆" */
+    stars: string;
+    rating: string;
+    summary: string;
+    advice: string[];
+    basis: DailyBasis;
+    seed: number;
+    disclaimer: string;
+} | {
+    mode: 'draw';
+    sign: FortuneSign;
+    question?: string;
+    seed: number;
+    disclaimer: string;
+};

@@ -1,0 +1,82 @@
+{
+  "name": "@shuxidemosheng/dsh-almanac",
+  "description": "Chinese almanac toolkit for DeepSeek Harness: daily Yi/Ji almanac, BaZi (four-pillars) chart, auspicious-day picking, Guanyin lot drawing. 黄历宜忌 / 八字排盘 / 择吉日 / 观音灵签，纯本地计算无网络请求",
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "plugin",
+    "almanac",
+    "huangli",
+    "bazi",
+    "calendar",
+    "lunar",
+    "fortune",
+    "tool"
+  ],
+  "homepage": "https://github.com/shuxidemosheng/dsh-tool-almanac-plus#readme",
+  "bugs": {
+    "url": "https://github.com/shuxidemosheng/dsh-tool-almanac-plus/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shuxidemosheng/dsh-tool-almanac-plus.git"
+  },
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./skill": {
+      "types": "./lib/skill-entry.d.ts",
+      "default": "./lib/skill-entry.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "data",
+    "skills",
+    "cordis.patch.yml"
+  ],
+  "engines": {
+    "node": ">=24",
+    "dsh": ">=0.2.0-rc.2 <0.3.0"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && esbuild src/index.ts --bundle --format=esm --platform=node --target=node24 --outfile=lib/index.js --legal-comments=none --packages=external && esbuild src/skill-entry.ts --bundle --format=esm --platform=node --target=node24 --outfile=lib/skill-entry.js --legal-comments=none --packages=external",
+    "test": "npm run build && node --test tests/almanac.test.mjs",
+    "prepublishOnly": "npm run build"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.4",
+    "@deepseek-ai/dsh-skill": ">=0.2.0-rc.2 <0.3.0",
+    "@deepseek-ai/dsh-tools": ">=0.2.0-rc.2 <0.3.0"
+  },
+  "dependencies": {
+    "lunar-javascript": "^1.7.8"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.0.5",
+    "@deepseek-ai/dsh-skill": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-tools": "0.2.1-rc.2",
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
+    "opencc-js": "^1.4.2",
+    "typescript": "^5.9.3"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
+}
