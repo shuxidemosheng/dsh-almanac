@@ -1,5 +1,5 @@
 /**
- * dsh-almanac 的技能挂载入口（patch 第二行 @shuxidemosheng/dsh-almanac/skill）。
+ * dsh-almanac 的技能挂载入口（patch 第二行 dsh-almanac/skill）。
  *
  * 把 skills/chinese-almanac/SKILL.md 以 runtime skill 注册进 ctx.skills：
  * - 读取包内 SKILL.md，剥离 frontmatter，正文作为 content 直接注册；

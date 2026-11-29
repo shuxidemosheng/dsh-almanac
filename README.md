@@ -1,4 +1,4 @@
-# @shuxidemosheng/dsh-almanac
+# dsh-almanac
 
 DeepSeek Harness（dsh）的黄历工具箱插件：**今日黄历（宜忌）、八字排盘、择吉日、观音灵签 + 每日运势**。
 手机日历上那种"今天宜嫁娶、忌动土"的黄历体验，直接搬进对话里。
@@ -44,7 +44,7 @@ DeepSeek Harness（dsh）的黄历工具箱插件：**今日黄历（宜忌）�
 
 ```bash
 # 方式一：npm 包名（发布后）
-dsh plugin --profile <profile名> add @shuxidemosheng/dsh-almanac --registry=https://registry.npmjs.org
+dsh plugin --profile <profile名> add dsh-almanac --registry=https://registry.npmjs.org
 
 # 方式二：git 直装
 dsh plugin --profile <profile名> add https://github.com/shuxidemosheng/dsh-almanac
@@ -68,7 +68,7 @@ cordis.patch.yml 两行组件均可带 config：
 ```yaml
 - insert:
     - id: almanac
-      name: '@shuxidemosheng/dsh-almanac'
+      name: 'dsh-almanac'
       config:
         toolNames:            # 与其他插件工具重名时改名并存
           today: almanac_today
@@ -76,7 +76,7 @@ cordis.patch.yml 两行组件均可带 config：
           bazi: bazi_chart
           fortune: fortune_draw
     - id: almanac-skill
-      name: '@shuxidemosheng/dsh-almanac/skill'
+      name: 'dsh-almanac/skill'
       config:
         dir: skills/chinese-almanac
 ```

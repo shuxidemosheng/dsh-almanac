@@ -3,7 +3,7 @@
 - insert:
     # 工具行：注册 almanac_today / almanac_pick_day / bazi_chart / fortune_draw 四个模型工具。
     - id: almanac
-      name: '@shuxidemosheng/dsh-almanac'
+      name: 'dsh-almanac'
       config:
         # 与官方/其他插件工具重名时用于并存（默认无需改动）。
         toolNames:
@@ -14,7 +14,7 @@
     # 技能行：把 skills/chinese-almanac（何时用哪个工具、生辰信息收集话术、免责声明）
     # 以 runtime skill 形式挂进 skills 注册表。
     - id: almanac-skill
-      name: '@shuxidemosheng/dsh-almanac/skill'
+      name: 'dsh-almanac/skill'
       config:
         # 技能目录相对于包根；frontmatter 里 name/description 与目录保持一致。
         dir: skills/chinese-almanac

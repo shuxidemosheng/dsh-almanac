@@ -1,5 +1,5 @@
 {
-  "name": "@shuxidemosheng/dsh-almanac",
+  "name": "dsh-almanac",
   "description": "Chinese almanac toolkit for DeepSeek Harness: daily Yi/Ji almanac, BaZi (four-pillars) chart, auspicious-day picking, Guanyin lot drawing. 黄历宜忌 / 八字排盘 / 择吉日 / 观音灵签，纯本地计算无网络请求",
   "keywords": [
     "deepseek",
@@ -77,7 +77,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && esbuild src/index.ts --bundle --format=esm --platform=node --target=node24 --outfile=lib/index.js --legal-comments=none --packages=external && esbuild src/skill-entry.ts --bundle --format=esm --platform=node --target=node24 --outfile=lib/skill-entry.js --legal-comments=none --packages=external && esbuild src/client.tsx --bundle --format=cjs --platform=browser --target=chrome120 --outfile=lib/client.js --external:react --external:react/jsx-runtime --external:react-dom --legal-comments=none --banner:js=\"window.__ModuleLoader__.load({ id: \\\"@shuxidemosheng/dsh-almanac\\\", factory: (require) => { var module = { exports: {} }; var exports = module.exports;\" --footer:js=\"return module.exports; } });\"",
+    "build": "tsc -p tsconfig.json && esbuild src/index.ts --bundle --format=esm --platform=node --target=node24 --outfile=lib/index.js --legal-comments=none --packages=external && esbuild src/skill-entry.ts --bundle --format=esm --platform=node --target=node24 --outfile=lib/skill-entry.js --legal-comments=none --packages=external && esbuild src/client.tsx --bundle --format=cjs --platform=browser --target=chrome120 --outfile=lib/client.js --external:react --external:react/jsx-runtime --external:react-dom --legal-comments=none --banner:js=\"window.__ModuleLoader__.load({ id: \\\"dsh-almanac\\\", factory: (require) => { var module = { exports: {} }; var exports = module.exports;\" --footer:js=\"return module.exports; } });\"",
     "test": "npm run build && node --test tests/almanac.test.mjs",
     "prepublishOnly": "npm run build"
   },

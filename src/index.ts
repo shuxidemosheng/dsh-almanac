@@ -43,7 +43,7 @@ function resolveConfig(config: AlmanacConfig | undefined): { today: string; pick
   const unknown = Object.keys(config).filter(key => key !== 'toolNames')
   if (unknown.length > 0) {
     throw new Error(
-      `@shuxidemosheng/dsh-almanac config has unknown key(s) ${unknown.join(', ')}`
+      `dsh-almanac config has unknown key(s) ${unknown.join(', ')}`
       + ' — config is { toolNames?: { today?, pickDay?, bazi?, fortune? } }',
     )
   }
@@ -53,12 +53,12 @@ function resolveConfig(config: AlmanacConfig | undefined): { today: string; pick
   )
   if (unknownNames.length > 0) {
     throw new Error(
-      `@shuxidemosheng/dsh-almanac config.toolNames has unknown key(s) ${unknownNames.join(', ')}`,
+      `dsh-almanac config.toolNames has unknown key(s) ${unknownNames.join(', ')}`,
     )
   }
   for (const [key, value] of Object.entries(names)) {
     if (value !== undefined && (typeof value !== 'string' || value.trim() === '')) {
-      throw new Error(`@shuxidemosheng/dsh-almanac config.toolNames.${key} must be a non-empty string`)
+      throw new Error(`dsh-almanac config.toolNames.${key} must be a non-empty string`)
     }
   }
   return {
@@ -601,7 +601,7 @@ export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
     try {
       if (ctx.tools.get(tool.name) !== undefined) {
         ctx.logger.warn(
-          `@shuxidemosheng/dsh-almanac: tool "${tool.name}" is already registered by another plugin`
+          `dsh-almanac: tool "${tool.name}" is already registered by another plugin`
           + ' — standing by (set `toolNames` in this bundle row\'s config to coexist)',
         )
         continue
@@ -609,7 +609,7 @@ export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
       ctx.tools.register(tool)
     } catch (error) {
       ctx.logger.error(
-        `@shuxidemosheng/dsh-almanac: failed to register tool "${tool.name}"`
+        `dsh-almanac: failed to register tool "${tool.name}"`
         + ` — ${error instanceof Error ? error.message : String(error)}`,
       )
     }
