@@ -168,33 +168,71 @@ function todayYmd(): string {
 
 const almanacStore = (() => {
   interface Snapshot {
+    /** 当前展示的日期 YYYY-MM-DD */
     dateText: string
     data: AlmanacDay | null
     error: string | null
+    /** 是否在看"今天"；非今天时打卡区与运势面隐藏（见 0.6.0 说明） */
+    viewingToday: boolean
   }
+  /**
+   * 按日期缓存（0.6.0）：月视图点选历史日期时不必重复排盘。
+   * 上限 120 条——一天一个对象、每条几 KB，翻几十个来回也到不了；真到了就整体清空，
+   * 代价只是一次重算，不会泄漏。
+   */
+  const cache = new Map<string, AlmanacDay>()
+  /** 用户选中的日期；null = 跟随今天（跨天自动跟着走）。 */
+  let selected: string | null = null
   let snapshot: Snapshot | null = null
   const listeners = new Set<() => void>()
 
-  function recompute(): Snapshot {
-    const dateText = todayYmd()
+  function compute(dateText: string): Snapshot {
+    const viewingToday = dateText === todayYmd()
+    const cached = cache.get(dateText)
+    if (cached !== undefined) {
+      return { dateText, data: cached, error: null, viewingToday }
+    }
     try {
       // developerView 恒开：这里只是本地查表（无 token 成本），开关只控制是否渲染，
       // 这样切换"开发者视角"不需要重算整天黄历，也不会造成闪烁。
-      return { dateText, data: buildAlmanac(undefined, undefined, undefined, { developerView: true }), error: null }
+      const data = buildAlmanac(dateText, undefined, undefined, { developerView: true })
+      if (cache.size >= 120) cache.clear()
+      cache.set(dateText, data)
+      return { dateText, data, error: null, viewingToday }
     } catch (error) {
-      return { dateText, data: null, error: error instanceof Error ? error.message : String(error) }
+      return { dateText, data: null, error: error instanceof Error ? error.message : String(error), viewingToday }
     }
+  }
+
+  function emit(next: Snapshot): void {
+    snapshot = next
+    listeners.forEach(listener => listener())
   }
 
   return {
     getSnapshot(): Snapshot {
-      return snapshot ?? (snapshot = recompute())
+      return snapshot ?? (snapshot = compute(selected ?? todayYmd()))
+    },
+    /** 选中某日（月视图点格子）：选到今天就回到"跟随今天"模式。 */
+    select(dateText: string): void {
+      selected = dateText === todayYmd() ? null : dateText
+      emit(compute(selected ?? todayYmd()))
+    },
+    /** 回到今天。 */
+    reset(): void {
+      selected = null
+      emit(compute(todayYmd()))
     },
     tick(): void {
-      const probe = recompute()
-      if (snapshot === null || probe.dateText !== snapshot.dateText) {
-        snapshot = probe
-        listeners.forEach(listener => listener())
+      const today = todayYmd()
+      if (selected === null) {
+        // 跟随今天：跨天则重算并广播
+        if (snapshot === null || snapshot.dateText !== today) emit(compute(today))
+        return
+      }
+      // 正在看历史日期：跨天后 viewingToday 语义要重算（通常仍为 false）
+      if (snapshot !== null && snapshot.viewingToday !== (snapshot.dateText === today)) {
+        emit({ ...snapshot, viewingToday: false })
       }
     },
     subscribe(listener: () => void): () => void {
@@ -683,9 +721,22 @@ function AlmanacPanel(): ReactElement {
         <span style={titleStyle}>
           {view === 'month'
             ? `🧧 黄历 · ${monthCursor.year}年${monthCursor.month}月`
-            : `🧧 今日黄历 · ${snap.data.lunarText.replace(/^[^(]*\(/, '').replace(/\)/, '')}`}
+            : snap.viewingToday
+              ? `🧧 今日黄历 · ${snap.data.lunarText.replace(/^[^(]*\(/, '').replace(/\)/, '')}`
+              : `🧧 黄历 · ${snap.dateText.slice(5)} 回看`}
         </span>
         <span style={{ flex: 1 }} />
+        {/* 回看历史日期时才出现"今"按钮，平时不占位 */}
+        {view === 'day' && !snap.viewingToday && (
+          <button
+            style={iconBtnStyle}
+            title="回到今天"
+            onClick={(event) => {
+              event.stopPropagation()
+              almanacStore.reset()
+            }}
+          >今</button>
+        )}
         <button
           style={iconBtnStyle}
           title={view === 'month' ? '回到今日' : '查看月历'}
@@ -723,14 +774,21 @@ function AlmanacPanel(): ReactElement {
               <MonthView
                 cursor={monthCursor}
                 onShift={(delta) => setMonthCursor(prev => shiftMonth(prev.year, prev.month, delta))}
+                onPick={(date) => {
+                  almanacStore.select(date)
+                  // 选中即切回日视图；view 不落盘，下次打开仍默认今日
+                  uiStore.set({ view: 'day' }, { persist: false })
+                }}
                 palette={palette}
-                today={snap.data.date}
+                today={todayYmd()}
               />
             )
             : <AlmanacCardBody almanac={snap.data} palette={palette} showDev={state.developerView} />}
         </div>
       )}
-      {!minimized && view === 'day' && (
+      {/* 打卡区只在"今天"出现：打卡/今日运势只对当天成立，回看历史日期时藏起来，
+          避免出现"给 12 月 5 日打卡"这种无意义操作 */}
+      {!minimized && view === 'day' && snap.viewingToday && (
         <div style={{ padding: '0 14px 10px', flexShrink: 0, overflowY: 'auto', maxHeight: '62%' }}>
           <CheckInSection almanac={snap.data} palette={palette} />
         </div>
@@ -903,12 +961,13 @@ const monthNavBtnStyle: CSSProperties = {
 /**
  * 月历网格：6×7，格内公历日 + 农历/节气 + 休/班徽标。
  *
- * 只读视图——点击格子不做跳转（切到某天的完整黄历需要 almanacStore 支持任意日期，
- * 属于后续迭代；先保证看得清、不误导）。
+ * 0.6.0 起可点选：点任意格 → 切回日视图并展示该日完整黄历（由 almanacStore.select 驱动）。
  */
-function MonthView({ cursor, onShift, palette, today }: {
+function MonthView({ cursor, onShift, onPick, palette, today }: {
   cursor: { year: number; month: number }
   onShift: (delta: number) => void
+  /** 点选某日（YYYY-MM-DD） */
+  onPick: (date: string) => void
   palette: Palette
   today: string
 }): ReactElement {
@@ -937,12 +996,14 @@ function MonthView({ cursor, onShift, palette, today }: {
         {grid.cells.map(cell => (
           <div
             key={cell.date}
-            title={`${cell.date} ${cell.lunarLabel}${cell.holiday !== undefined ? ` · ${cell.holiday.status}（${cell.holiday.label}）` : ''}`}
+            title={`${cell.date} ${cell.lunarLabel}${cell.holiday !== undefined ? ` · ${cell.holiday.status}（${cell.holiday.label}）` : ''}（点击查看该日黄历）`}
+            onClick={() => onPick(cell.date)}
             style={{
               position: 'relative',
               textAlign: 'center',
               padding: '2px 0 3px',
               borderRadius: 6,
+              cursor: 'pointer',
               // 上下月补白弱化，避免误认成本月日期
               opacity: cell.inMonth ? 1 : 0.3,
               border: cell.isToday ? `1px solid ${palette.seal}` : '1px solid transparent',

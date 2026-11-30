@@ -1,18 +1,20 @@
 /**
- * 共享类型：插件配置 + 四个工具的输出形状。
+ * 共享类型：插件配置 + 各工具的输出形状。
  *
  * 纪律：输出接口必须与 index.ts 里 output.schema 一一对应（宿主对工具返回值做
  * 强制校验，多余/缺失字段直接 INVALID_TOOL_OUTPUT），改一边务必同步另一边。
  */
 export interface AlmanacConfig {
     /**
-     * 四个工具的注册名（默认见 resolveConfig）。仅在与其他插件工具重名需要并存时改。
+     * 各工具的注册名（默认见 resolveConfig）。仅在与其他插件工具重名需要并存时改。
      */
     toolNames?: {
         today?: string;
         pickDay?: string;
         bazi?: string;
         fortune?: string;
+        /** 区间黄历工具名（0.6.0） */
+        range?: string;
     };
     /**
      * 程序员视角（0.5.0）：开启后 almanac_today 的输出多一个 devHints 字段，
@@ -183,6 +185,45 @@ export interface AlmanacDay {
     /** 免责声明 */
     disclaimer: string;
 }
+/**
+ * 区间黄历的单日精简条目。
+ *
+ * 刻意不塞完整 AlmanacDay：完整一天约 2KB JSON，7 天就 14KB，token 成本不可接受。
+ * 这里只留"横向比较一周"真正需要的字段。
+ */
+export interface RangeDay {
+    /** 公历日期 YYYY-MM-DD */
+    date: string;
+    /** 星期几（中文，如 "周一"） */
+    weekday: string;
+    /** 农历描述 */
+    lunarText: string;
+    /** 日干支，如 "乙亥" */
+    dayGanZhi: string;
+    /** 宜（最多 6 项，超出截断） */
+    yi: string[];
+    /** 忌（最多 6 项，超出截断） */
+    ji: string[];
+    /** 冲煞 */
+    chongSha: ChongShaInfo;
+    /** 黄道 | 黑道 */
+    tianShenType: string;
+    /** 天神吉凶，吉 | 凶 */
+    tianShenLuck: string;
+    /** 法定节假日/调休（无则不出现） */
+    holiday?: HolidayInfo;
+}
+export interface RangeResult {
+    /** 首日 YYYY-MM-DD */
+    startDate: string;
+    /** 末日 YYYY-MM-DD */
+    endDate: string;
+    /** 实际天数 1-7 */
+    days: number;
+    /** 每日条目，按日期升序 */
+    items: RangeDay[];
+    disclaimer: string;
+}
 export interface PickedDay {
     date: string;
     /** 星期几（中文，如 "周日"） */
@@ -236,6 +277,17 @@ export interface DaYunItem {
     endAge: number;
     startYear: number;
     endYear: number;
+}
+/** 流年条目（0.6.0）：只给客观数据，不含吉凶判断。 */
+export interface LiuNianItem {
+    /** 公历年 */
+    year: number;
+    /** 年龄（库口径，虚岁） */
+    age: number;
+    /** 流年干支，如 "丙午" */
+    ganZhi: string;
+    /** 所属大运干支；起运前为空串 */
+    daYunGanZhi: string;
 }
 export interface BaziChart {
     /** 输入历法 solar | lunar */
@@ -315,6 +367,8 @@ export interface BaziChart {
         /** 大运列表（首条为起运前的空运段，ganZhi 为空串） */
         dayun: DaYunItem[];
     };
+    /** 流年（0.6.0）：仅提供 gender 且请求 liuNian 时出现，只含客观干支 */
+    liuNian?: LiuNianItem[];
     notes?: string[];
     disclaimer: string;
 }

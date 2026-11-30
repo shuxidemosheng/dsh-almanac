@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildAlmanac, buildBazi, daysBetween, pickDays, resolveEvent, ZODIAC_LIST } from '../lib/lunar-core.js'
+import { buildAlmanac, buildBazi, buildRange, daysBetween, pickDays, resolveEvent, ZODIAC_LIST } from '../lib/lunar-core.js'
 import { fortuneDraw } from '../lib/fortune.js'
 import { dailyFortune } from '../lib/fortune-daily.js'
 import { applyCheckIn, effectiveStreak, loadCheckIn, milestoneFor } from '../lib/checkin-core.js'
@@ -568,4 +568,64 @@ test('digestOf：紧凑摘要含日期/宜忌/下一节气/法定状态', () => 
   assert.ok(text.includes('下一节气'))
   // 春节第 3 天
   assert.ok(text.includes('春节假期 第3/9天'))
+})
+
+// —— 0.6.0：区间黄历 / 流年 ——
+
+test('buildRange：7 天、宜忌截断到 6 条、跨年连续', () => {
+  const range = buildRange('2026-12-01', 7)
+  assert.equal(range.days, 7)
+  assert.equal(range.items.length, 7)
+  assert.equal(range.startDate, '2026-12-01')
+  assert.equal(range.endDate, '2026-12-07')
+  assert.ok(range.items.every(day => day.yi.length <= 6 && day.ji.length <= 6))
+  // 跨年：12-30 起 5 天要连续跨到 2027
+  const cross = buildRange('2026-12-30', 5)
+  assert.deepEqual(
+    cross.items.map(day => day.date),
+    ['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03'],
+  )
+})
+
+test('buildRange：与 buildAlmanac 口径一致（同一天宜忌/日干支相同）', () => {
+  const range = buildRange('2026-12-01', 1)
+  const single = buildAlmanac('2026-12-01')
+  assert.deepEqual(range.items[0].yi, single.yi.slice(0, 6))
+  assert.deepEqual(range.items[0].ji, single.ji.slice(0, 6))
+  assert.equal(range.items[0].dayGanZhi, single.ganzhi.day)
+  assert.equal(range.items[0].lunarText, single.lunarText)
+})
+
+test('buildRange：days 越界或非整数抛错', () => {
+  assert.throws(() => buildRange('2026-12-01', 0), /between 1 and 7/)
+  assert.throws(() => buildRange('2026-12-01', 8), /between 1 and 7/)
+  assert.throws(() => buildRange('2026-12-01', 2.5), /integer/)
+})
+
+test('buildRange：法定节假日随日带出', () => {
+  const range = buildRange('2027-02-13', 2)
+  assert.equal(range.items[0].holiday.status, '休')
+  assert.equal(range.items[1].holiday.status, '班')
+})
+
+test('buildBazi 流年：2026 丙午、2027 丁未，带所属大运', () => {
+  const chart = buildBazi({
+    year: 1998, month: 8, day: 23, hour: 14, gender: 'male',
+    liuNian: true, liuNianFrom: 2026, liuNianCount: 3,
+  })
+  assert.equal(chart.liuNian.length, 3)
+  assert.equal(chart.liuNian[0].year, 2026)
+  assert.equal(chart.liuNian[0].ganZhi, '丙午')
+  assert.equal(chart.liuNian[1].ganZhi, '丁未')
+  assert.ok(chart.liuNian.every(item => typeof item.daYunGanZhi === 'string'))
+})
+
+test('buildBazi 流年：无 gender 不输出并说明；count 越界抛错', () => {
+  const noGender = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, liuNian: true })
+  assert.equal(noGender.liuNian, undefined)
+  assert.ok(noGender.notes.some(note => note.includes('gender')))
+  assert.throws(
+    () => buildBazi({ year: 1998, month: 8, day: 23, gender: 'male', liuNian: true, liuNianCount: 11 }),
+    /1-10/,
+  )
 })

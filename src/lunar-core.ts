@@ -1,5 +1,5 @@
 /**
- * lunar-javascript 的封装层：把 CJS 库的散装 API 收敛成本插件四个工具需要的
+ * lunar-javascript 的封装层：把 CJS 库的散装 API 收敛成本插件工具需要的
  * 强类型数据结构，外加"择日事项 → 黄历词条"的别名映射。
  *
  * 该库零依赖、纯本地计算（节气用天文算法，宜忌用作者整理的查表数据），运行时
@@ -236,6 +236,68 @@ export function buildAlmanac(
     if (hints.yi.length > 0 || hints.ji.length > 0) result.devHints = hints
   }
   return result
+}
+
+// —— 区间黄历（0.6.0） ——
+
+/** 区间黄历的最大天数：再长就该用择吉日或按月看，一天天列出来模型也读不完。 */
+export const RANGE_MAX_DAYS = 7
+/** 单日宜/忌各保留的条数上限（横向比较一周时，长列表只会稀释信息）。 */
+const RANGE_LIST_LIMIT = 6
+
+/** 由年月日偏移 n 天得到 YYYY-MM-DD（UTC 计算，避开时区/夏令时）。 */
+function ymdPlusDays(year: number, month: number, day: number, delta: number): string {
+  const d = new Date(Date.UTC(year, month - 1, day + delta))
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`
+}
+
+/** 单日完整黄历裁剪成区间条目。 */
+function toRangeDay(day: import('./types.js').AlmanacDay): import('./types.js').RangeDay {
+  const item: import('./types.js').RangeDay = {
+    date: day.date,
+    weekday: day.weekday,
+    lunarText: day.lunarText,
+    dayGanZhi: day.ganzhi.day,
+    yi: day.yi.slice(0, RANGE_LIST_LIMIT),
+    ji: day.ji.slice(0, RANGE_LIST_LIMIT),
+    chongSha: day.chongSha,
+    tianShenType: day.tianShenType,
+    tianShenLuck: day.tianShenLuck,
+  }
+  if (day.holiday !== undefined) item.holiday = day.holiday
+  return item
+}
+
+/**
+ * 连续多日的精简黄历（0.6.0）。
+ *
+ * 复用 buildAlmanac 保证与单日工具口径一致（同一天在两边给出的宜忌必须相同），
+ * 再逐日裁掉时辰格/纳音/星宿等只在"单日深看"时才需要的字段。
+ * days 非法时抛错，由工具层转成友好提示。
+ */
+export function buildRange(
+  startDate: string | undefined,
+  days: number,
+  options?: BuildAlmanacOptions,
+): import('./types.js').RangeResult {
+  if (!Number.isInteger(days) || days < 1 || days > RANGE_MAX_DAYS) {
+    throw new Error(`days must be an integer between 1 and ${RANGE_MAX_DAYS}, got ${String(days)}`)
+  }
+  const solar = resolveSolar(startDate, 'startDate')
+  const first = parseYmd(solar.toYmd(), 'startDate')
+  const items: import('./types.js').RangeDay[] = []
+  for (let i = 0; i < days; i += 1) {
+    const date = ymdPlusDays(first.year, first.month, first.day, i)
+    items.push(toRangeDay(buildAlmanac(date, undefined, undefined, options)))
+  }
+  return {
+    startDate: items[0].date,
+    endDate: items[items.length - 1].date,
+    days,
+    items,
+    disclaimer: DISCLAIMER,
+  }
 }
 
 // —— 单日单事项判定 ——
@@ -590,6 +652,15 @@ export interface BaziInput {
   gender?: 'male' | 'female'
   /** 子时流派：1 = 23:00 起算次日日柱；2 = 晚子时日柱仍算当天（库默认）。 */
   sect?: 1 | 2
+  /**
+   * 附加流年（0.6.0）：需要 gender（流年挂在起运后的大运段上，没有大运就没有流年）。
+   * 只输出客观干支/年龄/所属大运，不做吉凶判断。
+   */
+  liuNian?: boolean
+  /** 流年起始年份（公历），默认今年。 */
+  liuNianFrom?: number
+  /** 流年条数 1-10，默认 10。 */
+  liuNianCount?: number
 }
 
 /** 地支生肖对照（schema enum 取后半部分）。 */
@@ -613,6 +684,35 @@ function wuXingCountsOf(four: string[]): { 木: number; 火: number; 土: number
     }
   }
   return counts
+}
+
+/**
+ * 收集从 from 年起的流年（0.6.0）。
+ *
+ * 流年挂在每段大运下（DaYun.getLiuNian()），必须顺着大运遍历。起运前那段的干支是
+ * 空串，这里照实保留，让调用方知道某年还没起运——不编造一个干支填进去。
+ */
+function collectLiuNian(
+  yun: any,
+  from: number,
+  count: number,
+): import('./types.js').LiuNianItem[] {
+  const items: import('./types.js').LiuNianItem[] = []
+  for (const daYun of yun.getDaYun() as any[]) {
+    const daYunGanZhi = (daYun.getGanZhi() as string) ?? ''
+    for (const liuNian of daYun.getLiuNian() as any[]) {
+      const year = liuNian.getYear() as number
+      if (year < from) continue
+      items.push({
+        year,
+        age: liuNian.getAge() as number,
+        ganZhi: liuNian.getGanZhi() as string,
+        daYunGanZhi,
+      })
+      if (items.length >= count) return items
+    }
+  }
+  return items
 }
 
 /** 排八字。历法/日期/时辰校验失败抛友好错误；性别给定时附起运与大运。 */
@@ -733,6 +833,25 @@ export function buildBazi(input: BaziInput): import('./types.js').BaziChart {
     notes.push(input.gender === 'male'
       ? 'DaYun direction: 阳男顺排 / 阴男逆排; pass the other `gender` to compare.'
       : 'DaYun direction: 阴女顺排 / 阳女逆排; pass the other `gender` to compare.')
+
+    // 流年（0.6.0）：挂在每一段大运下，遍历到大运覆盖范围为止。
+    if (input.liuNian === true) {
+      const count = input.liuNianCount ?? 10
+      if (!Number.isInteger(count) || count < 1 || count > 10) {
+        throw new Error(`liuNianCount must be an integer 1-10, got ${String(count)}`)
+      }
+      const from = input.liuNianFrom ?? new Date().getFullYear()
+      if (!Number.isInteger(from)) throw new Error(`liuNianFrom must be a year number, got ${String(from)}`)
+      const items = collectLiuNian(yun, from, count)
+      if (items.length > 0) {
+        result.liuNian = items
+      } else {
+        notes.push(`流年：${from} 年不在起运后的大运覆盖范围内，未返回流年数据（可换一个较近年份）。`)
+      }
+    }
+  } else if (input.liuNian === true) {
+    // 没有性别就没有大运，也就取不到流年——明确告知而不是静默返回空。
+    notes.push('流年需要性别（gender）才能排大运；未提供 gender，本次不输出流年。')
   }
   if (notes.length > 0) result.notes = notes
   return result

@@ -5,7 +5,7 @@
  * render 必须是纯函数、不得抛错：宿主在回放旧调用参数时也会调用它，参数形状
  * 不匹配时宁可输出兜底文案也不能抛。
  */
-import type { AlmanacDay, BaziChart, FortuneResult, PickResult } from './types.js'
+import type { AlmanacDay, BaziChart, FortuneResult, PickResult, RangeResult } from './types.js'
 
 /** 把免责声明折叠成一行引用块。 */
 function disclaimerLine(disclaimer: string): string {
@@ -158,10 +158,49 @@ export function renderBazi(value: BaziChart): string {
     lines.push(rows.join(' · '))
   }
 
+  // 流年（0.6.0，可选）：只列客观干支与所属大运，不带任何吉凶措辞。
+  if (value.liuNian !== undefined && Array.isArray(value.liuNian) && value.liuNian.length > 0) {
+    lines.push('')
+    lines.push('**流年**')
+    const yearRows = value.liuNian.map((item) => {
+      const daYun = item.daYunGanZhi === '' ? '起运前' : `大运${item.daYunGanZhi}`
+      return `${item.year}(${item.age}岁) ${item.ganZhi}·${daYun}`
+    })
+    lines.push(yearRows.join('　'))
+  }
+
   if (value.notes !== undefined && value.notes.length > 0) {
     lines.push('')
     for (const note of value.notes) lines.push(`> Note: ${note}`)
     lines.push('> Ask for missing info first, then call again for an accurate chart.')
+  }
+  lines.push('')
+  lines.push(disclaimerLine(value.disclaimer))
+  return lines.join('\n')
+}
+
+/** almanac_range 的 markdown 渲染（0.6.0）。 */
+export function renderRange(value: RangeResult): string {
+  const lines: string[] = []
+  lines.push(`## 🗓 区间黄历 ${value.startDate} ~ ${value.endDate}（${value.days} 天）`)
+  lines.push('')
+  for (const day of value.items) {
+    const head: string[] = [`**${day.date.slice(5)}** ${day.weekday}`, `${day.lunarText}·${day.dayGanZhi}日`]
+    head.push(`${day.tianShenType}（${day.tianShenLuck}）`)
+    head.push(`冲${day.chongSha.zodiac}煞${day.chongSha.sha}`)
+    if (day.holiday !== undefined && typeof day.holiday === 'object') {
+      if (day.holiday.status === '休') {
+        const progress = day.holiday.dayIndex !== undefined && day.holiday.totalDays !== undefined
+          ? ` 第${day.holiday.dayIndex}/${day.holiday.totalDays}天`
+          : ''
+        head.push(`${day.holiday.label}假期${progress}`)
+      } else {
+        head.push(`${day.holiday.label}调休上班`)
+      }
+    }
+    lines.push(`- ${head.join(' · ')}`)
+    lines.push(`  宜：${day.yi.join('、')}`)
+    lines.push(`  忌：${day.ji.join('、')}`)
   }
   lines.push('')
   lines.push(disclaimerLine(value.disclaimer))

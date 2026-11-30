@@ -1,10 +1,11 @@
 /**
  * dsh-almanac：DeepSeek Harness 的黄历工具箱。
  *
- * 四个模型工具，全部纯本地计算（lunar-javascript + 离线签文 JSON），无网络请求：
+ * 五个模型工具，全部纯本地计算（lunar-javascript + 离线签文 JSON），无网络请求：
  * - almanac_today   单日黄历（宜忌/干支/冲煞/黄黑道/吉神方位/纳音/彭祖/星宿/节日）
  * - almanac_pick_day 择吉日：扫描日期范围内"宜"含目标事项的日子
- * - bazi_chart      八字排盘（四柱/五行/十神/纳音/胎元命宫/大运）
+ * - almanac_range   区间黄历：连续 1-7 天的精简黄历（横向比较一周用）
+ * - bazi_chart      八字排盘（四柱/五行/十神/纳音/胎元命宫/大运/流年）
  * - fortune_draw    观音灵签（100 签离线）+ 每日运势（黄历因子 + 确定性种子）
  *
  * 纪律（沿用 dsh-tool-todo-plus 的教训）：
@@ -16,9 +17,9 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { buildAlmanac, buildBazi, pickDays, ZODIAC_LIST } from './lunar-core.js'
+import { buildAlmanac, buildBazi, buildRange, pickDays, ZODIAC_LIST } from './lunar-core.js'
 import { fortuneDraw } from './fortune.js'
-import { renderAlmanac, renderBazi, renderFortune, renderPick } from './render.js'
+import { renderAlmanac, renderBazi, renderFortune, renderPick, renderRange } from './render.js'
 import { registerCommands } from './commands.js'
 import type { AlmanacConfig } from './types.js'
 
@@ -35,12 +36,13 @@ const DEFAULT_NAMES = {
   pickDay: 'almanac_pick_day',
   bazi: 'bazi_chart',
   fortune: 'fortune_draw',
+  range: 'almanac_range',
 } as const
 
 /** 手写配置校验：未知键直接抛错，让部署笔误启动时就炸出来。 */
 function resolveConfig(
   config: AlmanacConfig | undefined,
-): { today: string; pickDay: string; bazi: string; fortune: string; developerView: boolean } {
+): { today: string; pickDay: string; bazi: string; fortune: string; range: string; developerView: boolean } {
   if (config === undefined) return { ...DEFAULT_NAMES, developerView: false }
   const unknown = Object.keys(config).filter(key => key !== 'toolNames' && key !== 'developerView')
   if (unknown.length > 0) {
@@ -54,7 +56,7 @@ function resolveConfig(
   }
   const names = config.toolNames ?? {}
   const unknownNames = Object.keys(names).filter(
-    key => key !== 'today' && key !== 'pickDay' && key !== 'bazi' && key !== 'fortune',
+    key => key !== 'today' && key !== 'pickDay' && key !== 'bazi' && key !== 'fortune' && key !== 'range',
   )
   if (unknownNames.length > 0) {
     throw new Error(
@@ -71,6 +73,7 @@ function resolveConfig(
     pickDay: names.pickDay?.trim() ?? DEFAULT_NAMES.pickDay,
     bazi: names.bazi?.trim() ?? DEFAULT_NAMES.bazi,
     fortune: names.fortune?.trim() ?? DEFAULT_NAMES.fortune,
+    range: names.range?.trim() ?? DEFAULT_NAMES.range,
     developerView: config.developerView === true,
   }
 }
@@ -101,11 +104,19 @@ const DESCRIBE_PICK =
   + 'When `matchedEvent` is false the event matched no almanac term and the response carries the full vocabulary '
   + 'list — ask the user to rephrase, never guess a date. For a single day\'s details or verdict use almanac_today.'
 
-const DESCRIBE_BAZI =
-  'BaZi (八字/四柱) chart from a birth date (+ optional time): four GanZhi pillars, WuXing counts, NaYin, '
+const DESCRIBE_RANGE =
+  'Show 1-7 consecutive days of almanac at once (区间黄历 / 连续几天), for comparing a week or a short trip: '
+  + 'each day gets date, weekday, lunar date, day GanZhi, 宜/忌 (up to 6 each), 冲煞, 黄道/黑道 and '
+  + 'public-holiday status. Use when the user asks "这周哪几天适合…" across several days. '
+  + 'For one single day use almanac_today; for scanning a longer window for one activity use almanac_pick_day. '
+  + 'Offline computation, entertainment/reference only.'
+
+const DESCRIBE_BAZI = 'BaZi (八字/四柱) chart from a birth date (+ optional time): four GanZhi pillars, WuXing counts, NaYin, '
   + 'Ten Gods (十神), hidden stems, 胎元/命宫/身宫, and 大运 (DaYun) when `gender` is provided. '
   + 'Accepts solar or lunar birth dates (lunar leap months use negative month, e.g. 2023 leap 2nd month -> month -2). '
   + 'Without `hour` the hour pillar is a 12:00 placeholder flagged unreliable — ask the user for birth time first, then call. '
+  + 'Pass `liuNian: true` (requires `gender`) to also get future yearly pillars (流年: year/age/ganZhi/the DaYun segment). '
+  + '`liuNian` returns objective data only — never invent a fortune rating from it. '
   + 'Entertainment/reference only.'
 
 const DESCRIBE_FORTUNE =
@@ -120,6 +131,7 @@ const CARD_TITLES = {
   pickDay: 'Pick auspicious days (择吉日)',
   bazi: 'BaZi chart (八字排盘)',
   fortune: 'Fortune (运势/抽签)',
+  range: 'Range almanac (区间黄历)',
 } as const
 
 // —— 工具定义 ——
@@ -430,6 +442,81 @@ function buildPickTool(toolName: string) {
   })
 }
 
+/** almanac_range：连续多日精简黄历（0.6.0）。 */
+function buildRangeTool(toolName: string) {
+  return defineTool({
+    name: toolName,
+    description: DESCRIBE_RANGE,
+    parameters: {
+      startDate: {
+        type: 'string',
+        description: 'First day "YYYY-MM-DD". Omit for today.',
+      },
+      days: {
+        type: 'integer',
+        description: 'How many consecutive days, 1-7 (default 5).',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          startDate: { type: 'string', required: true },
+          endDate: { type: 'string', required: true },
+          days: { type: 'integer', required: true },
+          items: {
+            type: 'array',
+            required: true,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                date: { type: 'string', required: true },
+                weekday: { type: 'string', required: true },
+                lunarText: { type: 'string', required: true },
+                dayGanZhi: { type: 'string', required: true },
+                yi: { type: 'array', required: true, items: { type: 'string' } },
+                ji: { type: 'array', required: true, items: { type: 'string' } },
+                chongSha: {
+                  type: 'object',
+                  required: true,
+                  additionalProperties: false,
+                  properties: {
+                    desc: { type: 'string', required: true },
+                    zodiac: { type: 'string', required: true },
+                    sha: { type: 'string', required: true },
+                  },
+                },
+                tianShenType: { type: 'string', required: true },
+                tianShenLuck: { type: 'string', required: true },
+                // 0.6.0 可选字段：仅法定假日/调休日出现
+                holiday: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    status: { type: 'string', required: true, enum: ['休', '班'] },
+                    label: { type: 'string', required: true },
+                    dayIndex: { type: 'integer' },
+                    totalDays: { type: 'integer' },
+                    source: { type: 'string', required: true, enum: ['announced', 'estimated'] },
+                  },
+                },
+              },
+            },
+          },
+          disclaimer: { type: 'string', required: true },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: renderRange(value) }],
+    },
+    execute(args) {
+      return Promise.resolve(buildRange(args.startDate, args.days ?? 5))
+    },
+    presentCall: () => ({ card: 'generic', title: CARD_TITLES.range, kind: 'other' }),
+  })
+}
+
 /** bazi_chart：八字排盘。 */
 function buildBaziTool(toolName: string) {
   return defineTool({
@@ -455,6 +542,18 @@ function buildBaziTool(toolName: string) {
         type: 'integer',
         enum: [1, 2],
         description: 'Zi-hour convention: 1 = 23:00 counts as NEXT day pillar; 2 = late Zi-hour keeps current day (default).',
+      },
+      liuNian: {
+        type: 'boolean',
+        description: 'When true (needs `gender`, since 流年 hang off the DaYun list), add future yearly pillars (流年): year, age, ganZhi, and the DaYun segment it belongs to. Objective data only — no fortune rating.',
+      },
+      liuNianFrom: {
+        type: 'integer',
+        description: 'First 流年 year (e.g. 2026). Defaults to the current year.',
+      },
+      liuNianCount: {
+        type: 'integer',
+        description: 'How many 流年 to return, 1-10 (default 10).',
       },
     },
     output: {
@@ -571,6 +670,20 @@ function buildBaziTool(toolName: string) {
                     endYear: { type: 'integer', required: true },
                   },
                 },
+              },
+            },
+          },
+          // 0.6.0 可选字段：流年（仅 gender + liuNian 时出现）
+          liuNian: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                year: { type: 'integer', required: true },
+                age: { type: 'integer', required: true },
+                ganZhi: { type: 'string', required: true },
+                daYunGanZhi: { type: 'string', required: true },
               },
             },
           },
@@ -694,6 +807,7 @@ export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
   const candidates = [
     buildTodayTool(names.today, names.developerView),
     buildPickTool(names.pickDay),
+    buildRangeTool(names.range),
     buildBaziTool(names.bazi),
     buildFortuneTool(names.fortune),
   ]

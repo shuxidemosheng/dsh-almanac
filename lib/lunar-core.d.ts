@@ -26,6 +26,16 @@ export interface BuildAlmanacOptions {
 }
 /** 生成单日完整黄历数据。date 未提供时取今天；hour 提供时附该时辰完整宜忌；event 提供时附单事项判定。 */
 export declare function buildAlmanac(date: string | undefined, hour?: number, event?: string, options?: BuildAlmanacOptions): import('./types.js').AlmanacDay;
+/** 区间黄历的最大天数：再长就该用择吉日或按月看，一天天列出来模型也读不完。 */
+export declare const RANGE_MAX_DAYS = 7;
+/**
+ * 连续多日的精简黄历（0.6.0）。
+ *
+ * 复用 buildAlmanac 保证与单日工具口径一致（同一天在两边给出的宜忌必须相同），
+ * 再逐日裁掉时辰格/纳音/星宿等只在"单日深看"时才需要的字段。
+ * days 非法时抛错，由工具层转成友好提示。
+ */
+export declare function buildRange(startDate: string | undefined, days: number, options?: BuildAlmanacOptions): import('./types.js').RangeResult;
 /**
  * 五档判定（对照 zeri-mcp 的 checkDate 语义，馀事勿取日显式判"不宜"）：
  * - 忌/宜：当日忌/宜列表直接含目标词条（忌优先——两表同提时按更严格的一档）；
@@ -85,6 +95,15 @@ export interface BaziInput {
     gender?: 'male' | 'female';
     /** 子时流派：1 = 23:00 起算次日日柱；2 = 晚子时日柱仍算当天（库默认）。 */
     sect?: 1 | 2;
+    /**
+     * 附加流年（0.6.0）：需要 gender（流年挂在起运后的大运段上，没有大运就没有流年）。
+     * 只输出客观干支/年龄/所属大运，不做吉凶判断。
+     */
+    liuNian?: boolean;
+    /** 流年起始年份（公历），默认今年。 */
+    liuNianFrom?: number;
+    /** 流年条数 1-10，默认 10。 */
+    liuNianCount?: number;
 }
 /** 排八字。历法/日期/时辰校验失败抛友好错误；性别给定时附起运与大运。 */
 export declare function buildBazi(input: BaziInput): import('./types.js').BaziChart;
