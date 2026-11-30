@@ -12,6 +12,36 @@ function disclaimerLine(disclaimer: string): string {
   return `> ${disclaimer}`
 }
 
+/**
+ * 客户端"复制摘要"用的紧凑纯文本（0.5.0）。
+ *
+ * 与 renderAlmanac 的区别：这里给的是人粘到聊天/笔记里的 4 行摘要，不带完整
+ * 免责声明和纳音/彭祖/星宿这类细项。纯函数、不抛错，字段缺失时按空串降级。
+ */
+export function digestOf(value: AlmanacDay): string {
+  const lines: string[] = []
+  lines.push(`${value.date} ${value.weekday} · ${value.lunarText}`)
+  lines.push(`干支 ${value.ganzhi.year}年 ${value.ganzhi.month}月 ${value.ganzhi.day}日 · 生肖 ${value.shengXiao}`)
+  lines.push(`宜：${value.yi.join('、')}`)
+  lines.push(`忌：${value.ji.join('、')}`)
+  const extras: string[] = [`冲${value.chongSha.zodiac}煞${value.chongSha.sha}`]
+  if (value.jieQi !== '') extras.push(value.jieQi)
+  extras.push(`下一节气 ${value.nextJieQi.name} ${value.nextJieQi.date}`)
+  if (value.holiday !== undefined && typeof value.holiday === 'object') {
+    const holiday = value.holiday
+    if (holiday.status === '休') {
+      const progress = holiday.dayIndex !== undefined && holiday.totalDays !== undefined
+        ? ` 第${holiday.dayIndex}/${holiday.totalDays}天`
+        : ''
+      extras.push(`${holiday.label}假期${progress}`)
+    } else {
+      extras.push(`${holiday.label}调休上班`)
+    }
+  }
+  lines.push(extras.join(' · '))
+  return lines.join('\n')
+}
+
 /** almanac_today 的 markdown 渲染。 */
 export function renderAlmanac(value: AlmanacDay): string {
   const lines: string[] = []
@@ -24,10 +54,34 @@ export function renderAlmanac(value: AlmanacDay): string {
     const festivals = [...value.festivals, ...value.otherFestivals]
     extras.push(`节日：${festivals.join('、')}`)
   }
+  // 法定节假日（0.5.0，可选）：estimated 年份必须显式标注，不能让人误当放假依据。
+  if (value.holiday !== undefined && typeof value.holiday === 'object' && value.holiday !== null) {
+    const holiday = value.holiday
+    const estimated = holiday.source === 'estimated' ? '（预计，公告未发布）' : ''
+    if (holiday.status === '休') {
+      const progress = holiday.dayIndex !== undefined && holiday.totalDays !== undefined
+        ? ` 第${holiday.dayIndex}/${holiday.totalDays}天`
+        : ''
+      extras.push(`法定：${holiday.label}假期${progress}${estimated}`)
+    } else {
+      extras.push(`法定：${holiday.label}调休上班${estimated}`)
+    }
+  }
   lines.push(extras.join(' · '))
   lines.push('')
   lines.push(`**宜**：${value.yi.join('、')}`)
   lines.push(`**忌**：${value.ji.join('、')}`)
+  // 程序员视角（0.5.0，可选字段）：防御式取数组，render 不得因字段形状异常抛错。
+  if (value.devHints !== undefined && typeof value.devHints === 'object' && value.devHints !== null) {
+    const yiHints = Array.isArray(value.devHints.yi) ? value.devHints.yi : []
+    const jiHints = Array.isArray(value.devHints.ji) ? value.devHints.ji : []
+    if (yiHints.length > 0 || jiHints.length > 0) {
+      lines.push('')
+      lines.push('**程序员视角**（娱乐映射，非工程建议）')
+      if (yiHints.length > 0) lines.push(`宜：${yiHints.map(item => `${item.term}→${item.hint}`).join('　')}`)
+      if (jiHints.length > 0) lines.push(`忌：${jiHints.map(item => `${item.term}→${item.hint}`).join('　')}`)
+    }
+  }
   // 单事项判定（event 参数命中时）：直接给结论行，时辰复核跟在其后。
   if (value.eventVerdict !== undefined && typeof value.eventVerdict === 'object') {
     const verdict = value.eventVerdict

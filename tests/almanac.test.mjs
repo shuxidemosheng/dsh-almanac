@@ -4,13 +4,15 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildAlmanac, buildBazi, pickDays, resolveEvent, ZODIAC_LIST } from '../lib/lunar-core.js'
+import { buildAlmanac, buildBazi, daysBetween, pickDays, resolveEvent, ZODIAC_LIST } from '../lib/lunar-core.js'
 import { fortuneDraw } from '../lib/fortune.js'
 import { dailyFortune } from '../lib/fortune-daily.js'
 import { applyCheckIn, effectiveStreak, loadCheckIn, milestoneFor } from '../lib/checkin-core.js'
 import { dailyQuote, QUOTE_COUNT, QUOTE_LIST } from '../lib/quotes.js'
 import { parseBaziArgs, parsePickArgs } from '../lib/commands.js'
-import { renderAlmanac, renderPick } from '../lib/render.js'
+import { renderAlmanac, renderPick, digestOf } from '../lib/render.js'
+import { holidayOf, announcedYears } from '../lib/festival-data.js'
+import { buildMonthGrid, shiftMonth } from '../lib/calendar-month.js'
 
 // —— 今日黄历 ——
 
@@ -442,4 +444,106 @@ test('fortune-daily 直连与 fortuneDraw daily 等价（重构不换行为）�
   const plain = dailyFortune('2026-11-29', undefined)
   assert.equal(plain.score, fortuneDraw('daily', { date: '2026-11-29' }).score)
   assert.ok(plain.score >= 1 && plain.score <= 5)
+})
+
+// —— 0.5.0：节气倒计时 / 法定节假日 / 月视图 / 程序员视角 / 摘要 ——
+
+test('daysBetween：整天差、跨年、非法日期抛错', () => {
+  assert.equal(daysBetween('2026-11-30', '2026-12-07'), 7)
+  assert.equal(daysBetween('2026-12-31', '2027-01-01'), 1)
+  assert.equal(daysBetween('2026-12-07', '2026-11-30'), -7)
+  assert.equal(daysBetween('2026-11-30', '2026-11-30'), 0)
+  // 与 buildAlmanac 同一套公历校验：2 月 30 日必须拒绝
+  assert.throws(() => daysBetween('2026-02-30', '2026-03-01'), /not a valid Gregorian date/)
+})
+
+test('nextJieQi 倒计时：2026-11-30 距大雪 7 天', () => {
+  const day = buildAlmanac('2026-11-30')
+  assert.equal(day.nextJieQi.name, '大雪')
+  assert.equal(day.nextJieQi.date, '2026-12-07')
+  assert.equal(daysBetween(day.date, day.nextJieQi.date), 7)
+})
+
+test('holiday：2026 春节 9 天与调休上班', () => {
+  assert.deepEqual(holidayOf('2026-02-15'), {
+    status: '休', label: '春节', dayIndex: 1, totalDays: 9, source: 'announced',
+  })
+  assert.equal(holidayOf('2026-02-17').dayIndex, 3)
+  assert.equal(holidayOf('2026-02-23').dayIndex, 9)
+  assert.deepEqual(holidayOf('2026-02-14'), { status: '班', label: '春节', source: 'announced' })
+  assert.equal(holidayOf('2026-02-24'), undefined)
+})
+
+test('holiday：2026 七个节日与三个调休日锚点', () => {
+  assert.equal(holidayOf('2026-01-01').label, '元旦')
+  assert.equal(holidayOf('2026-01-04').status, '班')
+  assert.equal(holidayOf('2026-04-04').label, '清明节')
+  assert.equal(holidayOf('2026-05-01').totalDays, 5)
+  assert.equal(holidayOf('2026-05-09').status, '班')
+  assert.equal(holidayOf('2026-06-19').label, '端午节')
+  assert.equal(holidayOf('2026-09-25').label, '中秋节')
+  assert.equal(holidayOf('2026-10-01').totalDays, 7)
+  assert.equal(holidayOf('2026-09-20').status, '班')
+  assert.equal(holidayOf('2026-10-10').status, '班')
+})
+
+test('holiday：未公布年份只估固定公历节，农历节不猜', () => {
+  assert.ok(announcedYears().includes(2026))
+  const newYear = holidayOf('2027-01-01')
+  assert.equal(newYear.source, 'estimated')
+  assert.equal(newYear.label, '元旦')
+  // 2027 春节日期依赖农历，公告未出 → 不输出，宁缺勿错
+  assert.equal(holidayOf('2027-02-06'), undefined)
+  // 已公布年份内没命中的日子，不做 estimated 兜底
+  assert.equal(holidayOf('2026-11-30'), undefined)
+})
+
+test('buildAlmanac：holiday 只在命中时挂字段', () => {
+  assert.equal(buildAlmanac('2026-02-17').holiday.label, '春节')
+  assert.equal(buildAlmanac('2026-11-30').holiday, undefined)
+})
+
+test('buildMonthGrid：42 格、周日开头、跨月补白、节气标记', () => {
+  const grid = buildMonthGrid(2026, 11, '2026-11-30')
+  assert.equal(grid.cells.length, 42)
+  // 2026-11-01 是周日 → 首格就是 1 号，无上月补白
+  assert.equal(grid.cells[0].date, '2026-11-01')
+  assert.equal(grid.cells[0].isWeekend, true)
+  assert.equal(grid.cells[0].inMonth, true)
+  assert.equal(grid.cells.find(cell => cell.date === '2026-11-30').isToday, true)
+  // 12 月落在网格里的补白格弱化
+  assert.equal(grid.cells.find(cell => cell.date === '2026-12-01').inMonth, false)
+  // 2026-12-07 大雪是既有锚点
+  const dec = buildMonthGrid(2026, 12, '2026-11-30')
+  const daXue = dec.cells.find(cell => cell.date === '2026-12-07')
+  assert.equal(daXue.isJieQi, true)
+  assert.equal(daXue.lunarLabel, '大雪')
+})
+
+test('shiftMonth：跨年归一', () => {
+  assert.deepEqual(shiftMonth(2026, 12, 1), { year: 2027, month: 1 })
+  assert.deepEqual(shiftMonth(2026, 1, -1), { year: 2025, month: 12 })
+  assert.deepEqual(shiftMonth(2026, 6, -6), { year: 2025, month: 12 })
+})
+
+test('程序员视角：默认不挂字段，开启后命中词条有开发语义且截断到 4 条', () => {
+  assert.equal(buildAlmanac('2026-11-30').devHints, undefined)
+  const on = buildAlmanac('2026-11-30', undefined, undefined, { developerView: true })
+  assert.ok(on.devHints.yi.length > 0)
+  assert.ok(on.devHints.ji.length > 0)
+  assert.ok(on.devHints.yi.length <= 4 && on.devHints.ji.length <= 4)
+  // 2026-11-30 忌列表含动土 → 映射到数据库迁移警告
+  const dongTu = on.devHints.ji.find(item => item.term === '动土')
+  assert.equal(dongTu.hint, '别改 schema、别做迁移')
+  assert.ok([...on.devHints.yi, ...on.devHints.ji].every(item => item.hint.length > 0))
+})
+
+test('digestOf：紧凑摘要含日期/宜忌/下一节气/法定状态', () => {
+  const text = digestOf(buildAlmanac('2026-02-17'))
+  assert.ok(text.includes('2026-02-17'))
+  assert.ok(text.includes('宜：'))
+  assert.ok(text.includes('忌：'))
+  assert.ok(text.includes('下一节气'))
+  // 春节第 3 天
+  assert.ok(text.includes('春节假期 第3/9天'))
 })

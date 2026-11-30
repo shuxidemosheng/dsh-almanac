@@ -14,6 +14,11 @@ export interface AlmanacConfig {
         bazi?: string;
         fortune?: string;
     };
+    /**
+     * 程序员视角（0.5.0）：开启后 almanac_today 的输出多一个 devHints 字段，
+     * 把宜忌词条翻译成开发动作。默认 false，不改变既有输出形状。
+     */
+    developerView?: boolean;
 }
 /** 单日单事项的五档判定。 */
 export type EventVerdictLevel = '宜' | '忌' | '不宜' | '未明确' | '未收录';
@@ -72,6 +77,26 @@ export interface ChongShaInfo {
     zodiac: string;
     /** 煞方，如 "西" */
     sha: string;
+}
+/** 程序员视角的一条翻译（0.5.0）：黄历词条 → 开发动作。 */
+export interface DevHint {
+    /** 黄历原词条，如 "嫁娶" */
+    term: string;
+    /** 开发语义，如 "合并长分支" */
+    hint: string;
+}
+/** 法定节假日状态（0.5.0）。 */
+export interface HolidayInfo {
+    /** 休 = 法定放假日（含调休拼假）；班 = 调休上班的周末 */
+    status: '休' | '班';
+    /** 节日名，如 "春节"；调休上班日归到对应节日名下 */
+    label: string;
+    /** 假期第几天（仅 status=休 时有） */
+    dayIndex?: number;
+    /** 假期总天数（仅 status=休 时有） */
+    totalDays?: number;
+    /** announced = 国务院公告快照；estimated = 公告未发布年份的粗估（UI 标"预计"） */
+    source: 'announced' | 'estimated';
 }
 export interface AlmanacDay {
     /** 公历日期 YYYY-MM-DD */
@@ -142,6 +167,13 @@ export interface AlmanacDay {
     /** 传统节日 / 其他节日 */
     festivals: string[];
     otherFestivals: string[];
+    /** 程序员视角的宜忌翻译（0.5.0）：仅 developerView 开启且词条命中映射表时出现 */
+    devHints?: {
+        yi: DevHint[];
+        ji: DevHint[];
+    };
+    /** 法定节假日/调休（0.5.0）：不是法定假日且非调休上班日时不出现 */
+    holiday?: HolidayInfo;
     /** 十二时辰吉时格（13 条，含晚子时） */
     times: TimeSlot[];
     /** hour 参数命中时的该时辰完整宜忌 */

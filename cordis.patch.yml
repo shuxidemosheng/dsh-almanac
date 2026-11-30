@@ -11,6 +11,9 @@
           pickDay: almanac_pick_day
           bazi: bazi_chart
           fortune: fortune_draw
+        # 程序员视角（0.5.0）：开启后 almanac_today 输出多一个 devHints 字段，
+        # 把宜忌词条翻译成开发动作（宜嫁娶→合并长分支）。默认 false，不影响既有输出。
+        developerView: false
     # 技能行：把 skills/chinese-almanac（何时用哪个工具、生辰信息收集话术、免责声明）
     # 以 runtime skill 形式挂进 skills 注册表。
     - id: almanac-skill

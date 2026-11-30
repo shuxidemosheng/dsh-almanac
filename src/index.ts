@@ -38,14 +38,19 @@ const DEFAULT_NAMES = {
 } as const
 
 /** 手写配置校验：未知键直接抛错，让部署笔误启动时就炸出来。 */
-function resolveConfig(config: AlmanacConfig | undefined): { today: string; pickDay: string; bazi: string; fortune: string } {
-  if (config === undefined) return { ...DEFAULT_NAMES }
-  const unknown = Object.keys(config).filter(key => key !== 'toolNames')
+function resolveConfig(
+  config: AlmanacConfig | undefined,
+): { today: string; pickDay: string; bazi: string; fortune: string; developerView: boolean } {
+  if (config === undefined) return { ...DEFAULT_NAMES, developerView: false }
+  const unknown = Object.keys(config).filter(key => key !== 'toolNames' && key !== 'developerView')
   if (unknown.length > 0) {
     throw new Error(
       `dsh-almanac config has unknown key(s) ${unknown.join(', ')}`
-      + ' — config is { toolNames?: { today?, pickDay?, bazi?, fortune? } }',
+      + ' — config is { toolNames?: { today?, pickDay?, bazi?, fortune? }, developerView?: boolean }',
     )
+  }
+  if (config.developerView !== undefined && typeof config.developerView !== 'boolean') {
+    throw new Error('dsh-almanac config.developerView must be a boolean')
   }
   const names = config.toolNames ?? {}
   const unknownNames = Object.keys(names).filter(
@@ -66,6 +71,7 @@ function resolveConfig(config: AlmanacConfig | undefined): { today: string; pick
     pickDay: names.pickDay?.trim() ?? DEFAULT_NAMES.pickDay,
     bazi: names.bazi?.trim() ?? DEFAULT_NAMES.bazi,
     fortune: names.fortune?.trim() ?? DEFAULT_NAMES.fortune,
+    developerView: config.developerView === true,
   }
 }
 
@@ -78,7 +84,11 @@ const DESCRIBE_TODAY =
   + 'that 时辰\'s full 宜/忌 lists in hourDetail. Pass `event` (e.g. 签约/搬家/结婚) to also get a verdict for '
   + 'that one activity: 宜 / 忌 / 不宜 (馀事勿取 day) / 未明确 (not on that day\'s lists) / 未收录 (unknown term), '
   + 'with an hour-level recheck in eventVerdict.hourCheck when `hour` is also given. '
-  + 'Use for questions like "今天宜什么 / 明天适合签约吗 / 黄历 / 宜忌 / 吉时 / 农历 / 黄道吉日当天怎么样". '
+  + 'Use for questions like "今天宜什么 / 明天适合签约吗 / 黄历 / 宜忌 / 吉时 / 农历 / 黄道吉日当天怎么样" '
+  + 'Chinese public-holiday status (法定节假日/调休，放假 or 补班) is included as `holiday` when the date hits one, '
+  + 'sourced from an embedded State Council schedule; years not yet announced are marked source="estimated". '
+  + 'When the developerView option is enabled the response also carries devHints: 宜/忌 terms translated into '
+  + 'developer actions (entertainment mapping, not engineering advice). '
   + 'To find good days for a future event use almanac_pick_day instead. Offline computation, entertainment/reference only.'
 
 const DESCRIBE_PICK =
@@ -115,7 +125,7 @@ const CARD_TITLES = {
 // —— 工具定义 ——
 
 /** almanac_today：单日黄历。 */
-function buildTodayTool(toolName: string) {
+function buildTodayTool(toolName: string, developerView: boolean) {
   return defineTool({
     name: toolName,
     description: DESCRIBE_TODAY,
@@ -224,6 +234,50 @@ function buildTodayTool(toolName: string) {
           xunKong: { type: 'string', required: true },
           festivals: { type: 'array', required: true, items: { type: 'string' } },
           otherFestivals: { type: 'array', required: true, items: { type: 'string' } },
+          // 0.5.0 可选字段：仅在 config.developerView=true 且词条命中映射表时出现。
+          // 不加 required —— 关闭开关时该字段整体缺失，宿主校验按可选处理。
+          devHints: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              yi: {
+                type: 'array',
+                required: true,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    term: { type: 'string', required: true },
+                    hint: { type: 'string', required: true },
+                  },
+                },
+              },
+              ji: {
+                type: 'array',
+                required: true,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    term: { type: 'string', required: true },
+                    hint: { type: 'string', required: true },
+                  },
+                },
+              },
+            },
+          },
+          // 0.5.0 可选字段：法定节假日/调休，仅命中时出现。
+          holiday: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              status: { type: 'string', required: true, enum: ['休', '班'] },
+              label: { type: 'string', required: true },
+              dayIndex: { type: 'integer' },
+              totalDays: { type: 'integer' },
+              source: { type: 'string', required: true, enum: ['announced', 'estimated'] },
+            },
+          },
           times: {
             type: 'array',
             required: true,
@@ -279,7 +333,7 @@ function buildTodayTool(toolName: string) {
       render: (_args, value) => [{ type: 'text', text: renderAlmanac(value) }],
     },
     execute(args) {
-      return Promise.resolve(buildAlmanac(args.date, args.hour, args.event))
+      return Promise.resolve(buildAlmanac(args.date, args.hour, args.event, { developerView }))
     },
     presentCall: () => ({ card: 'generic', title: CARD_TITLES.today, kind: 'other' }),
   })
@@ -638,7 +692,7 @@ export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
   const names = resolveConfig(config)
 
   const candidates = [
-    buildTodayTool(names.today),
+    buildTodayTool(names.today, names.developerView),
     buildPickTool(names.pickDay),
     buildBaziTool(names.bazi),
     buildFortuneTool(names.fortune),

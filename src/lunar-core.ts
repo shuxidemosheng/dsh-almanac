@@ -7,6 +7,8 @@
  * 免责声明。
  */
 import lunarPkg from 'lunar-javascript'
+import { devHintsFor } from './dev-map.js'
+import { holidayOf } from './festival-data.js'
 // CJS default interop：取整体对象再解构（不依赖 Node 对 CJS 的具名导出探测）。
 const { Solar, Lunar } = lunarPkg as { Solar: any; Lunar: any }
 
@@ -41,6 +43,25 @@ function parseYmd(text: string, label: string): { year: number; month: number; d
   if (month < 1 || month > 12) throw new Error(`${label}: month must be 1-12, got ${month}`)
   if (day < 1 || day > 31) throw new Error(`${label}: day must be 1-31, got ${day}`)
   return { year, month, day }
+}
+
+/**
+ * 两个 YYYY-MM-DD 之间的整天数（to - from），返回负数表示 to 在 from 之前。
+ *
+ * 用 Date.UTC 构造再相减，避开本机时区与夏令时：黄历日期是"日历日"，不含时刻
+ * 语义，用本地时间构造会在跨时区/夏令时切换时差出一天。日期非法直接抛错，
+ * 由调用方决定是否兜底（客户端展示层一律 try/catch）。
+ */
+export function daysBetween(from: string, to: string): number {
+  const a = parseYmd(from, 'from')
+  const b = parseYmd(to, 'to')
+  // parseYmd 只查 1-12 / 1-31，2 月 30 日这种要靠 createSolar 的回读校验拦住
+  // （与 buildAlmanac 同一口径，避免"倒计时算出 0 天"这种静默错误）。
+  createSolar(a.year, a.month, a.day, 'from')
+  createSolar(b.year, b.month, b.day, 'to')
+  const msFrom = Date.UTC(a.year, a.month - 1, a.day)
+  const msTo = Date.UTC(b.year, b.month - 1, b.day)
+  return Math.round((msTo - msFrom) / 86_400_000)
 }
 
 /**
@@ -113,8 +134,22 @@ function hourIndex(hour: number): number {
   return Math.floor((hour + 1) / 2)
 }
 
+/** buildAlmanac 的可选行为开关（0.5.0）。 */
+export interface BuildAlmanacOptions {
+  /**
+   * 开启后附加 devHints（程序员视角：宜忌词条 → 开发动作）。
+   * 默认关闭，保证既有调用方的输出形状不变；只有词条命中映射表时才挂字段。
+   */
+  developerView?: boolean
+}
+
 /** 生成单日完整黄历数据。date 未提供时取今天；hour 提供时附该时辰完整宜忌；event 提供时附单事项判定。 */
-export function buildAlmanac(date: string | undefined, hour?: number, event?: string): import('./types.js').AlmanacDay {
+export function buildAlmanac(
+  date: string | undefined,
+  hour?: number,
+  event?: string,
+  options?: BuildAlmanacOptions,
+): import('./types.js').AlmanacDay {
   validateHourArg(hour)
   const solar = resolveSolar(date, 'date')
   const lunar = solar.getLunar()
@@ -174,6 +209,9 @@ export function buildAlmanac(date: string | undefined, hour?: number, event?: st
     times: timesGridOf(lunar),
     disclaimer: DISCLAIMER,
   }
+  // 法定节假日（0.5.0）：纯查表，不是法定假日/调休上班日就不挂字段。
+  const holiday = holidayOf(result.date)
+  if (holiday !== undefined) result.holiday = holiday
   if (hour !== undefined) {
     const times = lunar.getTimes() as any[]
     const selected = times[hourIndex(hour)]
@@ -190,6 +228,12 @@ export function buildAlmanac(date: string | undefined, hour?: number, event?: st
   }
   if (event !== undefined && event.trim() !== '') {
     result.eventVerdict = judgeEvent(result, event, hour)
+  }
+  // 程序员视角（0.5.0）：纯查表翻译，不改变 yi/ji 本身。两侧都没命中时不挂空对象，
+  // 避免模型/渲染层为"有字段但没内容"多写一段解释。
+  if (options?.developerView === true) {
+    const hints = devHintsFor(result.yi, result.ji)
+    if (hints.yi.length > 0 || hints.ji.length > 0) result.devHints = hints
   }
   return result
 }

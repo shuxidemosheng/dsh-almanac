@@ -28,14 +28,16 @@
  * @module dsh-almanac/client
  */
 
-import { useSyncExternalStore, useEffect, useRef, useState } from 'react'
+import { useSyncExternalStore, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactElement, ReactNode, PointerEvent as ReactPointerEvent } from 'react'
 import { createRoot } from 'react-dom'
-import { buildAlmanac, ZODIAC_LIST } from './lunar-core.js'
+import { buildAlmanac, daysBetween, ZODIAC_LIST } from './lunar-core.js'
+import { buildMonthGrid, shiftMonth } from './calendar-month.js'
 import { dailyFortune } from './fortune-daily.js'
 import { applyCheckIn, effectiveStreak, loadCheckIn, milestoneFor } from './checkin-core.js'
 import type { CheckInState } from './checkin-core.js'
 import { dailyQuote } from './quotes.js'
+import { digestOf } from './render.js'
 import type { AlmanacDay } from './types.js'
 
 // @types/react-dom 只在 'react-dom/client' 子路径声明 createRoot，而平台模块表
@@ -90,6 +92,10 @@ interface UiState {
   geom: Geom
   /** 翻开面收起日（YYYY-MM-DD，0.4.1）：当天用户手动收起运势面后不再自动展开，跨天重置。 */
   revealCollapsedDate?: string
+  /** 开发者视角（0.5.0）：卡片是否展示宜忌的开发语义翻译，默认关，记在本机。 */
+  developerView: boolean
+  /** 视图（0.5.0）：日卡 or 月历网格。 */
+  view: 'day' | 'month'
 }
 
 const DEF_GEOM: Geom = { x: null, y: null, w: null, h: null }
@@ -103,6 +109,8 @@ function loadState(): UiState {
       return {
         hidden: parsed.hidden === true,
         minimized: parsed.minimized === true,
+        developerView: parsed.developerView === true,
+        view: parsed.view === 'month' ? 'month' : 'day',
         revealCollapsedDate: typeof parsed.revealCollapsedDate === 'string' && parsed.revealCollapsedDate !== ''
           ? parsed.revealCollapsedDate
           : undefined,
@@ -115,7 +123,7 @@ function loadState(): UiState {
       }
     }
   } catch { /* localStorage 不可用或损坏：用默认值 */ }
-  return { hidden: false, minimized: false, geom: { ...DEF_GEOM } }
+  return { hidden: false, minimized: false, developerView: false, view: 'day', geom: { ...DEF_GEOM } }
 }
 
 const uiStore = (() => {
@@ -169,7 +177,9 @@ const almanacStore = (() => {
   function recompute(): Snapshot {
     const dateText = todayYmd()
     try {
-      return { dateText, data: buildAlmanac(undefined), error: null }
+      // developerView 恒开：这里只是本地查表（无 token 成本），开关只控制是否渲染，
+      // 这样切换"开发者视角"不需要重算整天黄历，也不会造成闪烁。
+      return { dateText, data: buildAlmanac(undefined, undefined, undefined, { developerView: true }), error: null }
     } catch (error) {
       return { dateText, data: null, error: error instanceof Error ? error.message : String(error) }
     }
@@ -380,8 +390,52 @@ function luckyHoursText(almanac: AlmanacDay): string {
   return lucky.map(slot => `${slot.name}(${slot.start})`).join(' ') || '无'
 }
 
+/**
+ * 距下一节气的天数（0.5.0）。
+ *
+ * nextJieQi 由 lunar-core 在 buildAlmanac 里算好（名称 + 日期），这里只做日期差；
+ * 出现异常（理论上不会）时返回 null，让调用方整段不渲染，绝不让卡片抛错。
+ * 三天以内视为"临近"，交给 UI 用强调色提示。
+ */
+function jieQiCountdown(almanac: AlmanacDay): { days: number; text: string; imminent: boolean } | null {
+  try {
+    const days = daysBetween(almanac.date, almanac.nextJieQi.date)
+    if (!Number.isFinite(days) || days < 0) return null
+    return {
+      days,
+      text: days === 0 ? `${almanac.nextJieQi.name}·今日` : `距${almanac.nextJieQi.name} ${days}天`,
+      imminent: days <= 3,
+    }
+  } catch {
+    return null
+  }
+}
+
+/** 开发者视角开关的胶囊样式（与打卡区 chip 同一形制）。 */
+const devChipStyle: CSSProperties = {
+  border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))',
+  background: 'transparent',
+  color: 'var(--dsw-alias-label-secondary, #9a9a92)',
+  borderRadius: 'var(--dsw-radius-sm, 8px)',
+  padding: '0 8px',
+  fontSize: 11,
+  cursor: 'pointer',
+  lineHeight: 1.7,
+}
+
 /** 卡片正文（展开态）。 */
-function AlmanacCardBody({ almanac, palette }: { almanac: AlmanacDay; palette: Palette }): ReactNode {
+function AlmanacCardBody({ almanac, palette, showDev }: { almanac: AlmanacDay; palette: Palette; showDev: boolean }): ReactNode {
+  const countdown = jieQiCountdown(almanac)
+  // 复制反馈：1.6s 后自动恢复，避免按钮永久停在"已复制"。
+  const [copied, setCopied] = useState(false)
+  const handleCopy = (): void => {
+    // 非安全上下文（http 非 localhost）没有 clipboard：保持原状，不给假成功提示。
+    if (navigator.clipboard === undefined) return
+    navigator.clipboard.writeText(digestOf(almanac)).then(() => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1600)
+    }).catch(() => { /* 权限被拒/用户拒绝：静默，按钮文案不变 */ })
+  }
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
@@ -391,6 +445,9 @@ function AlmanacCardBody({ almanac, palette }: { almanac: AlmanacDay; palette: P
       <div style={{ color: 'var(--dsw-alias-label-secondary, #b5b1a9)' }}>
         {almanac.ganzhi.year}年 {almanac.ganzhi.month}月 {almanac.ganzhi.day}日 · {almanac.tianShenType}（{almanac.tianShen}，{almanac.tianShenLuck}）· 值{almanac.zhiXing}日
         {almanac.jieQi !== '' ? ` · ${almanac.jieQi}` : ''}
+        {countdown !== null
+          ? <span style={countdown.imminent ? { color: palette.gold } : undefined}> · {countdown.text}</span>
+          : null}
       </div>
       <div><span style={rowLabelStyle}>宜</span><span style={{ color: palette.yi }}>{almanac.yi.join('、')}</span></div>
       <div><span style={rowLabelStyle}>忌</span><span style={{ color: palette.ji }}>{almanac.ji.join('、')}</span></div>
@@ -399,6 +456,36 @@ function AlmanacCardBody({ almanac, palette }: { almanac: AlmanacDay; palette: P
         {almanac.festivals.length > 0 || almanac.otherFestivals.length > 0
           ? ` · ${[...almanac.festivals, ...almanac.otherFestivals].join('、')}`
           : ''}
+      </div>
+      {almanac.holiday !== undefined && (
+        <div style={{ color: almanac.holiday.status === '休' ? palette.seal : 'var(--dsw-alias-label-secondary, #b5b1a9)' }}>
+          {almanac.holiday.status === '休'
+            ? `法定 ${almanac.holiday.label}假期${almanac.holiday.dayIndex !== undefined && almanac.holiday.totalDays !== undefined ? ` 第${almanac.holiday.dayIndex}/${almanac.holiday.totalDays}天` : ''}`
+            : `法定 ${almanac.holiday.label}调休上班`}
+          {almanac.holiday.source === 'estimated' ? '（预计）' : ''}
+        </div>
+      )}
+      {showDev && almanac.devHints !== undefined && (
+        <div style={{ marginTop: 3, fontSize: 11, color: palette.ink, lineHeight: 1.6 }}>
+          {almanac.devHints.yi.length > 0 && (
+            <div><span style={{ color: palette.yi }}>宜</span> {almanac.devHints.yi.map(item => `${item.term}·${item.hint}`).join('　')}</div>
+          )}
+          {almanac.devHints.ji.length > 0 && (
+            <div><span style={{ color: palette.ji }}>忌</span> {almanac.devHints.ji.map(item => `${item.term}·${item.hint}`).join('　')}</div>
+          )}
+        </div>
+      )}
+      <div style={{ marginTop: 3, display: 'flex', gap: 6 }}>
+        <button
+          style={devChipStyle}
+          title="把宜忌翻译成开发动作（娱乐映射，非工程建议）"
+          onClick={() => uiStore.set({ developerView: !showDev }, { persist: true })}
+        >开发者视角{showDev ? ' ✓' : ''}</button>
+        <button
+          style={devChipStyle}
+          title="复制四行黄历摘要到剪贴板"
+          onClick={handleCopy}
+        >{copied ? '已复制 ✓' : '复制摘要'}</button>
       </div>
       <div style={{ color: 'var(--dsw-alias-label-tertiary, #7a7a74)', fontSize: 11 }}>{almanac.disclaimer}</div>
     </div>
@@ -442,6 +529,12 @@ function AlmanacPanel(): ReactElement {
   }, [])
 
   const minimized = state.minimized
+  const view = state.view
+  // 月历游标：默认打开当前月；用户翻月后保持在他看的那一月（不随跨天跳回）。
+  const [monthCursor, setMonthCursor] = useState(() => {
+    const now = new Date()
+    return { year: now.getFullYear(), month: now.getMonth() + 1 }
+  })
   const width = state.geom.w ?? DEF_W
   const height = state.geom.h
 
@@ -564,8 +657,20 @@ function AlmanacPanel(): ReactElement {
     <div ref={panelRef} style={panelStyle}>
       {/* 标题栏：拖动把手 + 最小化/关闭 */}
       <div style={headerBarStyle} onPointerDown={onHeaderPointerDown} onPointerMove={onHeaderPointerMove} onPointerUp={onHeaderPointerUp}>
-        <span style={titleStyle}>🧧 今日黄历 · {snap.data.lunarText.replace(/^[^(]*\(/, '').replace(/\)/, '')}</span>
+        <span style={titleStyle}>
+          {view === 'month'
+            ? `🧧 黄历 · ${monthCursor.year}年${monthCursor.month}月`
+            : `🧧 今日黄历 · ${snap.data.lunarText.replace(/^[^(]*\(/, '').replace(/\)/, '')}`}
+        </span>
         <span style={{ flex: 1 }} />
+        <button
+          style={iconBtnStyle}
+          title={view === 'month' ? '回到今日' : '查看月历'}
+          onClick={(event) => {
+            event.stopPropagation()
+            uiStore.set({ view: view === 'month' ? 'day' : 'month' }, { persist: true })
+          }}
+        >{view === 'month' ? '日' : '月'}</button>
         <button
           style={iconBtnStyle}
           title={minimized ? '展开卡片' : '最小化为标题条'}
@@ -587,11 +692,22 @@ function AlmanacPanel(): ReactElement {
           卡片被用户缩矮时打卡区随正文滚动可达，不会被 overflow:hidden 裁掉） */}
       {/* 正文（flex:1 滚动区）+ 钉底的打卡行（flexShrink:0，永远可见；运势面超高时行内滚动） */}
       {!minimized && (
-        <div style={{ ...bodyStyle, flex: '1 1 auto', minHeight: 40, overflowY: 'auto' }}>
-          <AlmanacCardBody almanac={snap.data} palette={palette} />
+        <div style={view === 'month'
+          ? { flex: '1 1 auto', minHeight: 40, overflowY: 'auto' }
+          : { ...bodyStyle, flex: '1 1 auto', minHeight: 40, overflowY: 'auto' }}>
+          {view === 'month'
+            ? (
+              <MonthView
+                cursor={monthCursor}
+                onShift={(delta) => setMonthCursor(prev => shiftMonth(prev.year, prev.month, delta))}
+                palette={palette}
+                today={snap.data.date}
+              />
+            )
+            : <AlmanacCardBody almanac={snap.data} palette={palette} showDev={state.developerView} />}
         </div>
       )}
-      {!minimized && (
+      {!minimized && view === 'day' && (
         <div style={{ padding: '0 14px 10px', flexShrink: 0, overflowY: 'auto', maxHeight: '62%' }}>
           <CheckInSection almanac={snap.data} palette={palette} />
         </div>
@@ -658,6 +774,7 @@ function CheckInSection({ almanac, palette }: { almanac: AlmanacDay; palette: Pa
   const fortune = panelOpen ? dailyFortune(undefined, state.zodiac) : null
   const milestone = panelOpen ? milestoneFor(state.streak) : undefined
   const quote = dailyQuote(dateStr)
+  const countdown = jieQiCountdown(almanac)
   // 设了生肖时 advice[0] 是冲煞/无冲提示行（fortune-daily 保证生成）。
   const clashLine = fortune !== null && state.zodiac !== undefined ? (fortune.advice[0] ?? '') : ''
 
@@ -700,7 +817,12 @@ function CheckInSection({ almanac, palette }: { almanac: AlmanacDay; palette: Pa
             <span style={{ color: palette.yi }}>宜</span> {shortList(almanac.yi, 3)}
             {'　'}<span style={{ color: palette.ji }}>忌</span> {shortList(almanac.ji, 3)}
           </div>
-          <div style={{ marginTop: 2, ...revealSecondaryStyle }}>吉时 {luckyHoursText(almanac)}</div>
+          <div style={{ marginTop: 2, ...revealSecondaryStyle }}>
+            吉时 {luckyHoursText(almanac)}
+            {countdown !== null && (
+              <span style={countdown.imminent ? { color: palette.gold } : undefined}> · {countdown.text}</span>
+            )}
+          </div>
           {milestone !== undefined && (
             <div style={{ marginTop: 6, fontSize: 12, color: palette.gold }}>
               {milestone.label} ·「{milestone.quote}」（{milestone.source}）
@@ -735,6 +857,99 @@ function CheckInSection({ almanac, palette }: { almanac: AlmanacDay; palette: Pa
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+// —— 月视图（0.5.0） ——
+
+/** 星期表头（周日开头，与 buildMonthGrid 的排布一致）。 */
+const WEEK_HEADS = ['日', '一', '二', '三', '四', '五', '六'] as const
+
+/** 月份切换箭头按钮样式。 */
+const monthNavBtnStyle: CSSProperties = {
+  border: 'none',
+  background: 'transparent',
+  color: 'var(--dsw-alias-label-secondary, #9a9a92)',
+  cursor: 'pointer',
+  fontSize: 14,
+  lineHeight: 1,
+  padding: '0 6px',
+}
+
+/**
+ * 月历网格：6×7，格内公历日 + 农历/节气 + 休/班徽标。
+ *
+ * 只读视图——点击格子不做跳转（切到某天的完整黄历需要 almanacStore 支持任意日期，
+ * 属于后续迭代；先保证看得清、不误导）。
+ */
+function MonthView({ cursor, onShift, palette, today }: {
+  cursor: { year: number; month: number }
+  onShift: (delta: number) => void
+  palette: Palette
+  today: string
+}): ReactElement {
+  // 每次月份/今天变化才重算 42 格；否则拖动卡片时不必反复算农历。
+  const grid = useMemo(
+    () => buildMonthGrid(cursor.year, cursor.month, today),
+    [cursor.year, cursor.month, today],
+  )
+  const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
+  return (
+    <div style={{ padding: '8px 10px 12px', fontSize: 11 }}>
+      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}>
+        <button style={monthNavBtnStyle} title="上个月" onClick={() => onShift(-1)}>‹</button>
+        <span style={{ flex: 1, textAlign: 'center', fontSize: 12, fontWeight: 600 }}>
+          {cursor.year}年{cursor.month}月
+        </span>
+        <button style={monthNavBtnStyle} title="下个月" onClick={() => onShift(1)}>›</button>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 1 }}>
+        {WEEK_HEADS.map(head => (
+          <div key={head} style={{ textAlign: 'center', color: secondary, fontSize: 10, paddingBottom: 2 }}>{head}</div>
+        ))}
+        {grid.cells.map(cell => (
+          <div
+            key={cell.date}
+            title={`${cell.date} ${cell.lunarLabel}${cell.holiday !== undefined ? ` · ${cell.holiday.status}（${cell.holiday.label}）` : ''}`}
+            style={{
+              position: 'relative',
+              textAlign: 'center',
+              padding: '2px 0 3px',
+              borderRadius: 6,
+              // 上下月补白弱化，避免误认成本月日期
+              opacity: cell.inMonth ? 1 : 0.3,
+              border: cell.isToday ? `1px solid ${palette.seal}` : '1px solid transparent',
+              background: cell.isToday ? 'rgba(192, 57, 43, 0.08)' : 'transparent',
+            }}
+          >
+            <div style={{
+              fontSize: 11,
+              fontWeight: cell.isToday ? 700 : 400,
+              color: cell.isWeekend ? palette.ji : 'var(--dsw-alias-label-primary, #e6e6e6)',
+            }}>{cell.day}</div>
+            <div style={{
+              fontSize: 9,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              color: cell.isJieQi ? palette.gold : secondary,
+            }}>{cell.lunarLabel}</div>
+            {cell.holiday !== undefined && (
+              <span style={{
+                position: 'absolute',
+                top: 0,
+                right: 3,
+                fontSize: 8,
+                lineHeight: '10px',
+                color: cell.holiday.status === '休' ? palette.seal : secondary,
+              }}>{cell.holiday.status}</span>
+            )}
+          </div>
+        ))}
+      </div>
+      <div style={{ marginTop: 6, color: secondary, fontSize: 10 }}>
+        休 = 法定放假 · 班 = 调休上班 · 朱框 = 今天
+      </div>
     </div>
   )
 }

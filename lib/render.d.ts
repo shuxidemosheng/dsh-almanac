@@ -6,6 +6,13 @@
  * 不匹配时宁可输出兜底文案也不能抛。
  */
 import type { AlmanacDay, BaziChart, FortuneResult, PickResult } from './types.js';
+/**
+ * 客户端"复制摘要"用的紧凑纯文本（0.5.0）。
+ *
+ * 与 renderAlmanac 的区别：这里给的是人粘到聊天/笔记里的 4 行摘要，不带完整
+ * 免责声明和纳音/彭祖/星宿这类细项。纯函数、不抛错，字段缺失时按空串降级。
+ */
+export declare function digestOf(value: AlmanacDay): string;
 /** almanac_today 的 markdown 渲染。 */
 export declare function renderAlmanac(value: AlmanacDay): string;
 /** bazi_chart 的 markdown 渲染。 */

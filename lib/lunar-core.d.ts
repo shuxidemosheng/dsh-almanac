@@ -8,8 +8,24 @@ export declare const PICK_MAX_LISTED = 40;
 export declare const PICK_FORWARD_MAX_DAYS = 180;
 /** forward 模式默认命中上限。 */
 export declare const PICK_FORWARD_DEFAULT_LIMIT = 5;
+/**
+ * 两个 YYYY-MM-DD 之间的整天数（to - from），返回负数表示 to 在 from 之前。
+ *
+ * 用 Date.UTC 构造再相减，避开本机时区与夏令时：黄历日期是"日历日"，不含时刻
+ * 语义，用本地时间构造会在跨时区/夏令时切换时差出一天。日期非法直接抛错，
+ * 由调用方决定是否兜底（客户端展示层一律 try/catch）。
+ */
+export declare function daysBetween(from: string, to: string): number;
+/** buildAlmanac 的可选行为开关（0.5.0）。 */
+export interface BuildAlmanacOptions {
+    /**
+     * 开启后附加 devHints（程序员视角：宜忌词条 → 开发动作）。
+     * 默认关闭，保证既有调用方的输出形状不变；只有词条命中映射表时才挂字段。
+     */
+    developerView?: boolean;
+}
 /** 生成单日完整黄历数据。date 未提供时取今天；hour 提供时附该时辰完整宜忌；event 提供时附单事项判定。 */
-export declare function buildAlmanac(date: string | undefined, hour?: number, event?: string): import('./types.js').AlmanacDay;
+export declare function buildAlmanac(date: string | undefined, hour?: number, event?: string, options?: BuildAlmanacOptions): import('./types.js').AlmanacDay;
 /**
  * 五档判定（对照 zeri-mcp 的 checkDate 语义，馀事勿取日显式判"不宜"）：
  * - 忌/宜：当日忌/宜列表直接含目标词条（忌优先——两表同提时按更严格的一档）；
