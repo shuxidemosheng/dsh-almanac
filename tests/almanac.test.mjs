@@ -696,3 +696,54 @@ test('renderXiaoLiuRen：输出三步轨迹与落宫，中文未被转义破坏'
   assert.ok(text.includes('落宫：大安'))
   assert.ok(text.includes('木 · 东方 · 青'))
 })
+
+// —— 0.6.0：称骨 / 合婚 / 民俗节日 ——
+
+test('称骨：1998-08-23 14 时 → 年8 + 月9 + 日10 + 时8 = 3两5钱', () => {
+  const chart = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, boneWeight: true })
+  assert.deepEqual(chart.boneWeight.items.map(item => item.qian), [8, 9, 10, 8])
+  assert.equal(chart.boneWeight.totalQian, 35)
+  assert.equal(chart.boneWeight.totalText, '3两5钱')
+  // 只做称骨，不内置歌诀——note 里必须说明
+  assert.ok(chart.boneWeight.note.includes('歌诀'))
+})
+
+test('称骨：闰月按本月计', () => {
+  const chart = buildBazi({ year: 2023, month: 3, day: 25, hour: 6, boneWeight: true })
+  assert.ok(chart.lunarText.includes('闰二月'))
+  const monthItem = chart.boneWeight.items.find(item => item.label === '月')
+  assert.equal(monthItem.qian, 7) // 二月 7 钱
+})
+
+test('合婚：输出地支关系与五行互补，不含评分', () => {
+  const chart = buildBazi({
+    year: 1998, month: 8, day: 23, hour: 14,
+    partner: { year: 1997, month: 5, day: 12, hour: 9 },
+  })
+  const compat = chart.compatibility
+  assert.equal(compat.yearBranches.self, '寅')
+  assert.equal(compat.yearBranches.partner, '丑')
+  assert.equal(compat.dayBranches.relation, undefined) // 寅 × 寅：无冲无合
+  assert.deepEqual(compat.wuXingComplement, ['金'])
+  assert.equal(compat.score, undefined) // 刻意不做评分
+})
+
+test('合婚：六冲与六合能正确识别', () => {
+  // 2020 庚子 × 2026 丙午 = 子午冲
+  const clash = buildBazi({ year: 2020, month: 6, day: 1, partner: { year: 2026, month: 6, day: 1 } })
+  assert.equal(clash.compatibility.yearBranches.relation, '六冲')
+  // 2020 庚子 × 2021 辛丑 = 子丑合
+  const he = buildBazi({ year: 2020, month: 6, day: 1, partner: { year: 2021, month: 6, day: 1 } })
+  assert.equal(he.compatibility.yearBranches.relation, '六合')
+})
+
+test('民俗节日：人日/上巳/中元/寒衣带习俗说明；主表节日不重复', () => {
+  assert.equal(buildAlmanac('2026-02-23').folkFestivals[0].name, '人日')
+  assert.ok(buildAlmanac('2026-04-19').folkFestivals[0].custom.includes('祓禊'))
+  assert.equal(buildAlmanac('2026-08-27').folkFestivals[0].name, '中元节')
+  assert.equal(buildAlmanac('2026-11-09').folkFestivals[0].name, '寒衣节')
+  // 腊八在主表 festivals 里，不应重复进 folkFestivals
+  const laba = buildAlmanac('2027-01-15')
+  assert.ok(laba.festivals.includes('腊八节'))
+  assert.equal(laba.folkFestivals, undefined)
+})

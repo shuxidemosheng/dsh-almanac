@@ -109,6 +109,17 @@ export interface BaziInput {
     liuNianFrom?: number;
     /** 流年条数 1-10，默认 10。 */
     liuNianCount?: number;
+    /** 附称骨算命（0.6.0）：按年干支 + 农历月/日/时折钱相加，只给重量不算命。 */
+    boneWeight?: boolean;
+    /** 附合婚比对（0.6.0）：对方生辰；只输出地支关系与五行分布，不打分。 */
+    partner?: {
+        year: number;
+        month: number;
+        day: number;
+        hour?: number;
+        minute?: number;
+        calendar?: 'solar' | 'lunar';
+    };
 }
 /** 排八字。历法/日期/时辰校验失败抛友好错误；性别给定时附起运与大运。 */
 export declare function buildBazi(input: BaziInput): import('./types.js').BaziChart;

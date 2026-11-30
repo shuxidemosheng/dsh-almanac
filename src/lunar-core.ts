@@ -9,6 +9,9 @@
 import lunarPkg from 'lunar-javascript'
 import { devHintsFor } from './dev-map.js'
 import { holidayOf } from './festival-data.js'
+import { folkFestivalsOf } from './folk-festivals.js'
+import { buildBoneWeight } from './bone-weight.js'
+import { compareCompatibility } from './compatibility.js'
 // CJS default interop：取整体对象再解构（不依赖 Node 对 CJS 的具名导出探测）。
 const { Solar, Lunar } = lunarPkg as { Solar: any; Lunar: any }
 
@@ -212,6 +215,9 @@ export function buildAlmanac(
   // 法定节假日（0.5.0）：纯查表，不是法定假日/调休上班日就不挂字段。
   const holiday = holidayOf(result.date)
   if (holiday !== undefined) result.holiday = holiday
+  // 民俗节日（0.6.0）：给次要节日补一句习俗；库里没有可说明的就整体不挂字段。
+  const folkFestivals = folkFestivalsOf(result.otherFestivals)
+  if (folkFestivals.length > 0) result.folkFestivals = folkFestivals
   if (hour !== undefined) {
     const times = lunar.getTimes() as any[]
     const selected = times[hourIndex(hour)]
@@ -661,6 +667,17 @@ export interface BaziInput {
   liuNianFrom?: number
   /** 流年条数 1-10，默认 10。 */
   liuNianCount?: number
+  /** 附称骨算命（0.6.0）：按年干支 + 农历月/日/时折钱相加，只给重量不算命。 */
+  boneWeight?: boolean
+  /** 附合婚比对（0.6.0）：对方生辰；只输出地支关系与五行分布，不打分。 */
+  partner?: {
+    year: number
+    month: number
+    day: number
+    hour?: number
+    minute?: number
+    calendar?: 'solar' | 'lunar'
+  }
 }
 
 /** 地支生肖对照（schema enum 取后半部分）。 */
@@ -853,6 +870,37 @@ export function buildBazi(input: BaziInput): import('./types.js').BaziChart {
     // 没有性别就没有大运，也就取不到流年——明确告知而不是静默返回空。
     notes.push('流年需要性别（gender）才能排大运；未提供 gender，本次不输出流年。')
   }
+
+  // 称骨（0.6.0）：只做"查表相加"，歌诀不内置（各抄本用字差异大，凭记忆录入等于伪造文本）。
+  if (input.boneWeight === true) {
+    result.boneWeight = buildBoneWeight(
+      pillars.year,
+      Math.abs(lunar.getMonth() as number),
+      lunar.getDay() as number,
+      input.hour,
+    )
+  }
+
+  // 合婚（0.6.0）：对方按同一套历法独立排盘再比对；对方不需要性别，也不递归带 partner。
+  if (input.partner !== undefined) {
+    const partnerChart = buildBazi({
+      year: input.partner.year,
+      month: input.partner.month,
+      day: input.partner.day,
+      hour: input.partner.hour,
+      minute: input.partner.minute,
+      calendar: input.partner.calendar,
+    })
+    result.compatibility = compareCompatibility(
+      { year: pillars.year, day: pillars.day, wuXingCounts: result.wuXingCounts },
+      {
+        year: partnerChart.pillars.year,
+        day: partnerChart.pillars.day,
+        wuXingCounts: partnerChart.wuXingCounts,
+      },
+    )
+  }
+
   if (notes.length > 0) result.notes = notes
   return result
 }

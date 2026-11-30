@@ -171,6 +171,8 @@ export interface AlmanacDay {
     /** 传统节日 / 其他节日 */
     festivals: string[];
     otherFestivals: string[];
+    /** 民俗节日（0.6.0）：次要节日 + 一句习俗；无则字段不出现 */
+    folkFestivals?: FolkFestivalInfo[];
     /** 程序员视角的宜忌翻译（0.5.0）：仅 developerView 开启且词条命中映射表时出现 */
     devHints?: {
         yi: DevHint[];
@@ -225,6 +227,58 @@ export interface RangeResult {
     /** 每日条目，按日期升序 */
     items: RangeDay[];
     disclaimer: string;
+}
+/** 称骨分项：年/月/日/时各值几钱。 */
+export interface BoneWeightItem {
+    /** 年 | 月 | 日 | 时 */
+    label: string;
+    /** 该项的取值，如 "癸亥"、"7月"、"23日"、"午时" */
+    key: string;
+    /** 钱数 */
+    qian: number;
+    /** 人话，如 "1两2钱" */
+    text: string;
+}
+export interface BoneWeightResult {
+    items: BoneWeightItem[];
+    /** 合计钱数 */
+    totalQian: number;
+    /** 合计人话，如 "3两3钱" */
+    totalText: string;
+    note: string;
+}
+/** 一对地支的关系。 */
+export interface BranchPairInfo {
+    /** 本方地支 */
+    self: string;
+    /** 对方地支 */
+    partner: string;
+    /** 六合/三合/六冲/六害/相刑/自刑；无关系时不出现 */
+    relation?: string;
+    /** 中性释义 */
+    note: string;
+}
+export interface CompatibilityResult {
+    /** 对方年柱与日柱（只取比对要用的两柱） */
+    partnerPillars: {
+        year: string;
+        day: string;
+    };
+    /** 年支（生肖位）关系 */
+    yearBranches: BranchPairInfo;
+    /** 日支（配偶宫）关系 */
+    dayBranches: BranchPairInfo;
+    /** 一方为 0、另一方 >= 2 的五行（互补） */
+    wuXingComplement: string[];
+    /** 五行互补的一句话说明 */
+    wuXingNote: string;
+    notes: string[];
+}
+/** 农历民俗节日（名称来自历法库，"custom" 为本地补的习俗说明）。 */
+export interface FolkFestivalInfo {
+    name: string;
+    /** 一句习俗说明 */
+    custom: string;
 }
 /** 六神名（小六壬）。枚举式联合，保证 schema enum 与运行值一致。 */
 export type XlrDeityName = '大安' | '留连' | '速喜' | '赤口' | '小吉' | '空亡';
@@ -414,6 +468,10 @@ export interface BaziChart {
     };
     /** 流年（0.6.0）：仅提供 gender 且请求 liuNian 时出现，只含客观干支 */
     liuNian?: LiuNianItem[];
+    /** 称骨（0.6.0）：请求 boneWeight 时出现，只含分项重量与合计 */
+    boneWeight?: BoneWeightResult;
+    /** 合婚（0.6.0）：提供 partner 时出现，只含关系与五行分布 */
+    compatibility?: CompatibilityResult;
     notes?: string[];
     disclaimer: string;
 }

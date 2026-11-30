@@ -121,6 +121,9 @@ const DESCRIBE_BAZI = 'BaZi (八字/四柱) chart from a birth date (+ optional 
   + 'Without `hour` the hour pillar is a 12:00 placeholder flagged unreliable — ask the user for birth time first, then call. '
   + 'Pass `liuNian: true` (requires `gender`) to also get future yearly pillars (流年: year/age/ganZhi/the DaYun segment). '
   + '`liuNian` returns objective data only — never invent a fortune rating from it. '
+  + '`boneWeight: true` adds 称骨算命, which only sums the traditional weight table (no verse: copies differ). '
+  + '`partner: {...}` adds 合婚, reporting only branch relations and WuXing distribution — '
+  + 'never turn that into "you two are compatible/incompatible". '
   + 'Entertainment/reference only.'
 
 const DESCRIBE_XIAOLIUREN =
@@ -260,6 +263,18 @@ function buildTodayTool(toolName: string, developerView: boolean) {
           xunKong: { type: 'string', required: true },
           festivals: { type: 'array', required: true, items: { type: 'string' } },
           otherFestivals: { type: 'array', required: true, items: { type: 'string' } },
+          // 0.6.0 可选字段：民俗节日 + 一句习俗（仅次要节日出现）
+          folkFestivals: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                name: { type: 'string', required: true },
+                custom: { type: 'string', required: true },
+              },
+            },
+          },
           // 0.5.0 可选字段：仅在 config.developerView=true 且词条命中映射表时出现。
           // 不加 required —— 关闭开关时该字段整体缺失，宿主校验按可选处理。
           devHints: {
@@ -569,6 +584,23 @@ function buildBaziTool(toolName: string) {
         type: 'integer',
         description: 'How many 流年 to return, 1-10 (default 10).',
       },
+      boneWeight: {
+        type: 'boolean',
+        description: 'When true, add 称骨算命 (bone weight): year GanZhi, lunar month, lunar day and hour each convert to a weight in 钱 and get summed. Weight table only — the matching verse is NOT included because the surviving copies differ in wording.',
+      },
+      partner: {
+        type: 'object',
+        description: 'Add 合婚 (marriage compatibility) against another birth date: returns year/day branch relations and the WuXing distribution of both sides. Deliberately no score and no verdict.',
+        additionalProperties: false,
+        properties: {
+          year: { type: 'integer', required: true, description: 'Partner birth year.' },
+          month: { type: 'integer', required: true, description: 'Partner birth month 1-12 (lunar leap month -> negative).' },
+          day: { type: 'integer', required: true, description: 'Partner birth day.' },
+          hour: { type: 'integer', description: 'Partner birth hour 0-23.' },
+          minute: { type: 'integer', description: 'Partner birth minute 0-59.' },
+          calendar: { type: 'string', enum: ['solar', 'lunar'], description: 'Calendar of the partner date.' },
+        },
+      },
     },
     output: {
       schema: {
@@ -699,6 +731,71 @@ function buildBaziTool(toolName: string) {
                 ganZhi: { type: 'string', required: true },
                 daYunGanZhi: { type: 'string', required: true },
               },
+            },
+          },
+          // 0.6.0 可选字段：称骨（只含重量，不含歌诀）
+          boneWeight: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              items: {
+                type: 'array',
+                required: true,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    label: { type: 'string', required: true },
+                    key: { type: 'string', required: true },
+                    qian: { type: 'integer', required: true },
+                    text: { type: 'string', required: true },
+                  },
+                },
+              },
+              totalQian: { type: 'integer', required: true },
+              totalText: { type: 'string', required: true },
+              note: { type: 'string', required: true },
+            },
+          },
+          // 0.6.0 可选字段：合婚（只含关系与互补，不含评分）
+          compatibility: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              partnerPillars: {
+                type: 'object',
+                required: true,
+                additionalProperties: false,
+                properties: {
+                  year: { type: 'string', required: true },
+                  day: { type: 'string', required: true },
+                },
+              },
+              yearBranches: {
+                type: 'object',
+                required: true,
+                additionalProperties: false,
+                properties: {
+                  self: { type: 'string', required: true },
+                  partner: { type: 'string', required: true },
+                  relation: { type: 'string' },
+                  note: { type: 'string', required: true },
+                },
+              },
+              dayBranches: {
+                type: 'object',
+                required: true,
+                additionalProperties: false,
+                properties: {
+                  self: { type: 'string', required: true },
+                  partner: { type: 'string', required: true },
+                  relation: { type: 'string' },
+                  note: { type: 'string', required: true },
+                },
+              },
+              wuXingComplement: { type: 'array', required: true, items: { type: 'string' } },
+              wuXingNote: { type: 'string', required: true },
+              notes: { type: 'array', required: true, items: { type: 'string' } },
             },
           },
           notes: { type: 'array', items: { type: 'string' } },
