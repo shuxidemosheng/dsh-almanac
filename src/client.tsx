@@ -38,6 +38,7 @@ import { applyCheckIn, effectiveStreak, loadCheckIn, milestoneFor } from './chec
 import type { CheckInState } from './checkin-core.js'
 import { dailyQuote } from './quotes.js'
 import { digestOf } from './render.js'
+import { announcedYears } from './festival-data.js'
 import type { AlmanacDay } from './types.js'
 
 // @types/react-dom 只在 'react-dom/client' 子路径声明 createRoot，而平台模块表
@@ -390,6 +391,24 @@ function luckyHoursText(almanac: AlmanacDay): string {
   return lucky.map(slot => `${slot.name}(${slot.start})`).join(' ') || '无'
 }
 
+/** 节假日已收录年份（模块级缓存；数据是构建期常量，不会在运行中变化）。 */
+const HOLIDAY_YEARS = announcedYears()
+
+/**
+ * 节假日数据覆盖提示（0.5.2）。
+ *
+ * 只在查看年份超出已收录范围时返回文案，平时返回 null 不占一行——目的是让用户
+ * 在春节/国庆查不到法定状态时知道是"数据没收录"，而不是以为插件坏了。
+ */
+function holidayCoverageHint(date: string): string | null {
+  if (HOLIDAY_YEARS.length === 0) return null
+  const min = HOLIDAY_YEARS[0]
+  const max = HOLIDAY_YEARS[HOLIDAY_YEARS.length - 1]
+  const year = Number(date.slice(0, 4))
+  if (!Number.isFinite(year) || (year >= min && year <= max)) return null
+  return `节假日数据覆盖 ${min}–${max}，${year} 年安排未收录`
+}
+
 /**
  * 距下一节气的天数（0.5.0）。
  *
@@ -426,6 +445,7 @@ const devChipStyle: CSSProperties = {
 /** 卡片正文（展开态）。 */
 function AlmanacCardBody({ almanac, palette, showDev }: { almanac: AlmanacDay; palette: Palette; showDev: boolean }): ReactNode {
   const countdown = jieQiCountdown(almanac)
+  const coverageHint = holidayCoverageHint(almanac.date)
   // 复制反馈：1.6s 后自动恢复，避免按钮永久停在"已复制"。
   const [copied, setCopied] = useState(false)
   const handleCopy = (): void => {
@@ -487,6 +507,9 @@ function AlmanacCardBody({ almanac, palette, showDev }: { almanac: AlmanacDay; p
           onClick={handleCopy}
         >{copied ? '已复制 ✓' : '复制摘要'}</button>
       </div>
+      {coverageHint !== null && (
+        <div style={{ color: 'var(--dsw-alias-label-tertiary, #7a7a74)', fontSize: 10 }}>{coverageHint}</div>
+      )}
       <div style={{ color: 'var(--dsw-alias-label-tertiary, #7a7a74)', fontSize: 11 }}>{almanac.disclaimer}</div>
     </div>
   )
@@ -895,12 +918,15 @@ function MonthView({ cursor, onShift, palette, today }: {
     [cursor.year, cursor.month, today],
   )
   const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
+  // 翻到未收录年份时明确标注，避免用户误以为该年没有法定假日
+  const covered = HOLIDAY_YEARS.includes(cursor.year)
   return (
     <div style={{ padding: '8px 10px 12px', fontSize: 11 }}>
       <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}>
         <button style={monthNavBtnStyle} title="上个月" onClick={() => onShift(-1)}>‹</button>
         <span style={{ flex: 1, textAlign: 'center', fontSize: 12, fontWeight: 600 }}>
           {cursor.year}年{cursor.month}月
+          {!covered && <span style={{ fontSize: 10, fontWeight: 400, color: secondary }}>（安排未收录）</span>}
         </span>
         <button style={monthNavBtnStyle} title="下个月" onClick={() => onShift(1)}>›</button>
       </div>
