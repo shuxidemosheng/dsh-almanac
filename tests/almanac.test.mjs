@@ -10,7 +10,7 @@ import { dailyFortune } from '../lib/fortune-daily.js'
 import { applyCheckIn, effectiveStreak, loadCheckIn, milestoneFor } from '../lib/checkin-core.js'
 import { dailyQuote, QUOTE_COUNT, QUOTE_LIST } from '../lib/quotes.js'
 import { parseBaziArgs, parsePickArgs } from '../lib/commands.js'
-import { renderAlmanac, renderPick, digestOf } from '../lib/render.js'
+import { renderAlmanac, renderBazi, renderPick, digestOf } from '../lib/render.js'
 import { holidayOf, announcedYears } from '../lib/festival-data.js'
 import { buildMonthGrid, shiftMonth } from '../lib/calendar-month.js'
 
@@ -628,4 +628,21 @@ test('buildBazi 流年：无 gender 不输出并说明；count 越界抛错', ()
     () => buildBazi({ year: 1998, month: 8, day: 23, gender: 'male', liuNian: true, liuNianCount: 11 }),
     /1-10/,
   )
+})
+
+test('/bazi 流年关键词：写了才开启，没写不带', () => {
+  assert.equal(parseBaziArgs('1998-08-23 14:30 男 流年').liuNian, true)
+  assert.equal(parseBaziArgs('1998-08-23 14:30 男 liunian').liuNian, true)
+  assert.equal(parseBaziArgs('1998-08-23 14:30 男').liuNian, undefined)
+})
+
+test('renderBazi：有流年时出流年段，无流年时不出现', () => {
+  const withYears = renderBazi(buildBazi({
+    year: 1998, month: 8, day: 23, hour: 14, gender: 'male',
+    liuNian: true, liuNianFrom: 2026, liuNianCount: 3,
+  }))
+  assert.ok(withYears.includes('**流年**'))
+  assert.ok(withYears.includes('2026(29岁) 丙午'))
+  const without = renderBazi(buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'male' }))
+  assert.ok(!without.includes('**流年**'))
 })

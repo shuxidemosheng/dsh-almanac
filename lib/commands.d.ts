@@ -22,10 +22,13 @@ export interface ParsedBaziArgs {
     minute?: number;
     calendar?: 'solar' | 'lunar';
     gender?: 'male' | 'female';
+    /** 附带流年（0.6.0）：需要性别，否则 buildBazi 会在 notes 里说明。 */
+    liuNian?: boolean;
 }
 /**
  * 解析 /bazi 的自由文本。识别：公历日期（1998-08-23 / 1998/8/23 / 1998年8月23日）、
- * 时刻（14:30 / 14点 / 14点半 / 14时30分）、性别（男/女）、农历关键词（农历/lunar）。
+ * 时刻（14:30 / 14点 / 14点半 / 14时30分）、性别（男/女）、农历关键词（农历/lunar）、
+ * 流年开关（流年/liunian）。
  * 农历日期不接受"年月日"以外的斜杠式（会与公历歧义），农历闰月写法如 "1998年闰7月2日"。
  */
 export declare function parseBaziArgs(raw: string): ParsedBaziArgs;
