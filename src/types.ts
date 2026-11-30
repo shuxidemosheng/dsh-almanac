@@ -283,6 +283,46 @@ export interface FolkFestivalInfo {
   custom: string
 }
 
+// —— 紫微斗数（0.6.0） ——
+
+/** 紫微盘上的一颗星。 */
+export interface ZiweiStar {
+  name: string
+  /** 主星 | 吉星 | 煞星 */
+  type: string
+  /** 四化：禄/权/科/忌（无四化时不出现） */
+  hua?: string
+}
+
+/** 紫微十二宫之一。 */
+export interface ZiweiPalace {
+  /** 宫名：命宫/兄弟/夫妻… */
+  name: string
+  /** 地支 */
+  branch: string
+  /** 宫干支 */
+  ganZhi: string
+  /** 宫内星曜（主星在前） */
+  stars: ZiweiStar[]
+}
+
+export interface ZiweiChart {
+  /** 五行局，如 "水二局" */
+  wuXingJu: string
+  /** 局数 2-6 */
+  ju: number
+  /** 命宫地支 */
+  mingGong: string
+  /** 身宫地支 */
+  shenGong: string
+  /** 命宫干支 */
+  mingGanZhi: string
+  /** 十二宫，自命宫起逆排 */
+  palaces: ZiweiPalace[]
+  notes: string[]
+  disclaimer: string
+}
+
 // —— 卦（0.6.0）：梅花易数 / 六爻 ——
 
 /**
@@ -540,6 +580,8 @@ export interface BaziChart {
   boneWeight?: BoneWeightResult
   /** 合婚（0.6.0）：提供 partner 时出现，只含关系与五行分布 */
   compatibility?: CompatibilityResult
+  /** 紫微盘（0.6.0）：请求 ziwei 时出现 */
+  ziwei?: ZiweiChart
   notes?: string[]
   disclaimer: string
 }

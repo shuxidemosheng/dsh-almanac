@@ -120,6 +120,8 @@ export interface BaziInput {
         minute?: number;
         calendar?: 'solar' | 'lunar';
     };
+    /** 附紫微斗数排盘（0.6.0）：只排命身宫/五行局/十二宫/主星/四化，不含大限流年。 */
+    ziwei?: boolean;
 }
 /** 排八字。历法/日期/时辰校验失败抛友好错误；性别给定时附起运与大运。 */
 export declare function buildBazi(input: BaziInput): import('./types.js').BaziChart;

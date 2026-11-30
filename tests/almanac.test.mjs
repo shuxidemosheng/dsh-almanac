@@ -805,3 +805,40 @@ test('卦象层：六十四卦名完整且互不重复', () => {
   }
   assert.equal(names.size, 64)
 })
+
+// —— 0.6.0：紫微斗数 ——
+
+test('紫微：1998-08-23 未时 → 金四局，命宫乙丑，紫微天相在辰', () => {
+  const ziwei = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, ziwei: true }).ziwei
+  assert.equal(ziwei.wuXingJu, '金四局')
+  assert.equal(ziwei.ju, 4)
+  assert.equal(ziwei.mingGong, '丑')
+  assert.equal(ziwei.mingGanZhi, '乙丑')
+  assert.equal(ziwei.shenGong, '卯')
+  assert.equal(ziwei.palaces.length, 12)
+  // 紫微、天相同在辰（本盘落在田宅宫）
+  const tianZhai = ziwei.palaces.find(palace => palace.name === '田宅')
+  assert.equal(tianZhai.branch, '辰')
+  assert.ok(tianZhai.stars.some(star => star.name === '紫微'))
+  assert.ok(tianZhai.stars.some(star => star.name === '天相'))
+  // 戊年四化：贪狼禄、太阴权、右弼科、天机忌
+  const hua = new Map()
+  for (const palace of ziwei.palaces) {
+    for (const star of palace.stars) if (star.hua !== undefined) hua.set(star.name, star.hua)
+  }
+  assert.equal(hua.get('贪狼'), '禄')
+  assert.equal(hua.get('太阴'), '权')
+  assert.equal(hua.get('右弼'), '科')
+  assert.equal(hua.get('天机'), '忌')
+})
+
+test('紫微：十四主星齐全不重复，十二宫地支不重不漏', () => {
+  const ziwei = buildBazi({ year: 1990, month: 5, day: 15, hour: 9, ziwei: true }).ziwei
+  const majors = []
+  for (const palace of ziwei.palaces) {
+    for (const star of palace.stars) if (star.type === '主星') majors.push(star.name)
+  }
+  assert.equal(majors.length, 14)
+  assert.equal(new Set(majors).size, 14)
+  assert.equal(new Set(ziwei.palaces.map(palace => palace.branch)).size, 12)
+})

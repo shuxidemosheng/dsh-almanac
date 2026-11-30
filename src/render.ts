@@ -199,6 +199,20 @@ export function renderBazi(value: BaziChart): string {
     for (const note of compat.notes ?? []) lines.push(`> ${note}`)
   }
 
+  // 紫微（0.6.0，可选）：十二宫星曜一览，一宫一行。
+  if (value.ziwei !== undefined && typeof value.ziwei === 'object') {
+    const ziwei = value.ziwei
+    lines.push('')
+    lines.push(`**紫微**（${ziwei.wuXingJu} · 命宫 ${ziwei.mingGanZhi} · 身宫 ${ziwei.shenGong}）`)
+    for (const palace of ziwei.palaces) {
+      const stars = palace.stars.length === 0
+        ? '—'
+        : palace.stars.map(star => `${star.name}${star.hua === undefined ? '' : `(${star.hua})`}`).join(' ')
+      lines.push(`${palace.name}(${palace.branch}) ${stars}`)
+    }
+    lines.push(`> ${ziwei.notes.join(' ')}`)
+  }
+
   if (value.notes !== undefined && value.notes.length > 0) {
     lines.push('')
     for (const note of value.notes) lines.push(`> Note: ${note}`)

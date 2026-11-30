@@ -617,6 +617,10 @@ function buildBaziTool(toolName: string) {
           calendar: { type: 'string', enum: ['solar', 'lunar'], description: 'Calendar of the partner date.' },
         },
       },
+      ziwei: {
+        type: 'boolean',
+        description: 'When true, add a 紫微斗数 chart: 命宫/身宫, 五行局, twelve palaces, fourteen major stars, 四化 and the 六吉/禄存/羊陀 subset. No 火星铃星/地空地劫/庙旺/大限流年.',
+      },
     },
     output: {
       schema: {
@@ -812,6 +816,46 @@ function buildBaziTool(toolName: string) {
               wuXingComplement: { type: 'array', required: true, items: { type: 'string' } },
               wuXingNote: { type: 'string', required: true },
               notes: { type: 'array', required: true, items: { type: 'string' } },
+            },
+          },
+          // 0.6.0 可选字段：紫微盘（只含命身宫/五行局/十二宫/主星四化与部分辅星）
+          ziwei: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              wuXingJu: { type: 'string', required: true },
+              ju: { type: 'integer', required: true },
+              mingGong: { type: 'string', required: true },
+              shenGong: { type: 'string', required: true },
+              mingGanZhi: { type: 'string', required: true },
+              palaces: {
+                type: 'array',
+                required: true,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    name: { type: 'string', required: true },
+                    branch: { type: 'string', required: true },
+                    ganZhi: { type: 'string', required: true },
+                    stars: {
+                      type: 'array',
+                      required: true,
+                      items: {
+                        type: 'object',
+                        additionalProperties: false,
+                        properties: {
+                          name: { type: 'string', required: true },
+                          type: { type: 'string', required: true },
+                          hua: { type: 'string' },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+              notes: { type: 'array', required: true, items: { type: 'string' } },
+              disclaimer: { type: 'string', required: true },
             },
           },
           notes: { type: 'array', items: { type: 'string' } },

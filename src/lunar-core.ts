@@ -12,6 +12,8 @@ import { holidayOf } from './festival-data.js'
 import { folkFestivalsOf } from './folk-festivals.js'
 import { buildBoneWeight } from './bone-weight.js'
 import { compareCompatibility } from './compatibility.js'
+import { buildZiwei } from './ziwei.js'
+import { hourBranchOrdinal } from './ganzhi-utils.js'
 // CJS default interop：取整体对象再解构（不依赖 Node 对 CJS 的具名导出探测）。
 const { Solar, Lunar } = lunarPkg as { Solar: any; Lunar: any }
 
@@ -678,6 +680,8 @@ export interface BaziInput {
     minute?: number
     calendar?: 'solar' | 'lunar'
   }
+  /** 附紫微斗数排盘（0.6.0）：只排命身宫/五行局/十二宫/主星/四化，不含大限流年。 */
+  ziwei?: boolean
 }
 
 /** 地支生肖对照（schema enum 取后半部分）。 */
@@ -899,6 +903,16 @@ export function buildBazi(input: BaziInput): import('./types.js').BaziChart {
         wuXingCounts: partnerChart.wuXingCounts,
       },
     )
+  }
+
+  // 紫微（0.6.0）：只排命身宫、五行局、十二宫、主星与四化。
+  if (input.ziwei === true) {
+    result.ziwei = buildZiwei({
+      yearGanZhi: pillars.year,
+      lunarMonth: Math.abs(lunar.getMonth() as number),
+      lunarDay: lunar.getDay() as number,
+      hourOrdinal: hourBranchOrdinal(h),
+    })
   }
 
   if (notes.length > 0) result.notes = notes
