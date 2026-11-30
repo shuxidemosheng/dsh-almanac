@@ -5,7 +5,7 @@
  * render 必须是纯函数、不得抛错：宿主在回放旧调用参数时也会调用它，参数形状
  * 不匹配时宁可输出兜底文案也不能抛。
  */
-import type { AlmanacDay, BaziChart, FortuneResult, PickResult, RangeResult } from './types.js'
+import type { AlmanacDay, BaziChart, FortuneResult, PickResult, RangeResult, XiaoLiuRenResult } from './types.js'
 
 /** 把免责声明折叠成一行引用块。 */
 function disclaimerLine(disclaimer: string): string {
@@ -202,6 +202,28 @@ export function renderRange(value: RangeResult): string {
     lines.push(`  宜：${day.yi.join('、')}`)
     lines.push(`  忌：${day.ji.join('、')}`)
   }
+  lines.push('')
+  lines.push(disclaimerLine(value.disclaimer))
+  return lines.join('\n')
+}
+
+/** 小六壬的 markdown 渲染（0.6.0）。 */
+export function renderXiaoLiuRen(value: XiaoLiuRenResult): string {
+  const lines: string[] = []
+  lines.push(`## 🧮 小六壬 · ${value.solarText} ${String(value.hour).padStart(2, '0')}:00`)
+  lines.push('')
+  lines.push(`农历 ${value.lunarText} · ${value.shiChen}`)
+  lines.push('')
+  lines.push('**推演**')
+  value.steps.forEach((step, index) => {
+    lines.push(`${index + 1}. ${step.label}：${step.detail} → 第 ${step.position} 位「${step.to}」`)
+  })
+  lines.push('')
+  lines.push(`**落宫：${value.result.name}**（${value.result.wuXing} · ${value.result.direction} · ${value.result.color}）`)
+  lines.push('')
+  lines.push(value.result.summary)
+  lines.push('')
+  lines.push(`> ${value.result.verse}`)
   lines.push('')
   lines.push(disclaimerLine(value.disclaimer))
   return lines.join('\n')

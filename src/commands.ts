@@ -14,8 +14,9 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { buildAlmanac, buildBazi, pickDays, ZODIAC_LIST } from './lunar-core.js'
+import { buildXiaoLiuRen } from './xiao-liu-ren.js'
 import { fortuneDraw } from './fortune.js'
-import { renderAlmanac, renderBazi, renderFortune, renderPick } from './render.js'
+import { renderAlmanac, renderBazi, renderFortune, renderPick, renderXiaoLiuRen } from './render.js'
 
 /** 命令注册表的最小形状；只用到 register。 */
 interface CommandRegistry {
@@ -142,6 +143,36 @@ interface CommandSpec {
   run: (rawInput: string) => string
 }
 
+/** /liuren 参数解析结果：date 为空 = 今天，hour 为空 = 当前小时。 */
+export interface ParsedLiurenArgs {
+  date?: string
+  hour?: number
+}
+
+/**
+ * 解析 /liuren 的自由文本。识别公历日期（2026-12-01 / 2026/12/1 / 2026年12月1日）
+ * 与时刻（14点 / 14时 / 14:30），两者都可省略。
+ */
+export function parseLiurenArgs(raw: string): ParsedLiurenArgs {
+  const text = raw.trim()
+  const args: ParsedLiurenArgs = {}
+  if (text.length === 0) return args
+
+  const dateMatch = text.match(/(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?/)
+  if (dateMatch !== null) {
+    const pad = (value: string): string => value.padStart(2, '0')
+    args.date = `${dateMatch[1]}-${pad(dateMatch[2])}-${pad(dateMatch[3])}`
+  }
+
+  // 时刻：只取小时（小六壬按两小时一个时辰计，分钟不影响落宫）。
+  const hourMatch = text.match(/(\d{1,2})\s*[点时]|(\d{1,2}):(\d{2})/)
+  if (hourMatch !== null) {
+    const hour = Number(hourMatch[1] ?? hourMatch[2])
+    if (Number.isInteger(hour) && hour >= 0 && hour <= 23) args.hour = hour
+  }
+  return args
+}
+
 function buildCommands(): CommandSpec[] {
   return [
     {
@@ -208,11 +239,20 @@ function buildCommands(): CommandSpec[] {
         return renderFortune(fortuneDraw('draw', question === '' ? {} : { question }))
       },
     },
+    {
+      name: 'liuren',
+      description: '小六壬起课：/liuren 或 /liuren 2026-12-01 14点（按农历月/日/时三步顺数六神，附推演轨迹）',
+      hint: '可选 日期 [小时]',
+      run(rawInput) {
+        const { date, hour } = parseLiurenArgs(rawInput)
+        return renderXiaoLiuRen(buildXiaoLiuRen(date, hour))
+      },
+    },
   ]
 }
 
 /** 命令名清单（供测试与文档）。 */
-export const COMMAND_NAMES = ['huangli', 'bazi', 'zeji', 'lingqian'] as const
+export const COMMAND_NAMES = ['huangli', 'bazi', 'zeji', 'lingqian', 'liuren'] as const
 
 /**
  * 尽力注册斜杠命令。由主入口 apply 里调用。

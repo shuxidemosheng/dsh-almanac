@@ -44,8 +44,18 @@ export interface ParsedPickArgs {
  * 生肖 token：十二生肖名（"马"）或 "属X" 形态；命中即作为冲煞过滤。
  */
 export declare function parsePickArgs(raw: string): ParsedPickArgs;
+/** /liuren 参数解析结果：date 为空 = 今天，hour 为空 = 当前小时。 */
+export interface ParsedLiurenArgs {
+    date?: string;
+    hour?: number;
+}
+/**
+ * 解析 /liuren 的自由文本。识别公历日期（2026-12-01 / 2026/12/1 / 2026年12月1日）
+ * 与时刻（14点 / 14时 / 14:30），两者都可省略。
+ */
+export declare function parseLiurenArgs(raw: string): ParsedLiurenArgs;
 /** 命令名清单（供测试与文档）。 */
-export declare const COMMAND_NAMES: readonly ["huangli", "bazi", "zeji", "lingqian"];
+export declare const COMMAND_NAMES: readonly ["huangli", "bazi", "zeji", "lingqian", "liuren"];
 /**
  * 尽力注册斜杠命令。由主入口 apply 里调用。
  * @param ctx - 插件上下文。

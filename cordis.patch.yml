@@ -12,6 +12,7 @@
           bazi: bazi_chart
           fortune: fortune_draw
           range: almanac_range
+          liuRen: xiaoliuren
         # 程序员视角（0.5.0）：开启后 almanac_today 输出多一个 devHints 字段，
         # 把宜忌词条翻译成开发动作（宜嫁娶→合并长分支）。默认 false，不影响既有输出。
         developerView: false

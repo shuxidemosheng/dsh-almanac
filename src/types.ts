@@ -18,6 +18,8 @@ export interface AlmanacConfig {
     fortune?: string
     /** 区间黄历工具名（0.6.0） */
     range?: string
+    /** 小六壬工具名（0.6.0） */
+    liuRen?: string
   }
   /**
    * 程序员视角（0.5.0）：开启后 almanac_today 的输出多一个 devHints 字段，
@@ -215,6 +217,55 @@ export interface RangeResult {
   days: number
   /** 每日条目，按日期升序 */
   items: RangeDay[]
+  disclaimer: string
+}
+
+// —— 小六壬输出（0.6.0） ——
+
+/** 六神名（小六壬）。枚举式联合，保证 schema enum 与运行值一致。 */
+export type XlrDeityName = '大安' | '留连' | '速喜' | '赤口' | '小吉' | '空亡'
+
+/** 六神之一（大安/留连/速喜/赤口/小吉/空亡）。 */
+export interface XlrPosition {
+  name: XlrDeityName
+  wuXing: string
+  direction: string
+  color: string
+  /** 一句话主旨，如 "身不动，主平安" */
+  summary: string
+  /** 传统断语（民间流传，照通行本收录） */
+  verse: string
+}
+
+/** 推演步骤（可手算复核的轨迹）。 */
+export interface XlrStep {
+  /** 起月 | 起日 | 起时 */
+  label: string
+  /** 人话描述，如 "从赤口起初一，顺数至廿二" */
+  detail: string
+  /** 本步起点六神 */
+  from: XlrDeityName
+  /** 本步落宫六神 */
+  to: XlrDeityName
+  /** 落宫序号 1-6 */
+  position: number
+}
+
+export interface XiaoLiuRenResult {
+  /** 公历日期 YYYY-MM-DD */
+  solarText: string
+  /** 农历月日，如 "十月廿二" */
+  lunarText: string
+  lunarMonth: number
+  lunarDay: number
+  /** 时辰，如 "午时" */
+  shiChen: string
+  /** 起课小时 0-23 */
+  hour: number
+  /** 三步推演轨迹（顺序固定：起月 → 起日 → 起时） */
+  steps: XlrStep[]
+  /** 最终落宫 */
+  result: XlrPosition
   disclaimer: string
 }
 

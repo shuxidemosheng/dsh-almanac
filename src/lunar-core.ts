@@ -86,7 +86,7 @@ function todaySolar(): any {
  * 把可选的 date 参数变成 Solar 对象。
  * 未提供 → 今天；提供 → 校验后构造（Solar.fromYmd 对 2 月 30 日这类日期会抛错）。
  */
-function resolveSolar(date: string | undefined, label: string): any {
+export function resolveSolar(date: string | undefined, label: string): any {
   if (date === undefined || date === '') return todaySolar()
   const { year, month, day } = parseYmd(date, label)
   try {

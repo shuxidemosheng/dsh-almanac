@@ -16,6 +16,11 @@ export declare const PICK_FORWARD_DEFAULT_LIMIT = 5;
  * 由调用方决定是否兜底（客户端展示层一律 try/catch）。
  */
 export declare function daysBetween(from: string, to: string): number;
+/**
+ * 把可选的 date 参数变成 Solar 对象。
+ * 未提供 → 今天；提供 → 校验后构造（Solar.fromYmd 对 2 月 30 日这类日期会抛错）。
+ */
+export declare function resolveSolar(date: string | undefined, label: string): any;
 /** buildAlmanac 的可选行为开关（0.5.0）。 */
 export interface BuildAlmanacOptions {
     /**

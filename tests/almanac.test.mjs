@@ -5,12 +5,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildAlmanac, buildBazi, buildRange, daysBetween, pickDays, resolveEvent, ZODIAC_LIST } from '../lib/lunar-core.js'
+import { buildXiaoLiuRen, hourBranchName } from '../lib/xiao-liu-ren.js'
 import { fortuneDraw } from '../lib/fortune.js'
 import { dailyFortune } from '../lib/fortune-daily.js'
 import { applyCheckIn, effectiveStreak, loadCheckIn, milestoneFor } from '../lib/checkin-core.js'
 import { dailyQuote, QUOTE_COUNT, QUOTE_LIST } from '../lib/quotes.js'
-import { parseBaziArgs, parsePickArgs } from '../lib/commands.js'
-import { renderAlmanac, renderBazi, renderPick, digestOf } from '../lib/render.js'
+import { parseBaziArgs, parseLiurenArgs, parsePickArgs } from '../lib/commands.js'
+import { renderAlmanac, renderBazi, renderPick, renderXiaoLiuRen, digestOf } from '../lib/render.js'
 import { holidayOf, announcedYears } from '../lib/festival-data.js'
 import { buildMonthGrid, shiftMonth } from '../lib/calendar-month.js'
 
@@ -645,4 +646,53 @@ test('renderBazi：有流年时出流年段，无流年时不出现', () => {
   assert.ok(withYears.includes('2026(29岁) 丙午'))
   const without = renderBazi(buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'male' }))
   assert.ok(!without.includes('**流年**'))
+})
+
+// —— 0.6.0：小六壬 ——
+
+test('小六壬：2026-11-30 午时落大安，三步轨迹可手算复核', () => {
+  const result = buildXiaoLiuRen('2026-11-30', 12)
+  assert.equal(result.lunarText, '十月廿二')
+  assert.equal(result.shiChen, '午时')
+  // 十月 → 第 4 位赤口；廿二 → 第 1 位大安；午时 → 第 1 位大安
+  assert.deepEqual(result.steps.map(step => step.to), ['赤口', '大安', '大安'])
+  assert.deepEqual(result.steps.map(step => step.position), [4, 1, 1])
+  assert.equal(result.result.name, '大安')
+})
+
+test('小六壬：子时边界（23 点与 0 点同属子时）', () => {
+  assert.equal(hourBranchName(23), '子时')
+  assert.equal(hourBranchName(0), '子时')
+  assert.equal(hourBranchName(1), '丑时')
+  assert.equal(hourBranchName(22), '亥时')
+})
+
+test('小六壬：闰月按本月计（2023 闰二月初四）', () => {
+  const result = buildXiaoLiuRen('2023-03-25', 6)
+  assert.equal(result.lunarMonth, 2)
+  assert.deepEqual(result.steps.map(step => step.to), ['留连', '小吉', '留连'])
+})
+
+test('小六壬：hour 越界抛错，任意时辰都有断语', () => {
+  assert.throws(() => buildXiaoLiuRen('2026-11-30', 24), /0-23/)
+  for (let hour = 0; hour < 24; hour += 2) {
+    const result = buildXiaoLiuRen('2026-12-01', hour)
+    assert.ok(result.result.verse.length > 10)
+    assert.ok(['大安', '留连', '速喜', '赤口', '小吉', '空亡'].includes(result.result.name))
+  }
+})
+
+test('/liuren 参数解析', () => {
+  assert.deepEqual(parseLiurenArgs('2026-12-01 14点'), { date: '2026-12-01', hour: 14 })
+  assert.deepEqual(parseLiurenArgs('14:30'), { hour: 14 })
+  assert.deepEqual(parseLiurenArgs(''), {})
+})
+
+test('renderXiaoLiuRen：输出三步轨迹与落宫，中文未被转义破坏', () => {
+  const text = renderXiaoLiuRen(buildXiaoLiuRen('2026-11-30', 12))
+  assert.ok(text.includes('小六壬'))
+  assert.ok(text.includes('第 4 位「赤口」'))
+  assert.ok(text.includes('第 1 位「大安」'))
+  assert.ok(text.includes('落宫：大安'))
+  assert.ok(text.includes('木 · 东方 · 青'))
 })

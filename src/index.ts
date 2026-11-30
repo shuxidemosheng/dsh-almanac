@@ -1,12 +1,13 @@
 /**
  * dsh-almanac：DeepSeek Harness 的黄历工具箱。
  *
- * 五个模型工具，全部纯本地计算（lunar-javascript + 离线签文 JSON），无网络请求：
+ * 六个模型工具，全部纯本地计算（lunar-javascript + 离线签文 JSON），无网络请求：
  * - almanac_today   单日黄历（宜忌/干支/冲煞/黄黑道/吉神方位/纳音/彭祖/星宿/节日）
  * - almanac_pick_day 择吉日：扫描日期范围内"宜"含目标事项的日子
  * - almanac_range   区间黄历：连续 1-7 天的精简黄历（横向比较一周用）
  * - bazi_chart      八字排盘（四柱/五行/十神/纳音/胎元命宫/大运/流年）
  * - fortune_draw    观音灵签（100 签离线）+ 每日运势（黄历因子 + 确定性种子）
+ * - xiaoliuren      小六壬：按月/日/时三步顺数六神，附可手算复核的推演轨迹
  *
  * 纪律（沿用 dsh-tool-todo-plus 的教训）：
  * - 绝不 export default（Loader 的 unwrapExports 会折叠模块并丢弃 inject）；
@@ -18,8 +19,9 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { buildAlmanac, buildBazi, buildRange, pickDays, ZODIAC_LIST } from './lunar-core.js'
+import { buildXiaoLiuRen, hourBranchName } from './xiao-liu-ren.js'
 import { fortuneDraw } from './fortune.js'
-import { renderAlmanac, renderBazi, renderFortune, renderPick, renderRange } from './render.js'
+import { renderAlmanac, renderBazi, renderFortune, renderPick, renderRange, renderXiaoLiuRen } from './render.js'
 import { registerCommands } from './commands.js'
 import type { AlmanacConfig } from './types.js'
 
@@ -37,12 +39,13 @@ const DEFAULT_NAMES = {
   bazi: 'bazi_chart',
   fortune: 'fortune_draw',
   range: 'almanac_range',
+  liuRen: 'xiaoliuren',
 } as const
 
 /** 手写配置校验：未知键直接抛错，让部署笔误启动时就炸出来。 */
 function resolveConfig(
   config: AlmanacConfig | undefined,
-): { today: string; pickDay: string; bazi: string; fortune: string; range: string; developerView: boolean } {
+): { today: string; pickDay: string; bazi: string; fortune: string; range: string; liuRen: string; developerView: boolean } {
   if (config === undefined) return { ...DEFAULT_NAMES, developerView: false }
   const unknown = Object.keys(config).filter(key => key !== 'toolNames' && key !== 'developerView')
   if (unknown.length > 0) {
@@ -56,7 +59,7 @@ function resolveConfig(
   }
   const names = config.toolNames ?? {}
   const unknownNames = Object.keys(names).filter(
-    key => key !== 'today' && key !== 'pickDay' && key !== 'bazi' && key !== 'fortune' && key !== 'range',
+    key => key !== 'today' && key !== 'pickDay' && key !== 'bazi' && key !== 'fortune' && key !== 'range' && key !== 'liuRen',
   )
   if (unknownNames.length > 0) {
     throw new Error(
@@ -74,6 +77,7 @@ function resolveConfig(
     bazi: names.bazi?.trim() ?? DEFAULT_NAMES.bazi,
     fortune: names.fortune?.trim() ?? DEFAULT_NAMES.fortune,
     range: names.range?.trim() ?? DEFAULT_NAMES.range,
+    liuRen: names.liuRen?.trim() ?? DEFAULT_NAMES.liuRen,
     developerView: config.developerView === true,
   }
 }
@@ -119,6 +123,15 @@ const DESCRIBE_BAZI = 'BaZi (八字/四柱) chart from a birth date (+ optional 
   + '`liuNian` returns objective data only — never invent a fortune rating from it. '
   + 'Entertainment/reference only.'
 
+const DESCRIBE_XIAOLIUREN =
+  '小六壬 (马前课, "counting the six palaces"): a traditional time-based divination using lunar month, '
+  + 'day and hour. Returns the full three-step derivation (起月 / 起日 / 起时, each with the palace it '
+  + 'lands on) plus the final palace — 大安 / 留连 / 速喜 / 赤口 / 小吉 / 空亡 — with its traditional verse, '
+  + 'element, direction and colour. The rules are fully deterministic, so the user can hand-check every step. '
+  + 'Use it when the user asks 小六壬 / 马前课 / 掐指一算 / 按时辰起一卦; '
+  + 'for drawing a Guanyin lot use fortune_draw instead. Folk custom, entertainment only — '
+  + 'never turn the verse into a factual prediction.'
+
 const DESCRIBE_FORTUNE =
   'Guanyin oracle lots (观音灵签, 100 lots, offline) and per-zodiac daily fortune. '
   + 'mode=draw: draw one lot (optionally with the user\'s question); '
@@ -132,6 +145,7 @@ const CARD_TITLES = {
   bazi: 'BaZi chart (八字排盘)',
   fortune: 'Fortune (运势/抽签)',
   range: 'Range almanac (区间黄历)',
+  liuRen: 'Xiao Liu Ren (小六壬)',
 } as const
 
 // —— 工具定义 ——
@@ -794,6 +808,72 @@ function buildFortuneTool(toolName: string) {
   })
 }
 
+/** xiaoliuren：小六壬起课（0.6.0）。 */
+function buildXiaoLiuRenTool(toolName: string) {
+  return defineTool({
+    name: toolName,
+    description: DESCRIBE_XIAOLIUREN,
+    parameters: {
+      date: {
+        type: 'string',
+        description: 'Gregorian "YYYY-MM-DD" of the moment to cast; omit for today.',
+      },
+      hour: {
+        type: 'integer',
+        description: 'Hour 0-23 of the moment to cast; omit for the current hour. 23:00 and 00:00 both belong to 子时.',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          solarText: { type: 'string', required: true },
+          lunarText: { type: 'string', required: true },
+          lunarMonth: { type: 'integer', required: true },
+          lunarDay: { type: 'integer', required: true },
+          shiChen: { type: 'string', required: true },
+          hour: { type: 'integer', required: true },
+          steps: {
+            type: 'array',
+            required: true,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                label: { type: 'string', required: true },
+                detail: { type: 'string', required: true },
+                from: { type: 'string', required: true, enum: ['大安', '留连', '速喜', '赤口', '小吉', '空亡'] },
+                to: { type: 'string', required: true, enum: ['大安', '留连', '速喜', '赤口', '小吉', '空亡'] },
+                position: { type: 'integer', required: true },
+              },
+            },
+          },
+          result: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              name: { type: 'string', required: true, enum: ['大安', '留连', '速喜', '赤口', '小吉', '空亡'] },
+              wuXing: { type: 'string', required: true },
+              direction: { type: 'string', required: true },
+              color: { type: 'string', required: true },
+              summary: { type: 'string', required: true },
+              verse: { type: 'string', required: true },
+            },
+          },
+          disclaimer: { type: 'string', required: true },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: renderXiaoLiuRen(value) }],
+    },
+    execute(args) {
+      return Promise.resolve(buildXiaoLiuRen(args.date, args.hour))
+    },
+    presentCall: () => ({ card: 'generic', title: CARD_TITLES.liuRen, kind: 'other' }),
+  })
+}
+
 // —— apply：注册入口 ——
 
 /**
@@ -810,6 +890,7 @@ export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
     buildRangeTool(names.range),
     buildBaziTool(names.bazi),
     buildFortuneTool(names.fortune),
+    buildXiaoLiuRenTool(names.liuRen),
   ]
 
   // 每个工具独立注册：同名让位（warn 后跳过），注册失败降级（error 后继续），
