@@ -487,15 +487,37 @@ test('holiday：2026 七个节日与三个调休日锚点', () => {
   assert.equal(holidayOf('2026-10-10').status, '班')
 })
 
+test('holiday：2027 春节 9 天、端午/中秋各 1 天、四个调休日', () => {
+  assert.deepEqual(holidayOf('2027-02-05'), {
+    status: '休', label: '春节', dayIndex: 1, totalDays: 9, source: 'announced',
+  })
+  assert.equal(holidayOf('2027-02-13').dayIndex, 9)
+  assert.deepEqual(holidayOf('2027-01-31'), { status: '班', label: '春节', source: 'announced' })
+  assert.deepEqual(holidayOf('2027-02-14'), { status: '班', label: '春节', source: 'announced' })
+  // 2027 年端午、中秋各只放 1 天且无调休，与往年凑 3 天不同——照公告原文，不按规律补写
+  assert.deepEqual(holidayOf('2027-06-09'), {
+    status: '休', label: '端午节', dayIndex: 1, totalDays: 1, source: 'announced',
+  })
+  assert.deepEqual(holidayOf('2027-09-15'), {
+    status: '休', label: '中秋节', dayIndex: 1, totalDays: 1, source: 'announced',
+  })
+  assert.equal(holidayOf('2027-01-03').totalDays, 3)
+  assert.equal(holidayOf('2027-05-08').status, '班')
+  assert.equal(holidayOf('2027-09-26').status, '班')
+  assert.equal(holidayOf('2027-10-09').status, '班')
+})
+
 test('holiday：未公布年份只估固定公历节，农历节不猜', () => {
   assert.ok(announcedYears().includes(2026))
-  const newYear = holidayOf('2027-01-01')
+  assert.ok(announcedYears().includes(2027))
+  const newYear = holidayOf('2028-01-01')
   assert.equal(newYear.source, 'estimated')
   assert.equal(newYear.label, '元旦')
-  // 2027 春节日期依赖农历，公告未出 → 不输出，宁缺勿错
-  assert.equal(holidayOf('2027-02-06'), undefined)
+  // 2028 年农历节公告未出 → 不猜（2 月不在固定公历节的估计范围内）
+  assert.equal(holidayOf('2028-02-15'), undefined)
   // 已公布年份内没命中的日子，不做 estimated 兜底
   assert.equal(holidayOf('2026-11-30'), undefined)
+  assert.equal(holidayOf('2027-03-01'), undefined)
 })
 
 test('buildAlmanac：holiday 只在命中时挂字段', () => {
