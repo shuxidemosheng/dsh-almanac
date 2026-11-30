@@ -15,8 +15,10 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { buildAlmanac, buildBazi, pickDays, ZODIAC_LIST } from './lunar-core.js'
 import { buildXiaoLiuRen } from './xiao-liu-ren.js'
+import { buildMeihua } from './meihua.js'
+import { buildLiuyao } from './liuyao.js'
 import { fortuneDraw } from './fortune.js'
-import { renderAlmanac, renderBazi, renderFortune, renderPick, renderXiaoLiuRen } from './render.js'
+import { renderAlmanac, renderBazi, renderFortune, renderPick, renderXiaoLiuRen, renderGua } from './render.js'
 
 /** 命令注册表的最小形状；只用到 register。 */
 interface CommandRegistry {
@@ -248,11 +250,31 @@ function buildCommands(): CommandSpec[] {
         return renderXiaoLiuRen(buildXiaoLiuRen(date, hour))
       },
     },
+    {
+      name: 'gua',
+      description: '梅花易数时间起卦：/gua 或 /gua 2026-12-01 14点（给本卦/互卦/变卦与体用关系）',
+      hint: '可选 日期 [小时]',
+      run(rawInput) {
+        // 日期+小时的解析与小六壬同形，直接复用
+        const { date, hour } = parseLiurenArgs(rawInput)
+        return renderGua({ method: 'meihua', meihua: buildMeihua(date, hour) })
+      },
+    },
+    {
+      name: 'liuyao',
+      description: '六爻摇卦：/liuyao（程序摇）或 /liuyao 9 7 8 6 7 8（自初爻起，6 老阴 7 少阳 8 少阴 9 老阳）',
+      hint: '[六爻数值，空格分隔]',
+      run(rawInput) {
+        const text = rawInput.trim()
+        const values = text === '' ? undefined : text.split(/[\s,，]+/).map(Number)
+        return renderGua({ method: 'liuyao', liuyao: buildLiuyao(values) })
+      },
+    },
   ]
 }
 
 /** 命令名清单（供测试与文档）。 */
-export const COMMAND_NAMES = ['huangli', 'bazi', 'zeji', 'lingqian', 'liuren'] as const
+export const COMMAND_NAMES = ['huangli', 'bazi', 'zeji', 'lingqian', 'liuren', 'gua', 'liuyao'] as const
 
 /**
  * 尽力注册斜杠命令。由主入口 apply 里调用。

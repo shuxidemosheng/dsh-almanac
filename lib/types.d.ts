@@ -17,6 +17,8 @@ export interface AlmanacConfig {
         range?: string;
         /** 小六壬工具名（0.6.0） */
         liuRen?: string;
+        /** 梅花易数/六爻起卦工具名（0.6.0） */
+        gua?: string;
     };
     /**
      * 程序员视角（0.5.0）：开启后 almanac_today 的输出多一个 devHints 字段，
@@ -279,6 +281,85 @@ export interface FolkFestivalInfo {
     name: string;
     /** 一句习俗说明 */
     custom: string;
+}
+/**
+ * 卦的扁平表示：只留展示与核对需要的字段。
+ * 刻意不嵌套 upper/lower 对象——工具 schema 要逐字段声明，嵌套会让 schema 膨胀一倍。
+ */
+export interface HexagramBrief {
+    /** 卦名，如 "雷火丰" */
+    name: string;
+    /** 卦象符号，如 "䷶" */
+    symbol: string;
+    /** 上卦名 */
+    upper: string;
+    /** 下卦名 */
+    lower: string;
+    /** 六爻，自下而上，如 "101001"（1 阳 0 阴） */
+    lines: string;
+}
+/** 梅花易数时间起卦的结果（含卦象结构与体用关系，不含断语）。 */
+export interface MeihuaResult {
+    solarText: string;
+    lunarText: string;
+    /** 年支 */
+    yearBranch: string;
+    lunarMonth: number;
+    lunarDay: number;
+    shiChen: string;
+    hour: number;
+    /** 起卦用的四个数及其和 */
+    numbers: {
+        year: number;
+        month: number;
+        day: number;
+        hour: number;
+        upperSum: number;
+        totalSum: number;
+    };
+    upperNum: number;
+    lowerNum: number;
+    movingLine: number;
+    original: HexagramBrief;
+    mutual: HexagramBrief;
+    changed: HexagramBrief;
+    /** 体卦名 */
+    ti: string;
+    /** 用卦名 */
+    yong: string;
+    /** 体卦五行 · 用卦五行 */
+    tiWuXing: string;
+    yongWuXing: string;
+    /** 体用五行关系（体为主体） */
+    relation: string;
+    note: string;
+}
+/** 六爻一爻。 */
+export interface LiuyaoLine {
+    /** 1-6，自初爻起 */
+    position: number;
+    /** 6/7/8/9 */
+    value: number;
+    yinYang: '阳' | '阴';
+    moving: boolean;
+    /** 如 "老阳（三背）" */
+    description: string;
+}
+/** 六爻摇卦结果（只到本卦/动爻/变卦，不含纳甲六亲）。 */
+export interface LiuyaoResult {
+    lines: LiuyaoLine[];
+    original: HexagramBrief;
+    changed?: HexagramBrief;
+    movingLines: number[];
+    /** 是否为程序摇卦（用户未提供六爻数值） */
+    random: boolean;
+    note: string;
+}
+/** gua_divine 的统一返回：按 method 二选一挂载。 */
+export interface GuaResult {
+    method: 'meihua' | 'liuyao';
+    meihua?: MeihuaResult;
+    liuyao?: LiuyaoResult;
 }
 /** 六神名（小六壬）。枚举式联合，保证 schema enum 与运行值一致。 */
 export type XlrDeityName = '大安' | '留连' | '速喜' | '赤口' | '小吉' | '空亡';

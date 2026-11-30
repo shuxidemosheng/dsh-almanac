@@ -1,13 +1,14 @@
 /**
  * dsh-almanac：DeepSeek Harness 的黄历工具箱。
  *
- * 六个模型工具，全部纯本地计算（lunar-javascript + 离线签文 JSON），无网络请求：
+ * 七个模型工具，全部纯本地计算（lunar-javascript + 离线签文 JSON），无网络请求：
  * - almanac_today   单日黄历（宜忌/干支/冲煞/黄黑道/吉神方位/纳音/彭祖/星宿/节日）
  * - almanac_pick_day 择吉日：扫描日期范围内"宜"含目标事项的日子
  * - almanac_range   区间黄历：连续 1-7 天的精简黄历（横向比较一周用）
  * - bazi_chart      八字排盘（四柱/五行/十神/纳音/胎元命宫/大运/流年）
  * - fortune_draw    观音灵签（100 签离线）+ 每日运势（黄历因子 + 确定性种子）
  * - xiaoliuren      小六壬：按月/日/时三步顺数六神，附可手算复核的推演轨迹
+ * - gua_divine      起卦：梅花易数时间起卦 / 六爻摇卦，只出卦象结构不做吉凶
  *
  * 纪律（沿用 dsh-tool-todo-plus 的教训）：
  * - 绝不 export default（Loader 的 unwrapExports 会折叠模块并丢弃 inject）；
@@ -20,8 +21,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { buildAlmanac, buildBazi, buildRange, pickDays, ZODIAC_LIST } from './lunar-core.js'
 import { buildXiaoLiuRen, hourBranchName } from './xiao-liu-ren.js'
+import { buildMeihua } from './meihua.js'
+import { buildLiuyao } from './liuyao.js'
 import { fortuneDraw } from './fortune.js'
-import { renderAlmanac, renderBazi, renderFortune, renderPick, renderRange, renderXiaoLiuRen } from './render.js'
+import { renderAlmanac, renderBazi, renderFortune, renderPick, renderRange, renderXiaoLiuRen, renderGua } from './render.js'
 import { registerCommands } from './commands.js'
 import type { AlmanacConfig } from './types.js'
 
@@ -40,12 +43,13 @@ const DEFAULT_NAMES = {
   fortune: 'fortune_draw',
   range: 'almanac_range',
   liuRen: 'xiaoliuren',
+  gua: 'gua_divine',
 } as const
 
 /** 手写配置校验：未知键直接抛错，让部署笔误启动时就炸出来。 */
 function resolveConfig(
   config: AlmanacConfig | undefined,
-): { today: string; pickDay: string; bazi: string; fortune: string; range: string; liuRen: string; developerView: boolean } {
+): { today: string; pickDay: string; bazi: string; fortune: string; range: string; liuRen: string; gua: string; developerView: boolean } {
   if (config === undefined) return { ...DEFAULT_NAMES, developerView: false }
   const unknown = Object.keys(config).filter(key => key !== 'toolNames' && key !== 'developerView')
   if (unknown.length > 0) {
@@ -59,7 +63,7 @@ function resolveConfig(
   }
   const names = config.toolNames ?? {}
   const unknownNames = Object.keys(names).filter(
-    key => key !== 'today' && key !== 'pickDay' && key !== 'bazi' && key !== 'fortune' && key !== 'range' && key !== 'liuRen',
+    key => key !== 'today' && key !== 'pickDay' && key !== 'bazi' && key !== 'fortune' && key !== 'range' && key !== 'liuRen' && key !== 'gua',
   )
   if (unknownNames.length > 0) {
     throw new Error(
@@ -78,6 +82,7 @@ function resolveConfig(
     fortune: names.fortune?.trim() ?? DEFAULT_NAMES.fortune,
     range: names.range?.trim() ?? DEFAULT_NAMES.range,
     liuRen: names.liuRen?.trim() ?? DEFAULT_NAMES.liuRen,
+    gua: names.gua?.trim() ?? DEFAULT_NAMES.gua,
     developerView: config.developerView === true,
   }
 }
@@ -135,6 +140,16 @@ const DESCRIBE_XIAOLIUREN =
   + 'for drawing a Guanyin lot use fortune_draw instead. Folk custom, entertainment only — '
   + 'never turn the verse into a factual prediction.'
 
+const DESCRIBE_GUA =
+  'Cast a hexagram (起卦), two methods. '
+  + 'meihua = 梅花易数 time-based casting: from lunar year-branch number, lunar month, lunar day and 时辰 number '
+  + 'it derives 上卦/下卦/动爻, then returns 本卦/互卦/变卦 with 体/用 and their WuXing relation. '
+  + 'liuyao = 六爻 coin tossing: pass 6 line values (6=老阴, 7=少阳, 8=少阴, 9=老阳, bottom-up) '
+  + 'or omit them to let the program toss; returns 本卦, moving lines and 变卦. '
+  + 'Only hexagram structure is computed — no 纳甲/六亲/六神/世应, and no fortune verdict. '
+  + 'Explain the structure and let the user read it; never claim the hexagram predicts an outcome. '
+  + 'Folk custom, entertainment only.'
+
 const DESCRIBE_FORTUNE =
   'Guanyin oracle lots (观音灵签, 100 lots, offline) and per-zodiac daily fortune. '
   + 'mode=draw: draw one lot (optionally with the user\'s question); '
@@ -149,6 +164,7 @@ const CARD_TITLES = {
   fortune: 'Fortune (运势/抽签)',
   range: 'Range almanac (区间黄历)',
   liuRen: 'Xiao Liu Ren (小六壬)',
+  gua: 'Gua divination (梅花/六爻)',
 } as const
 
 // —— 工具定义 ——
@@ -971,6 +987,143 @@ function buildXiaoLiuRenTool(toolName: string) {
   })
 }
 
+/** gua_divine：梅花易数 / 六爻起卦（0.6.0）。 */
+function buildGuaTool(toolName: string) {
+  // 卦的扁平结构：五处复用（梅花三卦 + 六爻两卦）
+  const hexagram = {
+    type: 'object',
+    required: true,
+    additionalProperties: false,
+    properties: {
+      name: { type: 'string', required: true },
+      symbol: { type: 'string', required: true },
+      upper: { type: 'string', required: true },
+      lower: { type: 'string', required: true },
+      lines: { type: 'string', required: true },
+    },
+  } as const
+
+  // 六爻六爻皆静时没有变卦，这里需要一份"字段可缺省"的版本
+  const hexagramOptional = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      name: { type: 'string', required: true },
+      symbol: { type: 'string', required: true },
+      upper: { type: 'string', required: true },
+      lower: { type: 'string', required: true },
+      lines: { type: 'string', required: true },
+    },
+  } as const
+
+  return defineTool({
+    name: toolName,
+    description: DESCRIBE_GUA,
+    parameters: {
+      method: {
+        type: 'string',
+        required: true,
+        enum: ['meihua', 'liuyao'],
+        description: 'meihua = 梅花易数 time-based casting; liuyao = 六爻 coin tossing.',
+      },
+      date: {
+        type: 'string',
+        description: 'meihua only: Gregorian "YYYY-MM-DD"; omit for today.',
+      },
+      hour: {
+        type: 'integer',
+        description: 'meihua only: hour 0-23; omit for the current hour.',
+      },
+      lines: {
+        type: 'array',
+        items: { type: 'integer' },
+        description: 'liuyao only: 6 values 6/7/8/9 bottom-up (6 老阴、7 少阳、8 少阴、9 老阳). Omit to have the program toss.',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          method: { type: 'string', required: true, enum: ['meihua', 'liuyao'] },
+          meihua: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              solarText: { type: 'string', required: true },
+              lunarText: { type: 'string', required: true },
+              yearBranch: { type: 'string', required: true },
+              lunarMonth: { type: 'integer', required: true },
+              lunarDay: { type: 'integer', required: true },
+              shiChen: { type: 'string', required: true },
+              hour: { type: 'integer', required: true },
+              numbers: {
+                type: 'object',
+                required: true,
+                additionalProperties: false,
+                properties: {
+                  year: { type: 'integer', required: true },
+                  month: { type: 'integer', required: true },
+                  day: { type: 'integer', required: true },
+                  hour: { type: 'integer', required: true },
+                  upperSum: { type: 'integer', required: true },
+                  totalSum: { type: 'integer', required: true },
+                },
+              },
+              upperNum: { type: 'integer', required: true },
+              lowerNum: { type: 'integer', required: true },
+              movingLine: { type: 'integer', required: true },
+              original: hexagram,
+              mutual: hexagram,
+              changed: hexagram,
+              ti: { type: 'string', required: true },
+              yong: { type: 'string', required: true },
+              tiWuXing: { type: 'string', required: true },
+              yongWuXing: { type: 'string', required: true },
+              relation: { type: 'string', required: true },
+              note: { type: 'string', required: true },
+            },
+          },
+          liuyao: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              lines: {
+                type: 'array',
+                required: true,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    position: { type: 'integer', required: true },
+                    value: { type: 'integer', required: true },
+                    yinYang: { type: 'string', required: true, enum: ['阳', '阴'] },
+                    moving: { type: 'boolean', required: true },
+                    description: { type: 'string', required: true },
+                  },
+                },
+              },
+              original: hexagram,
+              changed: hexagramOptional,
+              movingLines: { type: 'array', required: true, items: { type: 'integer' } },
+              random: { type: 'boolean', required: true },
+              note: { type: 'string', required: true },
+            },
+          },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: renderGua(value) }],
+    },
+    execute(args) {
+      if (args.method === 'liuyao') {
+        return Promise.resolve({ method: 'liuyao' as const, liuyao: buildLiuyao(args.lines) })
+      }
+      return Promise.resolve({ method: 'meihua' as const, meihua: buildMeihua(args.date, args.hour) })
+    },
+    presentCall: () => ({ card: 'generic', title: CARD_TITLES.gua, kind: 'other' }),
+  })
+}
+
 // —— apply：注册入口 ——
 
 /**
@@ -988,6 +1141,7 @@ export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
     buildBaziTool(names.bazi),
     buildFortuneTool(names.fortune),
     buildXiaoLiuRenTool(names.liuRen),
+    buildGuaTool(names.gua),
   ]
 
   // 每个工具独立注册：同名让位（warn 后跳过），注册失败降级（error 后继续），

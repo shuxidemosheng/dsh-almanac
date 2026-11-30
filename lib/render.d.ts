@@ -5,7 +5,7 @@
  * render 必须是纯函数、不得抛错：宿主在回放旧调用参数时也会调用它，参数形状
  * 不匹配时宁可输出兜底文案也不能抛。
  */
-import type { AlmanacDay, BaziChart, FortuneResult, PickResult, RangeResult, XiaoLiuRenResult } from './types.js';
+import type { AlmanacDay, BaziChart, FortuneResult, GuaResult, MeihuaResult, LiuyaoResult, PickResult, RangeResult, XiaoLiuRenResult } from './types.js';
 /**
  * 客户端"复制摘要"用的紧凑纯文本（0.5.0）。
  *
@@ -21,6 +21,12 @@ export declare function renderBazi(value: BaziChart): string;
 export declare function renderRange(value: RangeResult): string;
 /** 小六壬的 markdown 渲染（0.6.0）。 */
 export declare function renderXiaoLiuRen(value: XiaoLiuRenResult): string;
+/** 梅花易数的 markdown 渲染（0.6.0）。 */
+export declare function renderMeihua(value: MeihuaResult): string;
+/** 六爻摇卦的 markdown 渲染（0.6.0）。 */
+export declare function renderLiuyao(value: LiuyaoResult): string;
+/** gua_divine 的统一入口：按 method 分发。 */
+export declare function renderGua(value: GuaResult): string;
 /** almanac_pick_day 的 markdown 渲染。 */
 export declare function renderPick(value: PickResult): string;
 /** fortune_draw 的 markdown 渲染。 */

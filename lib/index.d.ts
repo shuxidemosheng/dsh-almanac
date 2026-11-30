@@ -1,13 +1,14 @@
 /**
  * dsh-almanac：DeepSeek Harness 的黄历工具箱。
  *
- * 六个模型工具，全部纯本地计算（lunar-javascript + 离线签文 JSON），无网络请求：
+ * 七个模型工具，全部纯本地计算（lunar-javascript + 离线签文 JSON），无网络请求：
  * - almanac_today   单日黄历（宜忌/干支/冲煞/黄黑道/吉神方位/纳音/彭祖/星宿/节日）
  * - almanac_pick_day 择吉日：扫描日期范围内"宜"含目标事项的日子
  * - almanac_range   区间黄历：连续 1-7 天的精简黄历（横向比较一周用）
  * - bazi_chart      八字排盘（四柱/五行/十神/纳音/胎元命宫/大运/流年）
  * - fortune_draw    观音灵签（100 签离线）+ 每日运势（黄历因子 + 确定性种子）
  * - xiaoliuren      小六壬：按月/日/时三步顺数六神，附可手算复核的推演轨迹
+ * - gua_divine      起卦：梅花易数时间起卦 / 六爻摇卦，只出卦象结构不做吉凶
  *
  * 纪律（沿用 dsh-tool-todo-plus 的教训）：
  * - 绝不 export default（Loader 的 unwrapExports 会折叠模块并丢弃 inject）；

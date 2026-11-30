@@ -55,7 +55,7 @@ export interface ParsedLiurenArgs {
  */
 export declare function parseLiurenArgs(raw: string): ParsedLiurenArgs;
 /** 命令名清单（供测试与文档）。 */
-export declare const COMMAND_NAMES: readonly ["huangli", "bazi", "zeji", "lingqian", "liuren"];
+export declare const COMMAND_NAMES: readonly ["huangli", "bazi", "zeji", "lingqian", "liuren", "gua", "liuyao"];
 /**
  * 尽力注册斜杠命令。由主入口 apply 里调用。
  * @param ctx - 插件上下文。

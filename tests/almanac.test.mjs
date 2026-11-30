@@ -6,6 +6,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildAlmanac, buildBazi, buildRange, daysBetween, pickDays, resolveEvent, ZODIAC_LIST } from '../lib/lunar-core.js'
 import { buildXiaoLiuRen, hourBranchName } from '../lib/xiao-liu-ren.js'
+import { buildMeihua } from '../lib/meihua.js'
+import { buildLiuyao } from '../lib/liuyao.js'
+import { TRIGRAMS, makeHexagram } from '../lib/gua.js'
 import { fortuneDraw } from '../lib/fortune.js'
 import { dailyFortune } from '../lib/fortune-daily.js'
 import { applyCheckIn, effectiveStreak, loadCheckIn, milestoneFor } from '../lib/checkin-core.js'
@@ -746,4 +749,59 @@ test('民俗节日：人日/上巳/中元/寒衣带习俗说明；主表节日�
   const laba = buildAlmanac('2027-01-15')
   assert.ok(laba.festivals.includes('腊八节'))
   assert.equal(laba.folkFestivals, undefined)
+})
+
+// —— 0.6.0：梅花易数 / 六爻 ——
+
+test('梅花易数：2026-11-30 午时 → 上艮下坎，山水蒙 / 地雷复 / 火水未济', () => {
+  const meihua = buildMeihua('2026-11-30', 12)
+  assert.equal(meihua.yearBranch, '午')
+  assert.equal(meihua.numbers.upperSum, 39) // 7 + 10 + 22
+  assert.equal(meihua.numbers.totalSum, 46) // + 午时 7
+  assert.equal(meihua.upperNum, 7) // 39 % 8 = 7 → 艮
+  assert.equal(meihua.lowerNum, 6) // 46 % 8 = 6 → 坎
+  assert.equal(meihua.movingLine, 4) // 46 % 6 = 4
+  assert.equal(meihua.original.name, '山水蒙')
+  assert.equal(meihua.mutual.name, '地雷复')
+  assert.equal(meihua.changed.name, '火水未济')
+  // 动爻在上卦 → 上卦为用、下卦为体
+  assert.equal(meihua.ti, '坎')
+  assert.equal(meihua.yong, '艮')
+  assert.equal(meihua.relation, '土克水')
+})
+
+test('梅花易数：上下卦与动爻都落在合法区间', () => {
+  for (const date of ['2026-01-01', '2026-02-17', '2026-06-19', '2026-12-31']) {
+    const meihua = buildMeihua(date, 0)
+    assert.ok(meihua.upperNum >= 1 && meihua.upperNum <= 8)
+    assert.ok(meihua.lowerNum >= 1 && meihua.lowerNum <= 8)
+    assert.ok(meihua.movingLine >= 1 && meihua.movingLine <= 6)
+  }
+})
+
+test('六爻：9/7/8/6/7/8 → 水泽节，动 1、4，变泽水困', () => {
+  const liuyao = buildLiuyao([9, 7, 8, 6, 7, 8])
+  assert.equal(liuyao.original.name, '水泽节')
+  assert.deepEqual(liuyao.movingLines, [1, 4])
+  assert.equal(liuyao.changed.name, '泽水困')
+  assert.equal(liuyao.lines[0].description, '老阳（三背）')
+  assert.equal(liuyao.random, false)
+})
+
+test('六爻：六爻皆静无变卦；非法爻值抛错', () => {
+  const still = buildLiuyao([7, 7, 8, 8, 7, 8])
+  assert.deepEqual(still.movingLines, [])
+  assert.equal(still.changed, undefined)
+  assert.throws(() => buildLiuyao([7, 7, 8, 8, 7]), /exactly 6/)
+  assert.throws(() => buildLiuyao([7, 7, 8, 8, 7, 5]), /6\/7\/8\/9/)
+})
+
+test('卦象层：六十四卦名完整且互不重复', () => {
+  const names = new Set()
+  for (const upper of TRIGRAMS) {
+    for (const lower of TRIGRAMS) {
+      names.add(makeHexagram(upper, lower).name)
+    }
+  }
+  assert.equal(names.size, 64)
 })
