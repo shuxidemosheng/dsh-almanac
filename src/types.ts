@@ -383,7 +383,7 @@ export interface MeihuaResult {
   note: string
 }
 
-/** 六爻一爻。 */
+/** 六爻一爻（0.7.0 起含纳甲六亲六神）。 */
 export interface LiuyaoLine {
   /** 1-6，自初爻起 */
   position: number
@@ -393,9 +393,19 @@ export interface LiuyaoLine {
   moving: boolean
   /** 如 "老阳（三背）" */
   description: string
+  /** 纳甲干支，如 "丁巳" */
+  ganZhi: string
+  /** 地支五行 */
+  wuXing: string
+  /** 六亲：父母/兄弟/子孙/妻财/官鬼 */
+  liuQin: string
+  /** 六神：青龙/朱雀/勾陈/螣蛇/白虎/玄武 */
+  liuShen: string
+  /** 世爻或应爻标记 */
+  shiYing?: '世' | '应'
 }
 
-/** 六爻摇卦结果（只到本卦/动爻/变卦，不含纳甲六亲）。 */
+/** 六爻摇卦结果（0.7.0 起为完整装卦）。 */
 export interface LiuyaoResult {
   lines: LiuyaoLine[]
   original: HexagramBrief
@@ -403,6 +413,22 @@ export interface LiuyaoResult {
   movingLines: number[]
   /** 是否为程序摇卦（用户未提供六爻数值） */
   random: boolean
+  /** 本卦所属宫 */
+  palace: string
+  /** 宫五行 */
+  palaceWuXing: string
+  /** 宫位名：本宫卦/一世卦/…/游魂卦/归魂卦 */
+  positionName: string
+  /** 世爻位 1-6 */
+  shi: number
+  /** 应爻位 1-6 */
+  ying: number
+  /** 起六神用的日干 */
+  dayGan: string
+  /** 变卦所属宫（无动爻时缺省） */
+  changedPalace?: string
+  /** 变卦六爻的纳甲与六亲（无动爻时缺省） */
+  changedLines?: { ganZhi: string; wuXing: string; liuQin: string }[]
   note: string
 }
 

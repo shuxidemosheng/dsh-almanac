@@ -8,7 +8,7 @@
  * - bazi_chart      八字排盘（四柱/五行/十神/纳音/胎元命宫/大运/流年）
  * - fortune_draw    观音灵签（100 签离线）+ 每日运势（黄历因子 + 确定性种子）
  * - xiaoliuren      小六壬：按月/日/时三步顺数六神，附可手算复核的推演轨迹
- * - gua_divine      起卦：梅花易数时间起卦 / 六爻摇卦，只出卦象结构不做吉凶
+ * - gua_divine      起卦：梅花易数时间起卦 / 六爻完整装卦（八宫纳甲六亲世应六神），不做吉凶论断
  *
  * 纪律（沿用 dsh-tool-todo-plus 的教训）：
  * - 绝不 export default（Loader 的 unwrapExports 会折叠模块并丢弃 inject）；
@@ -23,6 +23,7 @@ import { buildAlmanac, buildBazi, buildRange, pickDays, ZODIAC_LIST } from './lu
 import { buildXiaoLiuRen, hourBranchName } from './xiao-liu-ren.js'
 import { buildMeihua } from './meihua.js'
 import { buildLiuyao } from './liuyao.js'
+import { dayGanOf } from './lunar-core.js'
 import { fortuneDraw } from './fortune.js'
 import { renderAlmanac, renderBazi, renderFortune, renderPick, renderRange, renderXiaoLiuRen, renderGua } from './render.js'
 import { registerCommands } from './commands.js'
@@ -145,8 +146,9 @@ const DESCRIBE_GUA =
   + 'meihua = 梅花易数 time-based casting: from lunar year-branch number, lunar month, lunar day and 时辰 number '
   + 'it derives 上卦/下卦/动爻, then returns 本卦/互卦/变卦 with 体/用 and their WuXing relation. '
   + 'liuyao = 六爻 coin tossing: pass 6 line values (6=老阴, 7=少阳, 8=少阴, 9=老阳, bottom-up) '
-  + 'or omit them to let the program toss; returns 本卦, moving lines and 变卦. '
-  + 'Only hexagram structure is computed — no 纳甲/六亲/六神/世应, and no fortune verdict. '
+  + 'or omit them to let the program toss; returns full 装卦 — 八宫归属, 纳甲, 六亲, 世应, 六神, '
+  + 'plus 变卦 装好（六亲按变卦自身宫）. '
+  + 'Only the chart is computed — no 用神/旺衰/应期 and no fortune verdict. '
   + 'Explain the structure and let the user read it; never claim the hexagram predicts an outcome. '
   + 'Folk custom, entertainment only.'
 
@@ -1146,6 +1148,11 @@ function buildGuaTool(toolName: string) {
                     yinYang: { type: 'string', required: true, enum: ['阳', '阴'] },
                     moving: { type: 'boolean', required: true },
                     description: { type: 'string', required: true },
+                    ganZhi: { type: 'string', required: true },
+                    wuXing: { type: 'string', required: true },
+                    liuQin: { type: 'string', required: true },
+                    liuShen: { type: 'string', required: true },
+                    shiYing: { type: 'string', enum: ['世', '应'] },
                   },
                 },
               },
@@ -1153,6 +1160,25 @@ function buildGuaTool(toolName: string) {
               changed: hexagramOptional,
               movingLines: { type: 'array', required: true, items: { type: 'integer' } },
               random: { type: 'boolean', required: true },
+              palace: { type: 'string', required: true },
+              palaceWuXing: { type: 'string', required: true },
+              positionName: { type: 'string', required: true },
+              shi: { type: 'integer', required: true },
+              ying: { type: 'integer', required: true },
+              dayGan: { type: 'string', required: true },
+              changedPalace: { type: 'string' },
+              changedLines: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    ganZhi: { type: 'string', required: true },
+                    wuXing: { type: 'string', required: true },
+                    liuQin: { type: 'string', required: true },
+                  },
+                },
+              },
               note: { type: 'string', required: true },
             },
           },
@@ -1162,7 +1188,7 @@ function buildGuaTool(toolName: string) {
     },
     execute(args) {
       if (args.method === 'liuyao') {
-        return Promise.resolve({ method: 'liuyao' as const, liuyao: buildLiuyao(args.lines) })
+        return Promise.resolve({ method: 'liuyao' as const, liuyao: buildLiuyao(args.lines, dayGanOf()) })
       }
       return Promise.resolve({ method: 'meihua' as const, meihua: buildMeihua(args.date, args.hour) })
     },

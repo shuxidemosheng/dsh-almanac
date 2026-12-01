@@ -20,6 +20,12 @@ export declare function daysBetween(from: string, to: string): number;
  * 把可选的 date 参数变成 Solar 对象。
  * 未提供 → 今天；提供 → 校验后构造（Solar.fromYmd 对 2 月 30 日这类日期会抛错）。
  */
+/**
+ * 取某天的日干（0.7.0，六爻起六神用）。
+ *
+ * @param date 公历 YYYY-MM-DD，缺省今天
+ */
+export declare function dayGanOf(date?: string): string;
 export declare function resolveSolar(date: string | undefined, label: string): any;
 /** buildAlmanac 的可选行为开关（0.5.0）。 */
 export interface BuildAlmanacOptions {

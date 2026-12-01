@@ -8,7 +8,7 @@
  * - bazi_chart      八字排盘（四柱/五行/十神/纳音/胎元命宫/大运/流年）
  * - fortune_draw    观音灵签（100 签离线）+ 每日运势（黄历因子 + 确定性种子）
  * - xiaoliuren      小六壬：按月/日/时三步顺数六神，附可手算复核的推演轨迹
- * - gua_divine      起卦：梅花易数时间起卦 / 六爻摇卦，只出卦象结构不做吉凶
+ * - gua_divine      起卦：梅花易数时间起卦 / 六爻完整装卦（八宫纳甲六亲世应六神），不做吉凶论断
  *
  * 纪律（沿用 dsh-tool-todo-plus 的教训）：
  * - 绝不 export default（Loader 的 unwrapExports 会折叠模块并丢弃 inject）；

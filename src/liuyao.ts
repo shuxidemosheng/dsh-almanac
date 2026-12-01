@@ -1,15 +1,18 @@
 /**
- * 六爻·摇卦（0.6.0）：三枚铜钱掷六次，自初爻至上爻。
+ * 六爻·摇卦与装卦（0.7.0）。
  *
- * 数值约定（通行记法）：9 老阳（三背）、8 少阴（二背一字）、7 少阳（一背二字）、6 老阴（三字）。
+ * 三枚铜钱掷六次，自初爻至上爻。数值约定（通行记法）：
+ *   9 老阳（三背）、8 少阴（二背一字）、7 少阳（一背二字）、6 老阴（三字）。
  * 老阳老阴为动爻，动则变。
  *
- * **范围说明（重要）**：这里只做"起卦"——摇出本卦、标出动爻、给出变卦。
- * 不装纳甲、不排六亲、不配六神世应。原因是那套表（八宫归属、每卦每爻干支、六亲六神）
- * 数据量大且错一处无从核对，用户拿到的会是一个"看起来专业但错了也不知道"的盘，
- * 比不给更糟。要看六亲世应，建议对照专业排盘软件；本工具的定位是"把卦象本身算准"。
+ * 0.7.0 起为完整装卦：八宫归属、纳甲、六亲、世应、六神，均由 `najia.ts` 计算。
+ * 变卦同样装卦，六亲以变卦自身的卦宫为准（这是六爻通例，不是本卦宫）。
+ *
+ * **仍不做的**：断卦（用神、旺衰、应期）。那属于解读，没有唯一答案，
+ * 本工具只把盘面摊开，不下结论。
  */
 import { applyMovingLines, makeHexagram, toBrief, trigramByLines } from './gua.js'
+import { palaceOf, sixGods, zhuangGua } from './najia.js'
 import type { LiuyaoLine, LiuyaoResult } from './types.js'
 
 /** 数值 → 传统名称。 */
@@ -20,7 +23,7 @@ const LINE_NAMES: Readonly<Record<number, string>> = {
   6: '老阴（三字）',
 }
 
-const LIUYAO_NOTE = '六爻只完成起卦（本卦/动爻/变卦），未装纳甲六亲与六神世应；若为程序摇卦，代表性与亲手摇卦不同，仅供娱乐与卦象推演练习。'
+const LIUYAO_NOTE = '六爻按通行本装卦：八宫、纳甲、六亲、世应、六神俱备；六亲以本卦宫为准，变卦以其自身宫为准。断卦层面（用神、旺衰、应期）不做，只给盘面。程序摇卦的随机性弱于亲手摇卦，仅供娱乐与推演练习。'
 
 /**
  * 掷一爻：三枚铜钱，背面数决定老/少。
@@ -38,11 +41,12 @@ function tossLine(): number {
 }
 
 /**
- * 起卦。
+ * 起卦并装卦。
  *
  * @param values 六爻数值（6-9），自初爻至上爻；省略则由程序摇卦
+ * @param dayGan 日干，用于起六神（甲乙青龙、丙丁朱雀、戊勾陈、己螣蛇、庚辛白虎、壬癸玄武）
  */
-export function buildLiuyao(values?: readonly number[]): LiuyaoResult {
+export function buildLiuyao(values?: readonly number[], dayGan = '甲'): LiuyaoResult {
   const random = values === undefined
   const raw: number[] = random ? Array.from({ length: 6 }, () => tossLine()) : [...values]
 
@@ -55,16 +59,32 @@ export function buildLiuyao(values?: readonly number[]): LiuyaoResult {
     }
   }
 
-  const lines: LiuyaoLine[] = raw.map((value, index) => ({
-    position: index + 1,
-    value,
-    yinYang: value === 7 || value === 9 ? '阳' : '阴',
-    moving: value === 6 || value === 9,
-    description: LINE_NAMES[value],
-  }))
-
-  // 本卦：老阳(9)/少阳(7) 为阳，老阴(6)/少阴(8) 为阴。
+  // 卦码：老阳(9)/少阳(7) 为阳(1)，老阴(6)/少阴(8) 为阴(0)，自下而上。
   const yinYangLines = raw.map(value => (value === 7 || value === 9 ? 1 : 0))
+  const mark = yinYangLines.join('')
+
+  const info = palaceOf(mark)
+  const details = zhuangGua(mark)
+  const gods = sixGods(dayGan)
+
+  const lines: LiuyaoLine[] = raw.map((value, index) => {
+    const position = index + 1
+    const detail = details[index]
+    const shiYing = position === info.shi ? '世' as const : position === info.ying ? '应' as const : undefined
+    return {
+      position,
+      value,
+      yinYang: value === 7 || value === 9 ? '阳' : '阴',
+      moving: value === 6 || value === 9,
+      description: LINE_NAMES[value],
+      ganZhi: detail.ganZhi,
+      wuXing: detail.wuXing,
+      liuQin: detail.liuQin,
+      liuShen: gods[index],
+      ...(shiYing === undefined ? {} : { shiYing }),
+    }
+  })
+
   const original = makeHexagram(
     trigramByLines(yinYangLines.slice(3, 6)),
     trigramByLines(yinYangLines.slice(0, 3)),
@@ -73,12 +93,34 @@ export function buildLiuyao(values?: readonly number[]): LiuyaoResult {
 
   const movingLines = lines.filter(line => line.moving).map(line => line.position)
 
+  // 变卦：动爻取反后重新装卦，六亲按变卦自身的宫算。
+  let changedPart: Pick<LiuyaoResult, 'changed' | 'changedPalace' | 'changedLines'> = {}
+  if (movingLines.length > 0) {
+    const changedHex = applyMovingLines(original, movingLines)
+    const changedMark = changedHex.lines.join('')
+    changedPart = {
+      changed: toBrief(changedHex),
+      changedPalace: palaceOf(changedMark).palace,
+      changedLines: zhuangGua(changedMark).map(detail => ({
+        ganZhi: detail.ganZhi,
+        wuXing: detail.wuXing,
+        liuQin: detail.liuQin,
+      })),
+    }
+  }
+
   return {
     lines,
     original: toBrief(original),
-    ...(movingLines.length > 0 ? { changed: toBrief(applyMovingLines(original, movingLines)) } : {}),
+    ...changedPart,
     movingLines,
     random,
+    palace: info.palace,
+    palaceWuXing: info.palaceWuXing,
+    positionName: info.positionName,
+    shi: info.shi,
+    ying: info.ying,
+    dayGan,
     note: LIUYAO_NOTE,
   }
 }

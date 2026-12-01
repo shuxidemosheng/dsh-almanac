@@ -23,7 +23,7 @@ export declare function renderRange(value: RangeResult): string;
 export declare function renderXiaoLiuRen(value: XiaoLiuRenResult): string;
 /** 梅花易数的 markdown 渲染（0.6.0）。 */
 export declare function renderMeihua(value: MeihuaResult): string;
-/** 六爻摇卦的 markdown 渲染（0.6.0）。 */
+/** 六爻排盘的 markdown 渲染（0.7.0：含纳甲、六亲、六神、世应）。 */
 export declare function renderLiuyao(value: LiuyaoResult): string;
 /** gua_divine 的统一入口：按 method 分发。 */
 export declare function renderGua(value: GuaResult): string;

@@ -8,6 +8,7 @@ import { buildAlmanac, buildBazi, buildRange, daysBetween, pickDays, resolveEven
 import { buildXiaoLiuRen, hourBranchName } from '../lib/xiao-liu-ren.js'
 import { buildMeihua } from '../lib/meihua.js'
 import { buildLiuyao } from '../lib/liuyao.js'
+import { palaceOf } from '../lib/najia.js'
 import { TRIGRAMS, makeHexagram } from '../lib/gua.js'
 import { fortuneDraw } from '../lib/fortune.js'
 import { dailyFortune } from '../lib/fortune-daily.js'
@@ -804,6 +805,50 @@ test('卦象层：六十四卦名完整且互不重复', () => {
     }
   }
   assert.equal(names.size, 64)
+})
+
+// —— 0.7.0：六爻装卦 ——
+
+test('六爻装卦：水泽节为坎宫一世卦，纳甲六亲六神与 najia 一致', () => {
+  const liuyao = buildLiuyao([9, 7, 8, 6, 7, 8], '戊')
+  assert.equal(liuyao.original.name, '水泽节')
+  assert.equal(liuyao.palace, '坎')
+  assert.equal(liuyao.palaceWuXing, '水')
+  assert.equal(liuyao.positionName, '一世卦')
+  assert.equal(liuyao.shi, 1)
+  assert.equal(liuyao.ying, 4)
+  // 下兑纳丁、上坎纳戊
+  assert.deepEqual(liuyao.lines.map(line => line.ganZhi), ['丁巳', '丁卯', '丁丑', '戊申', '戊戌', '戊子'])
+  // 坎宫属水：水克火妻财、水生木子孙、土克水官鬼、金生水父母、水同兄弟
+  assert.deepEqual(liuyao.lines.map(line => line.liuQin), ['妻财', '子孙', '官鬼', '父母', '官鬼', '兄弟'])
+  // 戊日初爻起勾陈
+  assert.deepEqual(liuyao.lines.map(line => line.liuShen), ['勾陈', '螣蛇', '白虎', '玄武', '青龙', '朱雀'])
+})
+
+test('六爻装卦：变卦六亲按变卦自身宫（泽水困属兑宫金）', () => {
+  const liuyao = buildLiuyao([9, 7, 8, 6, 7, 8], '戊')
+  assert.equal(liuyao.changed.name, '泽水困')
+  assert.equal(liuyao.changedPalace, '兑')
+  // 下坎纳戊：戊寅属木，兑宫属金，金克木为妻财
+  assert.equal(liuyao.changedLines[0].ganZhi, '戊寅')
+  assert.equal(liuyao.changedLines[0].liuQin, '妻财')
+})
+
+test('六爻装卦：六神按日干起（甲日青龙、庚日白虎）', () => {
+  const jia = buildLiuyao([7, 7, 7, 7, 7, 7], '甲')
+  assert.equal(jia.lines[0].liuShen, '青龙')
+  const geng = buildLiuyao([7, 7, 7, 7, 7, 7], '庚')
+  assert.equal(geng.lines[0].liuShen, '白虎')
+})
+
+test('六爻装卦：八宫覆盖六十四卦且宫位不重复', () => {
+  const seen = new Set()
+  for (let i = 0; i < 64; i += 1) {
+    const mark = Array.from({ length: 6 }, (_, k) => ((i >> k) & 1 ? '1' : '0')).join('')
+    const info = palaceOf(mark)
+    seen.add(`${info.palace}-${info.position}`)
+  }
+  assert.equal(seen.size, 64)
 })
 
 // —— 0.6.0：紫微斗数 ——

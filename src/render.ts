@@ -302,21 +302,28 @@ export function renderMeihua(value: MeihuaResult): string {
   return lines.join('\n')
 }
 
-/** 六爻摇卦的 markdown 渲染（0.6.0）。 */
+/** 六爻排盘的 markdown 渲染（0.7.0：含纳甲、六亲、六神、世应）。 */
 export function renderLiuyao(value: LiuyaoResult): string {
   const lines: string[] = []
   lines.push(`## ☯ 六爻${value.random ? '（程序摇卦）' : '（按所报爻值）'}`)
   lines.push('')
-  lines.push('```')
-  lines.push(...drawLines(parseLineText(value.original.lines), value.movingLines))
-  lines.push('```')
+  lines.push(`**${value.original.name}** ${value.original.symbol} · ${value.palace}宫（${value.palaceWuXing}）· ${value.positionName} · 世${value.shi} 应${value.ying} · ${value.dayGan}日`)
   lines.push('')
-  lines.push(`逐爻：${value.lines.map(line => `${line.position}.${line.description}`).join('　')}`)
+  lines.push('| 爻 | 卦象 | 六亲 | 纳甲 | 六神 |  |')
+  lines.push('|---|---|---|---|---|---|')
+  // 传统盘面自上而下（上爻在首行）
+  const ORDINAL = ['', '初', '二', '三', '四', '五', '上']
+  for (const line of [...value.lines].reverse()) {
+    // 阳爻称九、阴爻称六：初九、六二、上六…
+    const name = `${ORDINAL[line.position]}${line.yinYang === '阳' ? '九' : '六'}`
+    const bar = line.yinYang === '阳' ? '▅▅▅▅▅' : '▅▅　▅▅'
+    const tags = [line.moving ? '○ 动' : '', line.shiYing ?? ''].filter(Boolean).join(' ')
+    lines.push(`| ${name} | ${bar} | ${line.liuQin} | ${line.ganZhi}${line.wuXing} | ${line.liuShen} | ${tags} |`)
+  }
   lines.push('')
-  lines.push(`**本卦**：${value.original.name} ${value.original.symbol}（上${value.original.upper}下${value.original.lower}）`)
   if (value.movingLines.length > 0 && value.changed !== undefined) {
     lines.push(`**动爻**：第 ${value.movingLines.join('、')} 爻`)
-    lines.push(`**变卦**：${value.changed.name} ${value.changed.symbol}`)
+    lines.push(`**变卦**：${value.changed.name} ${value.changed.symbol}（${value.changedPalace ?? '?'}宫）`)
   } else {
     lines.push('**六爻皆静**：无动爻，不变卦')
   }

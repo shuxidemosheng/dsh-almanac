@@ -91,6 +91,15 @@ function todaySolar(): any {
  * 把可选的 date 参数变成 Solar 对象。
  * 未提供 → 今天；提供 → 校验后构造（Solar.fromYmd 对 2 月 30 日这类日期会抛错）。
  */
+/**
+ * 取某天的日干（0.7.0，六爻起六神用）。
+ *
+ * @param date 公历 YYYY-MM-DD，缺省今天
+ */
+export function dayGanOf(date?: string): string {
+  return resolveSolar(date, 'date').getLunar().getDayGan() as string
+}
+
 export function resolveSolar(date: string | undefined, label: string): any {
   if (date === undefined || date === '') return todaySolar()
   const { year, month, day } = parseYmd(date, label)
