@@ -92,12 +92,31 @@ function todaySolar(): any {
  * 未提供 → 今天；提供 → 校验后构造（Solar.fromYmd 对 2 月 30 日这类日期会抛错）。
  */
 /**
- * 取某天的日干（0.7.0，六爻起六神用）。
+ * 取起卦时的日干（0.7.0，六爻起六神用）。
+ *
+ * 六爻的日辰以**子时换日**：23:00 起已算次日，因此必须用 getDayGanExact()。
+ * 注意不能复用 resolveSolar——它只取年月日，时分被丢掉后退化成 0 点，
+ * Exact 也就无从判断子时，23:30 起卦会拿到当天（而非次日）的日干，六神整盘偏移一格。
  *
  * @param date 公历 YYYY-MM-DD，缺省今天
+ * @param hour 小时 0-23，缺省当前小时（仅缺省日期时有意义）
  */
-export function dayGanOf(date?: string): string {
-  return resolveSolar(date, 'date').getLunar().getDayGan() as string
+export function dayGanOf(date?: string, hour?: number): string {
+  const now = new Date()
+  let year = now.getFullYear()
+  let month = now.getMonth() + 1
+  let day = now.getDate()
+  const useToday = date === undefined || date === ''
+  if (!useToday) {
+    const parsed = parseYmd(date, 'date')
+    year = parsed.year
+    month = parsed.month
+    day = parsed.day
+  }
+  // 先做公历存在性校验（2 月 30 日之类）
+  createSolar(year, month, day, 'date')
+  const h = hour ?? (useToday ? now.getHours() : 0)
+  return Solar.fromYmdHms(year, month, day, h, 0, 0).getLunar().getDayGanExact() as string
 }
 
 export function resolveSolar(date: string | undefined, label: string): any {

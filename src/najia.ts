@@ -158,12 +158,17 @@ function buildPalaceTable(): Map<string, PalaceInfo> {
   return table
 }
 
-/** 六十四卦宫位表（模块加载时构建一次）。 */
-const PALACE_TABLE = buildPalaceTable()
+/** 六十四卦宫位表（惰性构建：模块加载时不建，避免表出错时整个插件起不来）。 */
+let palaceTableCache: Map<string, PalaceInfo> | undefined
+
+function palaceTable(): Map<string, PalaceInfo> {
+  palaceTableCache ??= buildPalaceTable()
+  return palaceTableCache
+}
 
 /** 卦码 → 宫位信息。 */
 export function palaceOf(mark: string): PalaceInfo {
-  const found = PALACE_TABLE.get(mark)
+  const found = palaceTable().get(mark)
   if (found === undefined) throw new Error(`unknown hexagram mark: ${mark}`)
   return found
 }

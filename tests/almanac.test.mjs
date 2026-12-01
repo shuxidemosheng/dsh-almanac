@@ -9,7 +9,19 @@ import { buildXiaoLiuRen, hourBranchName } from '../lib/xiao-liu-ren.js'
 import { buildMeihua } from '../lib/meihua.js'
 import { buildLiuyao } from '../lib/liuyao.js'
 import { palaceOf } from '../lib/najia.js'
+import { zhuangGua } from '../lib/najia.js'
 import { renderLiuyao } from '../lib/render.js'
+import { dayGanOf } from '../lib/lunar-core.js'
+import { readFileSync } from 'node:fs'
+
+/**
+ * 六十四卦装卦夹具（0.7.0）。
+ *
+ * 生成方式：以 bopo/najia（MIT）导出 64 卦的宫位/世应/纳甲/六亲，与本实现逐项比对
+ * 零差异后固化。它的作用是**防回归**——以后改 najia.ts 若破坏了某宫的装卦，
+ * 这里立刻变红；至于"装卦本身对不对"，由当初那次全量比对负责。
+ */
+const LIUYAO_FIXTURE = JSON.parse(readFileSync(new URL('./fixtures/liuyao-64.json', import.meta.url), 'utf8'))
 import { TRIGRAMS, makeHexagram } from '../lib/gua.js'
 import { fortuneDraw } from '../lib/fortune.js'
 import { dailyFortune } from '../lib/fortune-daily.js'
@@ -857,6 +869,41 @@ test('六爻渲染：爻名遵循"初九/九二/六三/上六"的通行写法', 
   // 自下而上：阳阴阳阴阴阳 → 初九、九二、六三、六四、九五、上六
   for (const name of ['初九', '九二', '六三', '六四', '九五', '上六']) {
     assert.ok(text.includes(`| ${name} |`), `missing ${name}`)
+  }
+})
+
+test('六爻装卦：六十四卦夹具（宫位/世应/纳甲/六亲）逐卦比对', () => {
+  let checked = 0
+  for (const [mark, expected] of Object.entries(LIUYAO_FIXTURE)) {
+    const info = palaceOf(mark)
+    const lines = zhuangGua(mark)
+    assert.equal(info.palace, expected.p, `${mark} 宫`)
+    assert.equal(info.position, expected.n, `${mark} 宫位序号`)
+    assert.equal(info.shi, expected.s, `${mark} 世爻`)
+    assert.equal(info.ying, expected.y, `${mark} 应爻`)
+    assert.deepEqual(lines.map(line => line.ganZhi), expected.g, `${mark} 纳甲`)
+    assert.deepEqual(lines.map(line => line.liuQin), expected.q, `${mark} 六亲`)
+    checked += 1
+  }
+  assert.equal(checked, 64)
+})
+
+test('六爻：日干按子时换日，23 点起卦算次日', () => {
+  // 2026-12-01 23:30 属次日子时，日干应为庚，不是当日的己
+  assert.equal(dayGanOf('2026-12-01', 23), '庚')
+  assert.equal(dayGanOf('2026-12-02', 0), '庚')
+  // 同日 22:30 仍在当日
+  assert.equal(dayGanOf('2026-12-01', 22), '己')
+})
+
+test('六爻：六神在十个日干下各自起对', () => {
+  const expected = {
+    甲: '青龙', 乙: '青龙', 丙: '朱雀', 丁: '朱雀', 戊: '勾陈',
+    己: '螣蛇', 庚: '白虎', 辛: '白虎', 壬: '玄武', 癸: '玄武',
+  }
+  for (const [gan, god] of Object.entries(expected)) {
+    const liuyao = buildLiuyao([7, 7, 7, 7, 7, 7], gan)
+    assert.equal(liuyao.lines[0].liuShen, god, `${gan}日初爻`)
   }
 })
 

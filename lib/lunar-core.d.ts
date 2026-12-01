@@ -21,11 +21,16 @@ export declare function daysBetween(from: string, to: string): number;
  * 未提供 → 今天；提供 → 校验后构造（Solar.fromYmd 对 2 月 30 日这类日期会抛错）。
  */
 /**
- * 取某天的日干（0.7.0，六爻起六神用）。
+ * 取起卦时的日干（0.7.0，六爻起六神用）。
+ *
+ * 六爻的日辰以**子时换日**：23:00 起已算次日，因此必须用 getDayGanExact()。
+ * 注意不能复用 resolveSolar——它只取年月日，时分被丢掉后退化成 0 点，
+ * Exact 也就无从判断子时，23:30 起卦会拿到当天（而非次日）的日干，六神整盘偏移一格。
  *
  * @param date 公历 YYYY-MM-DD，缺省今天
+ * @param hour 小时 0-23，缺省当前小时（仅缺省日期时有意义）
  */
-export declare function dayGanOf(date?: string): string;
+export declare function dayGanOf(date?: string, hour?: number): string;
 export declare function resolveSolar(date: string | undefined, label: string): any;
 /** buildAlmanac 的可选行为开关（0.5.0）。 */
 export interface BuildAlmanacOptions {
