@@ -9,6 +9,7 @@ import { buildXiaoLiuRen, hourBranchName } from '../lib/xiao-liu-ren.js'
 import { buildMeihua } from '../lib/meihua.js'
 import { buildLiuyao } from '../lib/liuyao.js'
 import { palaceOf } from '../lib/najia.js'
+import { renderLiuyao } from '../lib/render.js'
 import { TRIGRAMS, makeHexagram } from '../lib/gua.js'
 import { fortuneDraw } from '../lib/fortune.js'
 import { dailyFortune } from '../lib/fortune-daily.js'
@@ -849,6 +850,14 @@ test('六爻装卦：八宫覆盖六十四卦且宫位不重复', () => {
     seen.add(`${info.palace}-${info.position}`)
   }
   assert.equal(seen.size, 64)
+})
+
+test('六爻渲染：爻名遵循"初九/九二/六三/上六"的通行写法', () => {
+  const text = renderLiuyao(buildLiuyao([9, 7, 8, 6, 7, 8], '戊'))
+  // 自下而上：阳阴阳阴阴阳 → 初九、九二、六三、六四、九五、上六
+  for (const name of ['初九', '九二', '六三', '六四', '九五', '上六']) {
+    assert.ok(text.includes(`| ${name} |`), `missing ${name}`)
+  }
 })
 
 // —— 0.6.0：紫微斗数 ——

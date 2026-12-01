@@ -314,8 +314,11 @@ export function renderLiuyao(value: LiuyaoResult): string {
   // 传统盘面自上而下（上爻在首行）
   const ORDINAL = ['', '初', '二', '三', '四', '五', '上']
   for (const line of [...value.lines].reverse()) {
-    // 阳爻称九、阴爻称六：初九、六二、上六…
-    const name = `${ORDINAL[line.position]}${line.yinYang === '阳' ? '九' : '六'}`
+    // 爻名：初、上两爻先说位次（初九、上六），二至五爻先说阴阳（九二、六三）
+    const numeral = line.yinYang === '阳' ? '九' : '六'
+    const name = line.position === 1 || line.position === 6
+      ? `${ORDINAL[line.position]}${numeral}`
+      : `${numeral}${ORDINAL[line.position]}`
     const bar = line.yinYang === '阳' ? '▅▅▅▅▅' : '▅▅　▅▅'
     const tags = [line.moving ? '○ 动' : '', line.shiYing ?? ''].filter(Boolean).join(' ')
     lines.push(`| ${name} | ${bar} | ${line.liuQin} | ${line.ganZhi}${line.wuXing} | ${line.liuShen} | ${tags} |`)
