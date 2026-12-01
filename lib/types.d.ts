@@ -312,6 +312,10 @@ export interface ZiweiChart {
     shenGong: string;
     /** 命宫干支 */
     mingGanZhi: string;
+    /** 命主（按命宫地支） */
+    mingZhu: string;
+    /** 身主（按年支） */
+    shenZhu: string;
     /** 十二宫，自命宫起逆排 */
     palaces: ZiweiPalace[];
     notes: string[];

@@ -828,6 +828,8 @@ function buildBaziTool(toolName: string) {
               mingGong: { type: 'string', required: true },
               shenGong: { type: 'string', required: true },
               mingGanZhi: { type: 'string', required: true },
+              mingZhu: { type: 'string', required: true },
+              shenZhu: { type: 'string', required: true },
               palaces: {
                 type: 'array',
                 required: true,

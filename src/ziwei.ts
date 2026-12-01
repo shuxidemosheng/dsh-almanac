@@ -58,6 +58,47 @@ const LU_CUN: Readonly<Record<string, string>> = {
   壬: '亥', 癸: '子',
 }
 
+/**
+ * 火星、铃星起宫（按年支三合局，起子时后顺数到生时）。
+ *
+ * 诀：申子辰人寅戌扬，寅午戌人丑卯方，巳酉丑人卯戌位，亥卯未人酉戌房。
+ * 值 = [火星起宫, 铃星起宫]。
+ */
+const HUO_LING_START: Readonly<Record<string, readonly [string, string]>> = {
+  申: ['寅', '戌'], 子: ['寅', '戌'], 辰: ['寅', '戌'],
+  寅: ['丑', '卯'], 午: ['丑', '卯'], 戌: ['丑', '卯'],
+  巳: ['卯', '戌'], 酉: ['卯', '戌'], 丑: ['卯', '戌'],
+  亥: ['酉', '戌'], 卯: ['酉', '戌'], 未: ['酉', '戌'],
+}
+
+/** 天马：取年支三合局的驿马位（寅午戌马在申，申子辰马在寅，巳酉丑马在亥，亥卯未马在巳）。 */
+const TIAN_MA: Readonly<Record<string, string>> = {
+  寅: '申', 午: '申', 戌: '申',
+  申: '寅', 子: '寅', 辰: '寅',
+  巳: '亥', 酉: '亥', 丑: '亥',
+  亥: '巳', 卯: '巳', 未: '巳',
+}
+
+/**
+ * 命主（按命宫地支）。
+ * 子贪狼、丑亥巨门、寅戌禄存、卯酉文曲、辰申廉贞、巳未武曲、午破军。
+ */
+const MING_ZHU: Readonly<Record<string, string>> = {
+  子: '贪狼', 丑: '巨门', 寅: '禄存', 卯: '文曲',
+  辰: '廉贞', 巳: '武曲', 午: '破军', 未: '武曲',
+  申: '廉贞', 酉: '文曲', 戌: '禄存', 亥: '巨门',
+}
+
+/**
+ * 身主（按年支）。
+ * 子午火星、丑未天相、寅申天梁、卯酉天同、辰戌文昌、巳亥天机。
+ */
+const SHEN_ZHU: Readonly<Record<string, string>> = {
+  子: '火星', 午: '火星', 丑: '天相', 未: '天相',
+  寅: '天梁', 申: '天梁', 卯: '天同', 酉: '天同',
+  辰: '文昌', 戌: '文昌', 巳: '天机', 亥: '天机',
+}
+
 /** 四化（按年干）：[化禄, 化权, 化科, 化忌]。 */
 const SI_HUA: Readonly<Record<string, readonly [string, string, string, string]>> = {
   甲: ['廉贞', '破军', '武曲', '太阳'],
@@ -134,14 +175,29 @@ function juOfGanZhi(ganZhi: string): number {
 
 /** 排盘输入：由调用方（lunar-core）从农历与干支算好后传入，本模块不碰历法。 */
 export interface ZiweiInput {
-  /** 年干支，如 "戊寅" */
+  /**
+   * 农历年干支，如 "戊寅"。
+   *
+   * 注意与八字不同：紫微以**正月初一**换年，八字以立春换年。
+   * 春节后立春前的生辰两者年干支不同（如 2017-01-28 农历为丁酉，八字仍属丙申），
+   * 传错会导致五虎遁、四化、禄存全部偏移。
+   */
   yearGanZhi: string
-  /** 农历月 1-12（闰月已取绝对值） */
+  /** 农历月 1-12（闰月时传本月数字，是否闰由 isLeapMonth 标明） */
   lunarMonth: number
   /** 农历日 1-30 */
   lunarDay: number
   /** 时辰序号 1-12（子=1） */
   hourOrdinal: number
+  /**
+   * 农历月是否为闰月。
+   *
+   * 闰月归属是紫微的流派分歧点。本实现采用通行的"折中法"：
+   * 闰月**初一至十五按本月**排宫，**十六至三十按下月**排宫。
+   * 这与 iztro 的 fixLeap=true 逐盘核对一致（2020 闰四月廿九 → 五月，
+   * 2014 闰九月初五 → 九月）。传 false 则整个闰月都按本月。
+   */
+  isLeapMonth?: boolean
 }
 
 /**
@@ -162,7 +218,11 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
   }
 
   // 命宫：寅宫起正月顺数到生月，再自该宫起子时逆数到生时。
-  const monthIndex = ring(2 + lunarMonth - 1)
+  // 闰月折中法：初一至十五按本月，十六至三十按下月（闰腊月无下月，仍按十二月）。
+  const palaceMonth = input.isLeapMonth === true
+    ? (lunarDay <= 15 ? lunarMonth : Math.min(lunarMonth + 1, 12))
+    : lunarMonth
+  const monthIndex = ring(2 + palaceMonth - 1)
   const mingIndex = ring(monthIndex - (hourOrdinal - 1))
   // 身宫：同一月位起子时顺数。
   const shenIndex = ring(monthIndex + (hourOrdinal - 1))
@@ -192,9 +252,10 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
   put(tianfu, '天府', '主星')
   for (const [name, delta] of TIANFU_SERIES) put(ring(tianfu + delta), name, '主星')
 
-  // 六吉：左辅右弼按月，文昌文曲按生时，天魁天钺按年干。
-  put(ring(4 + lunarMonth - 1), '左辅', '吉星')
-  put(ring(10 - (lunarMonth - 1)), '右弼', '吉星')
+  // 六吉：左辅右弼按月（与命宫同用调整后的月份，否则闰月盘会自相矛盾），
+  // 文昌文曲按生时，天魁天钺按年干。
+  put(ring(4 + palaceMonth - 1), '左辅', '吉星')
+  put(ring(10 - (palaceMonth - 1)), '右弼', '吉星')
   put(ring(10 - (hourOrdinal - 1)), '文昌', '吉星')
   put(ring(4 + hourOrdinal - 1), '文曲', '吉星')
   const kuiYue = KUI_YUE[yearStem]
@@ -210,6 +271,25 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
     put(lu, '禄存', '吉星')
     put(ring(lu + 1), '擎羊', '煞星')
     put(ring(lu - 1), '陀罗', '煞星')
+  }
+
+  // 火铃（0.6.1）：年支三合局定起宫，起子时后顺数到生时。
+  const yearBranch = input.yearGanZhi.slice(1, 2)
+  const step = hourOrdinal - 1
+  const huoLing = HUO_LING_START[yearBranch]
+  if (huoLing !== undefined) {
+    put(ring(BRANCHES.indexOf(huoLing[0] as (typeof BRANCHES)[number]) + step), '火星', '煞星')
+    put(ring(BRANCHES.indexOf(huoLing[1] as (typeof BRANCHES)[number]) + step), '铃星', '煞星')
+  }
+
+  // 空劫（0.6.1）：亥宫起子时，地空逆数、地劫顺数。
+  put(ring(11 - step), '地空', '煞星')
+  put(ring(11 + step), '地劫', '煞星')
+
+  // 天马（0.6.1）：年支三合局的驿马位。
+  const maBranch = TIAN_MA[yearBranch]
+  if (maBranch !== undefined) {
+    put(BRANCHES.indexOf(maBranch as (typeof BRANCHES)[number]), '天马', '吉星')
   }
 
   // 四化：按年干落在对应星上（只对已排出的星标注）。
@@ -243,8 +323,9 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
   })
 
   const notes: string[] = [
-    '排盘只含十四主星、四化、左辅右弼、文昌文曲、天魁天钺、禄存、擎羊、陀罗。',
-    '火星铃星、地空地劫、星曜庙旺利陷、大限流年、格局均未实现——这些起法版本差异大，未核对过的不排。',
+    '排盘含十四主星、四化、左辅右弼、文昌文曲、天魁天钺、禄存、擎羊、陀罗、火星、铃星、地空、地劫、天马。',
+    '闰月采用折中法：初一至十五按本月、十六至三十按下月。年干支按农历年（正月初一换年），与八字的立春换年不同。',
+    '星曜庙旺利陷、大限流年、格局尚未实现。',
   ]
 
   return {
@@ -253,6 +334,10 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
     mingGong: BRANCHES[mingIndex],
     shenGong: BRANCHES[shenIndex],
     mingGanZhi,
+    /** 命主（按命宫地支） */
+    mingZhu: MING_ZHU[BRANCHES[mingIndex]] ?? '',
+    /** 身主（按年支） */
+    shenZhu: SHEN_ZHU[yearBranch] ?? '',
     palaces,
     notes,
     disclaimer: '紫微斗数为传统术数，排盘按通行本推算；同一生辰在不同流派下星曜可能有出入，结果仅供娱乐参考，不构成任何决策依据。',

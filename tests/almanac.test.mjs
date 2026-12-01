@@ -842,3 +842,36 @@ test('紫微：十四主星齐全不重复，十二宫地支不重不漏', () =>
   assert.equal(new Set(majors).size, 14)
   assert.equal(new Set(ziwei.palaces.map(palace => palace.branch)).size, 12)
 })
+
+test('紫微：闰月折中法——后半月的闰月按下月（2020 闰四月廿九 → 五月）', () => {
+  const ziwei = buildBazi({ year: 2020, month: 6, day: 20, hour: 8, ziwei: true }).ziwei
+  assert.equal(ziwei.mingGong, '寅')
+  assert.equal(ziwei.wuXingJu, '土五局')
+})
+
+test('紫微：闰月折中法——前半月的闰月按本月（2014 闰九月初五 → 九月）', () => {
+  const ziwei = buildBazi({ year: 2014, month: 10, day: 28, hour: 10, ziwei: true }).ziwei
+  assert.equal(ziwei.mingGong, '巳')
+  assert.equal(ziwei.wuXingJu, '木三局')
+})
+
+test('紫微：年干支按农历年（2017 春节当天属丁酉，非八字的丙申）', () => {
+  const ziwei = buildBazi({ year: 2017, month: 1, day: 28, hour: 10, ziwei: true }).ziwei
+  assert.equal(ziwei.mingGong, '酉')
+  assert.equal(ziwei.wuXingJu, '土五局')
+})
+
+test('紫微：火铃空劫天马与命主身主（戊寅年七月初二未时）', () => {
+  const ziwei = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, ziwei: true }).ziwei
+  const where = new Map()
+  for (const palace of ziwei.palaces) {
+    for (const star of palace.stars) where.set(star.name, palace.branch)
+  }
+  assert.equal(where.get('火星'), '申')
+  assert.equal(where.get('铃星'), '戌')
+  assert.equal(where.get('地空'), '辰')
+  assert.equal(where.get('地劫'), '午')
+  assert.equal(where.get('天马'), '申')
+  assert.equal(ziwei.mingZhu, '巨门')
+  assert.equal(ziwei.shenZhu, '天梁')
+})

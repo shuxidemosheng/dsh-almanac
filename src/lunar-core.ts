@@ -907,11 +907,14 @@ export function buildBazi(input: BaziInput): import('./types.js').BaziChart {
 
   // 紫微（0.6.0）：只排命身宫、五行局、十二宫、主星与四化。
   if (input.ziwei === true) {
+    const rawMonth = lunar.getMonth() as number
     result.ziwei = buildZiwei({
-      yearGanZhi: pillars.year,
-      lunarMonth: Math.abs(lunar.getMonth() as number),
+      // 紫微以正月初一换年，与八字的立春换年不同，不能复用 pillars.year
+      yearGanZhi: lunar.getYearInGanZhi() as string,
+      lunarMonth: Math.abs(rawMonth),
       lunarDay: lunar.getDay() as number,
       hourOrdinal: hourBranchOrdinal(h),
+      isLeapMonth: rawMonth < 0,
     })
   }
 
