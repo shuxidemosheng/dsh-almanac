@@ -34,6 +34,7 @@ import { createRoot } from 'react-dom'
 import { buildAlmanac, daysBetween, ZODIAC_LIST, dayGanOf, DISCLAIMER } from './lunar-core.js'
 import { buildLiuyao } from './liuyao.js'
 import { buildMeihua } from './meihua.js'
+import { buildXiaoLiuRen } from './xiao-liu-ren.js'
 import { pickSign, type SignRecord } from './fortune-core.js'
 // 签库：客户端从打包的 JSON 直接内联（服务端仍读 data/ 下的同名文件，两者同源）。
 // esbuild 打包时会把 JSON 编译进 bundle，运行时不再读磁盘。
@@ -46,7 +47,7 @@ import type { CheckInState } from './checkin-core.js'
 import { dailyQuote } from './quotes.js'
 import { digestOf } from './render.js'
 import { announcedYears } from './festival-data.js'
-import type { AlmanacDay, FortuneSign, LiuyaoLine, LiuyaoResult, MeihuaResult } from './types.js'
+import type { AlmanacDay, FortuneSign, LiuyaoLine, LiuyaoResult, MeihuaResult, XiaoLiuRenResult } from './types.js'
 
 // @types/react-dom 只在 'react-dom/client' 子路径声明 createRoot，而平台模块表
 // 只提供 'react-dom' 主入口（运行时主入口确实导出 createRoot）。声明合并让主
@@ -1133,7 +1134,7 @@ const DIVINATION_METHODS: readonly { id: DivinationMethod; label: string; ready:
   { id: 'liuyao', label: '六爻', ready: true },
   { id: 'meihua', label: '梅花', ready: true },
   { id: 'lingqian', label: '灵签', ready: true },
-  { id: 'xiaoliuren', label: '小六壬', ready: false },
+  { id: 'xiaoliuren', label: '小六壬', ready: true },
   { id: 'ziwei', label: '紫微', ready: false },
 ]
 
@@ -1605,6 +1606,151 @@ function LingqianPanel(): ReactElement {
   )
 }
 
+// ============ 小六壬 ============
+
+/** 六神顺序：从大安起，顺时针一圈。 */
+const XLR_DEITIES = ['大安', '留连', '速喜', '赤口', '小吉', '空亡'] as const
+
+/** 小六壬盘面：六宫横排、落宫高亮，下附三步推演轨迹。 */
+function XiaoLiuRenBoard({ result }: { result: XiaoLiuRenResult }): ReactElement {
+  return (
+    <div>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap' }}>
+        {XLR_DEITIES.map(name => {
+          const active = name === result.result.name
+          return (
+            <div
+              key={name}
+              style={{
+                padding: '10px 16px', fontSize: 14,
+                borderRadius: 'var(--dsw-radius-sm, 8px)',
+                border: '1px solid ' + (active
+                  ? 'var(--dsw-alias-brand-primary, #4f6ef7)'
+                  : 'var(--dsw-alias-border-l, rgba(128,128,128,0.2))'),
+                background: active
+                  ? 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 14%, transparent)'
+                  : 'transparent',
+                fontWeight: active ? 600 : 400,
+                color: 'var(--dsw-alias-label-primary, #1f2328)',
+              }}
+            >{name}</div>
+          )
+        })}
+      </div>
+
+      <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 6 }}>
+        {result.result.name}
+        <span style={{ fontSize: 12, fontWeight: 400, marginLeft: 10, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+          {result.result.wuXing} · {result.result.direction} · {result.result.color}
+        </span>
+      </div>
+      <div style={{ fontSize: 13, marginBottom: 10 }}>{result.result.summary}</div>
+      <div style={{ fontSize: 12, lineHeight: 1.9, marginBottom: 18, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+        {result.result.verse}
+      </div>
+
+      <div style={{
+        borderTop: '1px dashed var(--dsw-alias-border-l, rgba(128,128,128,0.28))',
+        paddingTop: 12,
+      }}>
+        <div style={{ fontSize: 11, marginBottom: 8, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+          推演轨迹（可手算复核）
+        </div>
+        {result.steps.map(step => (
+          <div key={step.label} style={{ fontSize: 12, lineHeight: 2 }}>
+            <span style={{ color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>{step.label}：</span>
+            {step.detail} → {step.to}（第 {step.position} 宫）
+          </div>
+        ))}
+      </div>
+
+      <div style={{ marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+        {result.solarText} · {result.lunarText} · {result.shiChen}
+      </div>
+    </div>
+  )
+}
+
+/** 小六壬交互：默认按当前时刻起课，也可指定日期时辰复盘。 */
+function XiaoLiuRenPanel(): ReactElement {
+  const [result, setResult] = useState<XiaoLiuRenResult | null>(null)
+  const [date, setDate] = useState('')
+  const [hour, setHour] = useState('')
+  const [hint, setHint] = useState('')
+
+  const cast = (): void => {
+    const day = date.trim()
+    const hourText = hour.trim()
+    const hourNum = hourText === '' ? undefined : Number(hourText)
+    if (hourNum !== undefined && (!Number.isInteger(hourNum) || hourNum < 0 || hourNum > 23)) {
+      setHint('时辰取 0–23 的整数，留空按当前时辰')
+      return
+    }
+    try {
+      setHint('')
+      setResult(buildXiaoLiuRen(day === '' ? undefined : day, hourNum))
+    } catch (error) {
+      setHint(error instanceof Error ? error.message : '起课失败')
+    }
+  }
+
+  const FIELD: CSSProperties = {
+    padding: '8px 10px', fontSize: 12, boxSizing: 'border-box', width: '100%',
+    borderRadius: 'var(--dsw-radius-sm, 8px)',
+    border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))',
+    background: 'transparent',
+    color: 'var(--dsw-alias-label-primary, #1f2328)',
+  }
+
+  return (
+    <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+      <div style={{
+        width: 244, flexShrink: 0, padding: '20px 18px', overflow: 'auto',
+        borderRight: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.2))',
+        display: 'flex', flexDirection: 'column', gap: 12,
+      }}>
+        <button
+          type="button"
+          onClick={cast}
+          style={{
+            padding: '10px 0', fontSize: 13, fontWeight: 600,
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))',
+            background: 'var(--dsw-menu-surface-fill, rgba(128,128,128,0.08))',
+            color: 'var(--dsw-alias-label-primary, #1f2328)',
+            cursor: 'pointer',
+          }}
+        >起课</button>
+
+        <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)', textAlign: 'center' }}>
+          或在下方指定时刻
+        </div>
+        <input value={date} onChange={event => { setDate(event.target.value) }} placeholder="日期 2026-12-11" style={FIELD} />
+        <input value={hour} onChange={event => { setHour(event.target.value) }} placeholder="时辰 14（0–23）" style={FIELD} />
+
+        {hint !== '' && <div style={{ fontSize: 11, color: 'var(--dsw-alias-danger, #dc2626)' }}>{hint}</div>}
+
+        <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+          正月起大安，月上起日、日上起时，三步顺数到落宫。闰月按本月计。
+        </div>
+      </div>
+
+      <div style={{ flex: 1, minWidth: 0, padding: '20px 24px', overflow: 'auto' }}>
+        {result === null
+          ? (
+            <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 32, opacity: 0.28 }}>☯</div>
+              <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+                点「起课」，或指定时刻复盘
+              </div>
+            </div>
+          )
+          : <XiaoLiuRenBoard result={result} />}
+      </div>
+    </div>
+  )
+}
+
 /** 占卜视图根组件：方法切换 + 各方法的交互面板。 */
 function DivinationView(): ReactElement {
   const [method, setMethod] = useState<DivinationMethod>('liuyao')
@@ -1648,7 +1794,8 @@ function DivinationView(): ReactElement {
       {method === 'liuyao' && <LiuyaoPanel />}
       {method === 'meihua' && <MeihuaPanel />}
       {method === 'lingqian' && <LingqianPanel />}
-      {(method === 'xiaoliuren' || method === 'ziwei') && (
+      {method === 'xiaoliuren' && <XiaoLiuRenPanel />}
+      {method === 'ziwei' && (
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
             该功能尚未接入面板，可先用对话或斜杠命令
