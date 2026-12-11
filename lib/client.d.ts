@@ -42,6 +42,10 @@ interface ClientCtx {
             id?: string;
             key?: string;
             order?: number;
+            /** 视图类插槽（conversation.view）的标签页文字，宿主按无参函数调用 */
+            label?: () => string;
+            /** 视图类插槽的 i18n 命名空间，宿主自带视图会传 */
+            locale?: string;
         }, component: unknown): () => void;
     };
     logger: {

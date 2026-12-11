@@ -12,6 +12,7 @@
     "sourceMap": false,
     "strict": true,
     "verbatimModuleSyntax": true,
+    "resolveJsonModule": true,
     "skipLibCheck": true,
     "noEmitOnError": true
   },

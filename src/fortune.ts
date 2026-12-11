@@ -12,19 +12,10 @@
  *   这里只做分派。
  */
 import { readFileSync } from 'node:fs'
-import type { FortuneItem, FortuneResult, FortuneSign } from './types.js'
+import type { FortuneResult } from './types.js'
 import { DISCLAIMER } from './lunar-core.js'
-import { dailyFortune, hashSeed, mulberry32 } from './fortune-daily.js'
-
-interface SignRecord {
-  id: number
-  title: string
-  level: string
-  poem: string
-  gloss: string
-  xiang: string
-  items: Record<string, string>
-}
+import { dailyFortune } from './fortune-daily.js'
+import { pickSign, type SignRecord } from './fortune-core.js'
 
 let signsCache: SignRecord[] | undefined = undefined
 
@@ -41,36 +32,14 @@ function loadSigns(): SignRecord[] {
   return signs
 }
 
-/** 把签文记录转成输出形状（items 对象 → 键值对数组）。 */
-function toSignOut(record: SignRecord): FortuneSign {
-  const items: FortuneItem[] = Object.entries(record.items ?? {}).map(([key, value]) => ({ key, value }))
-  return {
-    number: record.id,
-    title: record.title,
-    level: record.level ?? '',
-    // 数据文件里 poem 是 "，" 连接的整行，输出按句拆回数组便于渲染。
-    poem: (record.poem ?? '').split('，'),
-    gloss: record.gloss ?? '',
-    xiang: record.xiang ?? '',
-    items,
-  }
-}
-
-/** 摇签：默认真随机（时间+熵）；显式传 seed 可复现同一支签。 */
+/**
+ * 摇签：默认真随机（时间+熵）；显式传 seed 可复现同一支签。
+ *
+ * 抽签算法本身在 fortune-core.ts（无 Node 依赖），客户端面板复用同一份，
+ * 保证面板抽到的签与这里、与 `fortune_draw` 工具完全一致。
+ */
 function drawLot(question: string | undefined, seedInput: number | undefined): FortuneResult {
-  let seed: number
-  if (seedInput !== undefined) {
-    if (!Number.isInteger(seedInput) || seedInput < 0) {
-      throw new Error('seed must be a non-negative integer')
-    }
-    seed = seedInput
-  } else {
-    seed = (Date.now() ^ hashSeed(question ?? '')) >>> 0
-  }
-  const rand = mulberry32(seed)
-  const signs = loadSigns()
-  const index = Math.floor(rand() * signs.length)
-  const sign = toSignOut(signs[index])
+  const { sign, seed } = pickSign(loadSigns(), question, seedInput)
   return {
     mode: 'draw',
     sign,

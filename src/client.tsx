@@ -31,7 +31,14 @@
 import { useSyncExternalStore, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactElement, ReactNode, PointerEvent as ReactPointerEvent } from 'react'
 import { createRoot } from 'react-dom'
-import { buildAlmanac, daysBetween, ZODIAC_LIST } from './lunar-core.js'
+import { buildAlmanac, daysBetween, ZODIAC_LIST, dayGanOf, DISCLAIMER } from './lunar-core.js'
+import { buildLiuyao } from './liuyao.js'
+import { buildMeihua } from './meihua.js'
+import { pickSign, type SignRecord } from './fortune-core.js'
+// 签库：客户端从打包的 JSON 直接内联（服务端仍读 data/ 下的同名文件，两者同源）。
+// esbuild 打包时会把 JSON 编译进 bundle，运行时不再读磁盘。
+// `with { type: 'json' }` 是 NodeNext 模块解析的硬性要求，缺了 tsc 报 TS1543。
+import signData from '../data/guanyin-100.json' with { type: 'json' }
 import { buildMonthGrid, shiftMonth } from './calendar-month.js'
 import { dailyFortune } from './fortune-daily.js'
 import { applyCheckIn, effectiveStreak, loadCheckIn, milestoneFor } from './checkin-core.js'
@@ -39,7 +46,7 @@ import type { CheckInState } from './checkin-core.js'
 import { dailyQuote } from './quotes.js'
 import { digestOf } from './render.js'
 import { announcedYears } from './festival-data.js'
-import type { AlmanacDay } from './types.js'
+import type { AlmanacDay, FortuneSign, LiuyaoLine, LiuyaoResult, MeihuaResult } from './types.js'
 
 // @types/react-dom 只在 'react-dom/client' 子路径声明 createRoot，而平台模块表
 // 只提供 'react-dom' 主入口（运行时主入口确实导出 createRoot）。声明合并让主
@@ -55,7 +62,16 @@ declare module 'react-dom' {
 interface ClientCtx {
   slots: {
     inject(slot: string, register: () => void): void
-    register(def: { name: string; id?: string; key?: string; order?: number }, component: unknown): () => void
+    register(def: {
+      name: string
+      id?: string
+      key?: string
+      order?: number
+      /** 视图类插槽（conversation.view）的标签页文字，宿主按无参函数调用 */
+      label?: () => string
+      /** 视图类插槽的 i18n 命名空间，宿主自带视图会传 */
+      locale?: string
+    }, component: unknown): () => void
   }
   logger: { warn(...args: unknown[]): void }
 }
@@ -1101,6 +1117,548 @@ function HeaderAction(): ReactElement | null {
   )
 }
 
+// ============ 占卜视图（0.8.0） ============
+//
+// `conversation.view` 注册后，宿主把它渲染成会话标题栏的标签页，选中时占满内容区
+// （已实测：标签出现、占满、可切回，且不需要 locale 命名空间）。
+//
+// 计算全部落在 lib 的纯函数上——与 `/liuyao` 命令和 `gua_divine` 工具共用同一份实现，
+// 因此面板里的卦与对话里的卦必然一致。日干同样走 `dayGanOf()`（子时换日），
+// 不自己拼日期，避免 23:00 后六神偏移。
+
+/** 占卜方法。ready=false 的先占位，后续版本补齐。 */
+type DivinationMethod = 'liuyao' | 'meihua' | 'lingqian' | 'xiaoliuren' | 'ziwei'
+
+const DIVINATION_METHODS: readonly { id: DivinationMethod; label: string; ready: boolean }[] = [
+  { id: 'liuyao', label: '六爻', ready: true },
+  { id: 'meihua', label: '梅花', ready: true },
+  { id: 'lingqian', label: '灵签', ready: true },
+  { id: 'xiaoliuren', label: '小六壬', ready: false },
+  { id: 'ziwei', label: '紫微', ready: false },
+]
+
+/** 爻的画法：阳爻一条实线，阴爻中间断开。 */
+const YAO_BAR: Readonly<Record<'阳' | '阴', string>> = { 阳: '▅▅▅▅▅', 阴: '▅▅　▅▅' }
+
+/**
+ * 爻名按通行写法：初、上两爻先说位次（初九、上六），
+ * 二至五爻先说阴阳（九二、六三）。写反了会出"五九"这种错。
+ */
+function yaoName(line: LiuyaoLine): string {
+  const ORDINAL = ['', '初', '二', '三', '四', '五', '上']
+  const numeral = line.yinYang === '阳' ? '九' : '六'
+  return line.position === 1 || line.position === 6
+    ? `${ORDINAL[line.position]}${numeral}`
+    : `${numeral}${ORDINAL[line.position]}`
+}
+
+/** 六爻盘面：自上而下六行，动爻描色、世应标注。 */
+function LiuyaoBoard({ result }: { result: LiuyaoResult }): ReactElement {
+  return (
+    <div>
+      <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 4 }}>
+        {result.original.name} <span style={{ fontSize: 20 }}>{result.original.symbol}</span>
+      </div>
+      <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)', marginBottom: 14 }}>
+        {result.palace}宫（{result.palaceWuXing}）· {result.positionName} · 世{result.shi} 应{result.ying} · {result.dayGan}日
+      </div>
+
+      <div style={{
+        border: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.2))',
+        borderRadius: 'var(--dsw-radius-sm, 8px)',
+        overflow: 'hidden',
+      }}>
+        {[...result.lines].reverse().map((line, index) => (
+          <div
+            key={line.position}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              padding: '8px 12px',
+              borderTop: index === 0 ? 'none' : '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.12))',
+              // 动爻底色：用 warning 语义色做淡背景，主题切换时自动跟随
+              background: line.moving
+                ? 'color-mix(in srgb, var(--dsw-alias-warning, #d97706) 10%, transparent)'
+                : 'transparent',
+            }}
+          >
+            <span style={{ width: 34, fontSize: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>{yaoName(line)}</span>
+            <span style={{ width: 76, fontSize: 14, letterSpacing: 1 }}>{YAO_BAR[line.yinYang]}</span>
+            <span style={{ width: 40, fontSize: 12 }}>{line.liuQin}</span>
+            <span style={{ width: 62, fontSize: 12 }}>{line.ganZhi}{line.wuXing}</span>
+            <span style={{ width: 40, fontSize: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>{line.liuShen}</span>
+            <span style={{ width: 26, fontSize: 12, color: 'var(--dsw-alias-danger, #dc2626)' }}>{line.shiYing ?? ''}</span>
+            <span style={{ fontSize: 12, color: 'var(--dsw-alias-warning, #d97706)' }}>{line.moving ? '○ 动' : ''}</span>
+          </div>
+        ))}
+      </div>
+
+      <div style={{ marginTop: 12, fontSize: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+        {result.movingLines.length > 0 && result.changed !== undefined
+          ? `动爻：第 ${result.movingLines.join('、')} 爻 · 变卦：${result.changed.name} ${result.changed.symbol}（${result.changedPalace ?? '?'}宫）`
+          : '六爻皆静，无动爻'}
+      </div>
+      <div style={{ marginTop: 8, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+        六亲以本卦宫为准，变卦以其自身宫为准。断卦（用神、旺衰、应期）不做，只给盘面。
+      </div>
+    </div>
+  )
+}
+
+/** 六爻交互区：左侧摇卦/手输，右侧盘面。 */
+function LiuyaoPanel(): ReactElement {
+  const [result, setResult] = useState<LiuyaoResult | null>(null)
+  const [tossing, setTossing] = useState(false)
+  const [manual, setManual] = useState('')
+  const [hint, setHint] = useState('')
+
+  /**
+   * 摇卦：900ms 的延迟不是装饰——一是给"掷六次"一个可感知的节奏，
+   * 二是防止连点在同一帧内反复计算。
+   */
+  const startToss = (): void => {
+    if (tossing) return
+    setHint('')
+    setTossing(true)
+    window.setTimeout(() => {
+      setResult(buildLiuyao(undefined, dayGanOf()))
+      setTossing(false)
+    }, 900)
+  }
+
+  /**
+   * 手输六爻：接受六个 6/7/8/9，自初爻起。
+   *
+   * 允许两种形态，因为 6-9 都是单字符，连写不存在歧义：
+   *   · 连写：978678
+   *   · 分隔：9 7 8 6 7 8 / 9,7,8,6,7,8 / 9、7、8、6、7、8
+   * 先把分隔符全部去掉再校验六位，两种写法走同一条路径。
+   */
+  const castManual = (): void => {
+    const compact = manual.replace(/[\s,，、]+/g, '')
+    if (!/^[6-9]{6}$/.test(compact)) {
+      setHint('需要六个 6/7/8/9，可连写 978678，或空格分隔 9 7 8 6 7 8')
+      return
+    }
+    setHint('')
+    setResult(buildLiuyao([...compact].map(Number), dayGanOf()))
+  }
+
+  return (
+    <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+      {/* 左：操作区 */}
+      <div style={{
+        width: 244, flexShrink: 0, padding: '20px 18px', overflow: 'auto',
+        borderRight: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.2))',
+        display: 'flex', flexDirection: 'column', gap: 14,
+      }}>
+        <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
+          {[0, 1, 2].map(index => (
+            <div
+              key={index}
+              style={{
+                width: 42, height: 42, borderRadius: '50%',
+                border: '2px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                fontSize: 14, color: 'var(--dsw-alias-label-secondary, #6b7280)',
+                // 摇动时转半圈再回正：transition 比 keyframes 省事，效果足够
+                transform: tossing ? 'rotate(180deg)' : 'none',
+                transition: 'transform 0.45s ease',
+              }}
+            >吉</div>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={startToss}
+          disabled={tossing}
+          style={{
+            padding: '10px 0', fontSize: 13, fontWeight: 600,
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))',
+            background: tossing ? 'transparent' : 'var(--dsw-menu-surface-fill, rgba(128,128,128,0.08))',
+            color: 'var(--dsw-alias-label-primary, #1f2328)',
+            cursor: tossing ? 'default' : 'pointer',
+          }}
+        >{tossing ? '摇卦中…' : '摇卦'}</button>
+
+        <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)', textAlign: 'center' }}>
+          或按手中所摇结果输入（连写或空格分隔）
+        </div>
+
+        <input
+          value={manual}
+          onChange={event => { setManual(event.target.value) }}
+          placeholder="978678 或 9 7 8 6 7 8"
+          style={{
+            padding: '8px 10px', fontSize: 12, boxSizing: 'border-box', width: '100%',
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))',
+            background: 'transparent',
+            color: 'var(--dsw-alias-label-primary, #1f2328)',
+          }}
+        />
+        <button
+          type="button"
+          onClick={castManual}
+          style={{
+            padding: '7px 0', fontSize: 12,
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))',
+            background: 'transparent',
+            color: 'var(--dsw-alias-label-primary, #1f2328)',
+            cursor: 'pointer',
+          }}
+        >按此起卦</button>
+
+        {hint !== '' && (
+          <div style={{ fontSize: 11, color: 'var(--dsw-alias-danger, #dc2626)' }}>{hint}</div>
+        )}
+
+        <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+          起卦时刻决定日干，六神据此起。日辰按子时换日（23 点后算次日）。
+        </div>
+      </div>
+
+      {/* 右：盘面 */}
+      <div style={{ flex: 1, minWidth: 0, padding: '20px 24px', overflow: 'auto' }}>
+        {result === null
+          ? (
+            <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 32, opacity: 0.28 }}>☯</div>
+              <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+                点「摇卦」起一卦，或按手中所摇输入六爻
+              </div>
+            </div>
+          )
+          : <LiuyaoBoard result={result} />}
+      </div>
+    </div>
+  )
+}
+
+// ============ 梅花易数 ============
+
+/** 梅花盘面：本卦/互卦/变卦并列，附体用与起卦数。 */
+function MeihuaBoard({ result }: { result: MeihuaResult }): ReactElement {
+  const hexes = [
+    { label: '本卦', hex: result.original },
+    { label: '互卦', hex: result.mutual },
+    { label: '变卦', hex: result.changed },
+  ]
+  return (
+    <div>
+      <div style={{ display: 'flex', gap: 30, marginBottom: 20, flexWrap: 'wrap' }}>
+        {hexes.map(({ label, hex }) => (
+          <div key={label} style={{ textAlign: 'center', minWidth: 88 }}>
+            <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)', marginBottom: 6 }}>{label}</div>
+            <div style={{ fontSize: 30, lineHeight: 1.1 }}>{hex.symbol}</div>
+            <div style={{ fontSize: 13, marginTop: 8 }}>{hex.name}</div>
+            <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+              上{hex.upper} 下{hex.lower}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div style={{ fontSize: 12, lineHeight: 2, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+        <div>体卦：{result.ti}（{result.tiWuXing}）　用卦：{result.yong}（{result.yongWuXing}）</div>
+        <div>体用关系：{result.relation}　动爻：第 {result.movingLine} 爻</div>
+        <div>
+          起卦数：年 {result.numbers.year}　月 {result.numbers.month}　日 {result.numbers.day}　时 {result.numbers.hour}
+          　→ 上卦和 {result.numbers.upperSum}、总数 {result.numbers.totalSum}
+        </div>
+        <div>{result.solarText} · {result.lunarText} · {result.shiChen}</div>
+      </div>
+
+      <div style={{ marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+        体用只给五行关系，吉凶断语不做。
+      </div>
+    </div>
+  )
+}
+
+/** 梅花交互：默认按当前时刻起卦，也可指定日期时辰复盘。 */
+function MeihuaPanel(): ReactElement {
+  const [result, setResult] = useState<MeihuaResult | null>(null)
+  const [date, setDate] = useState('')
+  const [hour, setHour] = useState('')
+  const [hint, setHint] = useState('')
+
+  const cast = (): void => {
+    const day = date.trim()
+    const hourText = hour.trim()
+    const hourNum = hourText === '' ? undefined : Number(hourText)
+    if (hourNum !== undefined && (!Number.isInteger(hourNum) || hourNum < 0 || hourNum > 23)) {
+      setHint('时辰取 0–23 的整数，留空按当前时辰')
+      return
+    }
+    try {
+      setHint('')
+      setResult(buildMeihua(day === '' ? undefined : day, hourNum))
+    } catch (error) {
+      setHint(error instanceof Error ? error.message : '起卦失败')
+    }
+  }
+
+  const FIELD: CSSProperties = {
+    padding: '8px 10px', fontSize: 12, boxSizing: 'border-box', width: '100%',
+    borderRadius: 'var(--dsw-radius-sm, 8px)',
+    border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))',
+    background: 'transparent',
+    color: 'var(--dsw-alias-label-primary, #1f2328)',
+  }
+
+  return (
+    <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+      <div style={{
+        width: 244, flexShrink: 0, padding: '20px 18px', overflow: 'auto',
+        borderRight: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.2))',
+        display: 'flex', flexDirection: 'column', gap: 12,
+      }}>
+        <button
+          type="button"
+          onClick={cast}
+          style={{
+            padding: '10px 0', fontSize: 13, fontWeight: 600,
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))',
+            background: 'var(--dsw-menu-surface-fill, rgba(128,128,128,0.08))',
+            color: 'var(--dsw-alias-label-primary, #1f2328)',
+            cursor: 'pointer',
+          }}
+        >时间起卦</button>
+
+        <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)', textAlign: 'center' }}>
+          或在下方指定时刻
+        </div>
+        <input value={date} onChange={event => { setDate(event.target.value) }} placeholder="日期 2026-12-11" style={FIELD} />
+        <input value={hour} onChange={event => { setHour(event.target.value) }} placeholder="时辰 14（0–23）" style={FIELD} />
+
+        {hint !== '' && <div style={{ fontSize: 11, color: 'var(--dsw-alias-danger, #dc2626)' }}>{hint}</div>}
+
+        <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+          年支序数 + 农历月 + 农历日 起上卦，加时辰数起下卦，总数取动爻。
+        </div>
+      </div>
+
+      <div style={{ flex: 1, minWidth: 0, padding: '20px 24px', overflow: 'auto' }}>
+        {result === null
+          ? (
+            <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 32, opacity: 0.28 }}>☯</div>
+              <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+                点「时间起卦」，或指定日期时辰
+              </div>
+            </div>
+          )
+          : <MeihuaBoard result={result} />}
+      </div>
+    </div>
+  )
+}
+
+// ============ 观音灵签 ============
+
+/** 签文纸面：朱红标题、逐句签诗、分项断语。 */
+function LingqianBoard({ sign }: { sign: FortuneSign }): ReactElement {
+  return (
+    <div style={{
+      maxWidth: 480, padding: '24px 28px',
+      borderRadius: 'var(--dsw-radius-lg, 16px)',
+      border: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.24))',
+      background: 'color-mix(in srgb, var(--dsw-alias-warning, #b45309) 5%, transparent)',
+    }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 10 }}>
+        <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>第 {sign.number} 签</div>
+        {sign.level !== '' && (
+          <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--dsw-alias-danger, #b91c1c)' }}>{sign.level}</div>
+        )}
+      </div>
+
+      <div style={{ fontSize: 19, fontWeight: 600, marginBottom: 18 }}>{sign.title}</div>
+
+      <div style={{
+        borderTop: '1px dashed var(--dsw-alias-border-l, rgba(128,128,128,0.28))',
+        borderBottom: '1px dashed var(--dsw-alias-border-l, rgba(128,128,128,0.28))',
+        padding: '14px 0', marginBottom: 16,
+      }}>
+        {sign.poem.map((line, index) => (
+          <div key={index} style={{ fontSize: 15, lineHeight: 2.1, letterSpacing: 3 }}>{line}</div>
+        ))}
+      </div>
+
+      {sign.gloss !== '' && (
+        <div style={{ fontSize: 12, lineHeight: 1.9, marginBottom: 10 }}>{sign.gloss}</div>
+      )}
+      {sign.xiang !== '' && (
+        <div style={{ fontSize: 12, lineHeight: 1.9, marginBottom: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+          象曰：{sign.xiang}
+        </div>
+      )}
+
+      {sign.items.length > 0 && (
+        <div style={{ marginTop: 12, fontSize: 12, lineHeight: 2 }}>
+          {sign.items.map(item => (
+            <div key={item.key}>
+              <span style={{ color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>{item.key}：</span>
+              {item.value}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 灵签交互：输入所问之事，摇出一签。 */
+function LingqianPanel(): ReactElement {
+  const [sign, setSign] = useState<FortuneSign | null>(null)
+  const [question, setQuestion] = useState('')
+  const [drawing, setDrawing] = useState(false)
+
+  const draw = (): void => {
+    if (drawing) return
+    setDrawing(true)
+    // 与六爻同样的节奏：给"摇"一个可感知的停顿，同时防连点
+    window.setTimeout(() => {
+      // 签库来自打包的 JSON（与服务端 data/ 下同一份文件），算法来自 fortune-core
+      const picked = pickSign(
+        signData as unknown as SignRecord[],
+        question.trim() === '' ? undefined : question.trim(),
+        undefined,
+      )
+      setSign(picked.sign)
+      setDrawing(false)
+    }, 900)
+  }
+
+  return (
+    <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+      <div style={{
+        width: 244, flexShrink: 0, padding: '20px 18px', overflow: 'auto',
+        borderRight: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.2))',
+        display: 'flex', flexDirection: 'column', gap: 12,
+      }}>
+        <div style={{ display: 'flex', justifyContent: 'center' }}>
+          <div style={{
+            width: 58, height: 78,
+            border: '2px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))',
+            borderRadius: 4,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            fontSize: 20, color: 'var(--dsw-alias-label-secondary, #6b7280)',
+            transform: drawing ? 'rotate(-12deg)' : 'rotate(-4deg)',
+            transition: 'transform 0.45s ease',
+          }}>签</div>
+        </div>
+
+        <button
+          type="button"
+          onClick={draw}
+          disabled={drawing}
+          style={{
+            padding: '10px 0', fontSize: 13, fontWeight: 600,
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))',
+            background: drawing ? 'transparent' : 'var(--dsw-menu-surface-fill, rgba(128,128,128,0.08))',
+            color: 'var(--dsw-alias-label-primary, #1f2328)',
+            cursor: drawing ? 'default' : 'pointer',
+          }}
+        >{drawing ? '摇签中…' : '摇签'}</button>
+
+        <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)', textAlign: 'center' }}>
+          所问之事（可不填）
+        </div>
+        <input
+          value={question}
+          onChange={event => { setQuestion(event.target.value) }}
+          placeholder="如：这次面试"
+          style={{
+            padding: '8px 10px', fontSize: 12, boxSizing: 'border-box', width: '100%',
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))',
+            background: 'transparent',
+            color: 'var(--dsw-alias-label-primary, #1f2328)',
+          }}
+        />
+
+        <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+          一百签离线内置，抽签不联网。灵签供娱乐，不构成决策依据。
+        </div>
+      </div>
+
+      <div style={{ flex: 1, minWidth: 0, padding: '20px 24px', overflow: 'auto' }}>
+        {sign === null
+          ? (
+            <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 32, opacity: 0.28 }}>🎋</div>
+              <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+                点「摇签」求一支
+              </div>
+            </div>
+          )
+          : <LingqianBoard sign={sign} />}
+      </div>
+    </div>
+  )
+}
+
+/** 占卜视图根组件：方法切换 + 各方法的交互面板。 */
+function DivinationView(): ReactElement {
+  const [method, setMethod] = useState<DivinationMethod>('liuyao')
+
+  return (
+    <div style={{
+      boxSizing: 'border-box', width: '100%', height: '100%',
+      display: 'flex', flexDirection: 'column', overflow: 'hidden',
+      color: 'var(--dsw-alias-label-primary, #1f2328)',
+      fontFamily: 'inherit',
+    }}>
+      {/* 方法切换 */}
+      <div style={{
+        display: 'flex', gap: 4, padding: '10px 20px', flexShrink: 0,
+        borderBottom: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.2))',
+      }}>
+        {DIVINATION_METHODS.map(item => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => { if (item.ready) setMethod(item.id) }}
+            style={{
+              padding: '5px 12px', fontSize: 12,
+              borderRadius: 'var(--dsw-radius-sm, 8px)',
+              border: '1px solid ' + (method === item.id
+                ? 'var(--dsw-alias-brand-primary, #4f6ef7)'
+                : 'transparent'),
+              background: method === item.id
+                ? 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 12%, transparent)'
+                : 'transparent',
+              color: item.ready
+                ? 'var(--dsw-alias-label-primary, #1f2328)'
+                : 'var(--dsw-alias-label-tertiary, #9ca3af)',
+              cursor: item.ready ? 'pointer' : 'not-allowed',
+            }}
+          >{item.label}{item.ready ? '' : ' · 待'}</button>
+        ))}
+      </div>
+
+      {/* 主体：按方法渲染对应面板 */}
+      {method === 'liuyao' && <LiuyaoPanel />}
+      {method === 'meihua' && <MeihuaPanel />}
+      {method === 'lingqian' && <LingqianPanel />}
+      {(method === 'xiaoliuren' || method === 'ziwei') && (
+        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+            该功能尚未接入面板，可先用对话或斜杠命令
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 // —— 客户端入口 ——
 
 let applied = false
@@ -1116,6 +1674,15 @@ export function apply(ctx: ClientCtx): void {
   })
   ctx.slots.inject('conversation.session.header.actions', () => {
     ctx.slots.register({ name: 'conversation.session.header.actions', id: HEADER_ACTION_ID, order: 45 }, HeaderAction)
+  })
+  // 最小验证：注册占卜视图（标签页形式，占满内容区）。验证通过后再填内容。
+  ctx.slots.inject('conversation.view', () => {
+    ctx.slots.register({
+      name: 'conversation.view',
+      id: 'almanac-divination',
+      order: 50,
+      label: () => '占卜',
+    }, DivinationView)
   })
   // 跨天检测：60s 轮询一次日期串，变了就重算当日黄历并广播。
   // interval / 观察器同样防跨实例重入（apply 被宿主重复调用时不叠加）。
