@@ -31,7 +31,9 @@
 import { useSyncExternalStore, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactElement, ReactNode, PointerEvent as ReactPointerEvent } from 'react'
 import { createRoot } from 'react-dom'
-import { buildAlmanac, daysBetween, ZODIAC_LIST, dayGanOf, DISCLAIMER } from './lunar-core.js'
+import { buildAlmanac, daysBetween, ZODIAC_LIST, dayGanOf, DISCLAIMER, resolveSolar } from './lunar-core.js'
+import { hourBranchOrdinal } from './ganzhi-utils.js'
+import { buildZiwei } from './ziwei.js'
 import { buildLiuyao } from './liuyao.js'
 import { buildMeihua } from './meihua.js'
 import { buildXiaoLiuRen } from './xiao-liu-ren.js'
@@ -47,7 +49,7 @@ import type { CheckInState } from './checkin-core.js'
 import { dailyQuote } from './quotes.js'
 import { digestOf } from './render.js'
 import { announcedYears } from './festival-data.js'
-import type { AlmanacDay, FortuneSign, LiuyaoLine, LiuyaoResult, MeihuaResult, XiaoLiuRenResult } from './types.js'
+import type { AlmanacDay, FortuneSign, LiuyaoLine, LiuyaoResult, MeihuaResult, XiaoLiuRenResult, ZiweiChart, ZiweiPalace } from './types.js'
 
 // @types/react-dom 只在 'react-dom/client' 子路径声明 createRoot，而平台模块表
 // 只提供 'react-dom' 主入口（运行时主入口确实导出 createRoot）。声明合并让主
@@ -1135,7 +1137,7 @@ const DIVINATION_METHODS: readonly { id: DivinationMethod; label: string; ready:
   { id: 'meihua', label: '梅花', ready: true },
   { id: 'lingqian', label: '灵签', ready: true },
   { id: 'xiaoliuren', label: '小六壬', ready: true },
-  { id: 'ziwei', label: '紫微', ready: false },
+  { id: 'ziwei', label: '紫微', ready: true },
 ]
 
 /** 爻的画法：阳爻一条实线，阴爻中间断开。 */
@@ -1751,6 +1753,220 @@ function XiaoLiuRenPanel(): ReactElement {
   )
 }
 
+// ============ 紫微斗数 ============
+
+/**
+ * 公历生辰 → 紫微盘。
+ *
+ * 注意口径：紫微以**农历年干支**起（正月初一换年），与八字的立春换年不同，
+ * 所以这里重新取 lunar 的年干支，不能复用八字排出的四柱。
+ * 闰月用 lunar.getMonth() 的负值判断（lunar-javascript 用负数表示闰月）。
+ */
+function ziweiFromSolar(date: string, hour: number): ZiweiChart {
+  const lunar = resolveSolar(date, 'date').getLunar()
+  const rawMonth = lunar.getMonth() as number
+  return buildZiwei({
+    yearGanZhi: lunar.getYearInGanZhi() as string,
+    lunarMonth: Math.abs(rawMonth),
+    lunarDay: lunar.getDay() as number,
+    hourOrdinal: hourBranchOrdinal(hour),
+    isLeapMonth: rawMonth < 0,
+  })
+}
+
+/**
+ * 十二宫在地支上的固定位置（传统盘式）。
+ *
+ * 上排 巳午未申、下排 寅丑子亥，左右两侧是辰酉与卯戌——宫名随命宫变化，
+ * 但地支位置永远不变，所以按地支定位而不是按数组顺序铺。
+ */
+const ZIWEI_POS: Readonly<Record<string, readonly [number, number]>> = {
+  巳: [1, 1], 午: [1, 2], 未: [1, 3], 申: [1, 4],
+  辰: [2, 1], 酉: [2, 4],
+  卯: [3, 1], 戌: [3, 4],
+  寅: [4, 1], 丑: [4, 2], 子: [4, 3], 亥: [4, 4],
+}
+
+/** 四化配色：禄绿、权蓝、科青、忌红。 */
+const HUA_COLOR: Readonly<Record<string, string>> = {
+  禄: 'var(--dsw-alias-success, #16a34a)',
+  权: 'var(--dsw-alias-brand-primary, #4f6ef7)',
+  科: '#0d9488',
+  忌: 'var(--dsw-alias-danger, #dc2626)',
+}
+
+/** 单宫格：地支 + 宫名 + 星曜（主星大、辅星小，四化带色角标）。 */
+function ZiweiCell({ palace }: { palace: ZiweiPalace }): ReactElement {
+  const isMing = palace.name === '命宫'
+  return (
+    <div style={{
+      padding: '7px 8px', minHeight: 96, height: '100%', boxSizing: 'border-box', overflow: 'hidden',
+      borderRight: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.22))',
+      borderBottom: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.22))',
+      background: isMing
+        ? 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 8%, transparent)'
+        : 'transparent',
+    }}>
+      <div style={{ fontSize: 11, marginBottom: 4, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+        {palace.branch} · {palace.name}
+      </div>
+      {palace.stars.map(star => (
+        <div
+          key={star.name}
+          style={{
+            fontSize: star.type === '主星' ? 13 : 11,
+            lineHeight: 1.5,
+            fontWeight: star.type === '主星' ? 600 : 400,
+            color: star.type === '主星'
+              ? 'var(--dsw-alias-label-primary, #1f2328)'
+              : 'var(--dsw-alias-label-secondary, #6b7280)',
+          }}
+        >
+          {star.name}
+          {star.hua !== undefined && (
+            <span style={{ fontSize: 10, marginLeft: 2, color: HUA_COLOR[star.hua] ?? 'inherit' }}>{star.hua}</span>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** 紫微盘面：4×4 宫格，中宫放五行局与命身主。 */
+function ZiweiBoard({ chart }: { chart: ZiweiChart }): ReactElement {
+  return (
+    <div>
+      <div style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+        gridTemplateRows: 'repeat(4, minmax(96px, auto))',
+        maxWidth: 800,
+        borderTop: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.22))',
+        borderLeft: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.22))',
+        borderRadius: 'var(--dsw-radius-sm, 8px)',
+        overflow: 'hidden',
+      }}>
+        {chart.palaces.map((palace, index) => {
+          const pos = ZIWEI_POS[palace.branch]
+          if (pos === undefined) return null
+          return (
+            <div key={`${palace.branch}-${String(index)}`} style={{ gridRow: pos[0], gridColumn: pos[1], minWidth: 0 }}>
+              <ZiweiCell palace={palace} />
+            </div>
+          )
+        })}
+
+        {/* 中宫：跨 2×2，放全局信息 */}
+        <div style={{
+          gridRow: '2 / 4', gridColumn: '2 / 4',
+          padding: '14px 16px', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 6,
+          borderRight: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.22))',
+          borderBottom: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.22))',
+        }}>
+          <div style={{ fontSize: 15, fontWeight: 600 }}>紫微斗数</div>
+          <div style={{ fontSize: 12, lineHeight: 1.9, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+            <div>五行局：{chart.wuXingJu}</div>
+            <div>命宫：{chart.mingGong}（{chart.mingGanZhi}）　身宫：{chart.shenGong}</div>
+            <div>命主：{chart.mingZhu}　身主：{chart.shenZhu}</div>
+          </div>
+        </div>
+      </div>
+
+      <div style={{ marginTop: 10, fontSize: 11, lineHeight: 1.7, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+        只排命身宫、五行局、十二宫、主星与四化。没有庙旺利陷、大限流年、格局。禄绿 权蓝 科青 忌红。
+      </div>
+    </div>
+  )
+}
+
+/** 紫微交互：输入公历生辰（日期 + 时辰）。 */
+function ZiweiPanel(): ReactElement {
+  const [chart, setChart] = useState<ZiweiChart | null>(null)
+  const [date, setDate] = useState('')
+  const [hour, setHour] = useState('')
+  const [hint, setHint] = useState('')
+
+  const cast = (): void => {
+    const day = date.trim()
+    if (day === '') {
+      setHint('紫微需要出生日期，格式 1998-08-23')
+      return
+    }
+    const hourText = hour.trim()
+    if (hourText === '') {
+      setHint('紫微需要出生时辰（0–23），时辰不同命宫位置会变')
+      return
+    }
+    const hourNum = Number(hourText)
+    if (!Number.isInteger(hourNum) || hourNum < 0 || hourNum > 23) {
+      setHint('时辰取 0–23 的整数')
+      return
+    }
+    try {
+      setHint('')
+      setChart(ziweiFromSolar(day, hourNum))
+    } catch (error) {
+      setHint(error instanceof Error ? error.message : '排盘失败')
+    }
+  }
+
+  const FIELD: CSSProperties = {
+    padding: '8px 10px', fontSize: 12, boxSizing: 'border-box', width: '100%',
+    borderRadius: 'var(--dsw-radius-sm, 8px)',
+    border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))',
+    background: 'transparent',
+    color: 'var(--dsw-alias-label-primary, #1f2328)',
+  }
+
+  return (
+    <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+      <div style={{
+        width: 244, flexShrink: 0, padding: '20px 18px', overflow: 'auto',
+        borderRight: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.2))',
+        display: 'flex', flexDirection: 'column', gap: 12,
+      }}>
+        <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+          出生信息（公历）
+        </div>
+        <input value={date} onChange={event => { setDate(event.target.value) }} placeholder="1998-08-23" style={FIELD} />
+        <input value={hour} onChange={event => { setHour(event.target.value) }} placeholder="出生时辰 14（0–23）" style={FIELD} />
+
+        <button
+          type="button"
+          onClick={cast}
+          style={{
+            padding: '10px 0', fontSize: 13, fontWeight: 600,
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))',
+            background: 'var(--dsw-menu-surface-fill, rgba(128,128,128,0.08))',
+            color: 'var(--dsw-alias-label-primary, #1f2328)',
+            cursor: 'pointer',
+          }}
+        >排盘</button>
+
+        {hint !== '' && <div style={{ fontSize: 11, color: 'var(--dsw-alias-danger, #dc2626)' }}>{hint}</div>}
+
+        <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+          输入公历日期即可，内部按农历年干支起盘。出生时辰决定命宫与身宫，无法留空。
+        </div>
+      </div>
+
+      <div style={{ flex: 1, minWidth: 0, padding: '20px 24px', overflow: 'auto' }}>
+        {chart === null
+          ? (
+            <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 32, opacity: 0.28 }}>✦</div>
+              <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+                填入出生日期与时辰后排盘
+              </div>
+            </div>
+          )
+          : <ZiweiBoard chart={chart} />}
+      </div>
+    </div>
+  )
+}
+
 /** 占卜视图根组件：方法切换 + 各方法的交互面板。 */
 function DivinationView(): ReactElement {
   const [method, setMethod] = useState<DivinationMethod>('liuyao')
@@ -1795,13 +2011,7 @@ function DivinationView(): ReactElement {
       {method === 'meihua' && <MeihuaPanel />}
       {method === 'lingqian' && <LingqianPanel />}
       {method === 'xiaoliuren' && <XiaoLiuRenPanel />}
-      {method === 'ziwei' && (
-        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
-            该功能尚未接入面板，可先用对话或斜杠命令
-          </div>
-        </div>
-      )}
+      {method === 'ziwei' && <ZiweiPanel />}
     </div>
   )
 }
