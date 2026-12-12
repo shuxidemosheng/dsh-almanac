@@ -112,6 +112,15 @@ export interface BaziInput {
     /** 子时流派：1 = 23:00 起算次日日柱；2 = 晚子时日柱仍算当天（库默认）。 */
     sect?: 1 | 2;
     /**
+     * 当地经度（东经正、西经负），0.11.0 起支持真太阳时。
+     * 给定时按「每偏离东经 120° 一度差 4 分钟」修正时辰；不给则按钟表时间。
+     */
+    longitude?: number;
+    /** 夏令时：默认 auto（1986–1991 年夏季自动回拨 60 分钟）；off 表示用户已自行换算过。 */
+    dst?: 'auto' | 'off';
+    /** 是否在经度校正之上再叠加均时差（默认 false，与主流排盘口径一致）。 */
+    equationOfTime?: boolean;
+    /**
      * 附加流年（0.6.0）：需要 gender（流年挂在起运后的大运段上，没有大运就没有流年）。
      * 只输出客观干支/年龄/所属大运，不做吉凶判断。
      */
@@ -136,6 +145,24 @@ export interface BaziInput {
 }
 /** 排八字。历法/日期/时辰校验失败抛友好错误；性别给定时附起运与大运。 */
 export declare function buildBazi(input: BaziInput): import('./types.js').BaziChart;
+/**
+ * 紫微排盘（0.11.0）：按「公历日期 + 钟表时刻」起盘，内部先做真太阳时/夏令时校正。
+ *
+ * 为什么不复用 buildBazi 的 ziwei 分支：面板只要紫微盘，走八字整条链路要顺带算大运、
+ * 五行统计、藏干等一堆用不上的东西。这里直接取校正后的农历年月日调 buildZiwei。
+ *
+ * 关键：`hourOrdinal` 必须用**校正后**的小时——真太阳时把 13:05 拉到 12:55 时，
+ * 命宫会跟着变，这正是校正的意义所在。
+ */
+export declare function buildZiweiAtClock(input: {
+    year: number;
+    month: number;
+    day: number;
+    hour: number;
+    minute?: number;
+    longitude?: number;
+    dst?: 'auto' | 'off';
+}): import('./types.js').ZiweiChart;
 /** 生肖的合法取值（fortune_draw 的 zodiac 参数用）。 */
 export declare const ZODIAC_LIST: readonly string[];
 /** 从 "子鼠" 式对照取生肖名。 */

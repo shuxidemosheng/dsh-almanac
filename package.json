@@ -22,7 +22,7 @@
     "type": "git",
     "url": "git+https://github.com/shuxidemosheng/dsh-almanac.git"
   },
-  "version": "0.10.0",
+  "version": "0.11.0",
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",
@@ -61,7 +61,7 @@
   },
   "engines": {
     "node": ">=24",
-    "dsh": ">=0.2.0-rc.2 <0.3.0"
+    "dsh": ">=0.2.0-rc.2"
   },
   "dsh": {
     "manifestVersion": 1,
@@ -77,14 +77,14 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && esbuild src/index.ts --bundle --format=esm --platform=node --target=node24 --outfile=lib/index.js --legal-comments=none --packages=external && esbuild src/skill-entry.ts --bundle --format=esm --platform=node --target=node24 --outfile=lib/skill-entry.js --legal-comments=none --packages=external && esbuild src/client.tsx --bundle --minify-syntax --minify-whitespace --format=cjs --platform=browser --target=chrome120 --outfile=lib/client.js --external:react --external:react/jsx-runtime --external:react-dom --legal-comments=none --banner:js=\"window.__ModuleLoader__.load({ id: \\\"dsh-almanac\\\", factory: (require) => { var module = { exports: {} }; var exports = module.exports;\" --footer:js=\"return module.exports; } });\"",
+    "build": "tsc -p tsconfig.json && esbuild src/index.ts --bundle --format=esm --platform=node --target=node24 --outfile=lib/index.js --legal-comments=none --packages=external && esbuild src/skill-entry.ts --bundle --format=esm --platform=node --target=node24 --outfile=lib/skill-entry.js --legal-comments=none --packages=external && esbuild src/client.tsx --bundle --minify-syntax --minify-whitespace --format=cjs --platform=browser --target=chrome120 --outfile=lib/client.js --external:react --external:react/jsx-runtime --external:react-dom --external:react-dom/client --legal-comments=none --banner:js=\"window.__ModuleLoader__.load({ id: \\\"dsh-almanac\\\", factory: (require) => { var module = { exports: {} }; var exports = module.exports;\" --footer:js=\"return module.exports; } });\"",
     "test": "npm run build && node --test tests/almanac.test.mjs",
     "prepublishOnly": "npm run build"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.4",
-    "@deepseek-ai/dsh-skill": ">=0.2.0-rc.2 <0.3.0",
-    "@deepseek-ai/dsh-tools": ">=0.2.0-rc.2 <0.3.0"
+    "@deepseek-ai/dsh-skill": ">=0.2.0-rc.2",
+    "@deepseek-ai/dsh-tools": ">=0.2.0-rc.2"
   },
   "dependencies": {
     "lunar-javascript": "^1.7.8"

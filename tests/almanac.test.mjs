@@ -976,3 +976,41 @@ test('紫微：火铃空劫天马与命主身主（戊寅年七月初二未时�
   assert.equal(ziwei.mingZhu, '巨门')
   assert.equal(ziwei.shenZhu, '天梁')
 })
+
+// —— 0.11.0：真太阳时与夏令时 ——
+
+test('真太阳时：夏令时期间回拨 60 分钟，时柱随之退一位', () => {
+  // 1988-07-01 11:30 钟表时间处于夏令时，回拨后 10:30 → 巳时
+  const on = buildBazi({ year: 1988, month: 7, day: 1, hour: 11, minute: 30, longitude: 120 })
+  assert.equal(on.pillars.time, '乙巳')
+  assert.ok((on.notes ?? []).some(line => line.includes('夏令时')))
+  // 显式关掉夏令时处理，仍按 11:30 排 → 午时
+  const off = buildBazi({ year: 1988, month: 7, day: 1, hour: 11, minute: 30, longitude: 120, dst: 'off' })
+  assert.equal(off.pillars.time, '丙午')
+})
+
+test('真太阳时：非夏令时年份同参数不触发回拨', () => {
+  const chart = buildBazi({ year: 1992, month: 7, day: 1, hour: 11, minute: 30, longitude: 120 })
+  assert.equal(chart.pillars.time, '戊午')
+})
+
+test('真太阳时：经度校正把午时退回巳时（乌鲁木齐 87.6°）', () => {
+  const plain = buildBazi({ year: 2026, month: 6, day: 15, hour: 12, minute: 0 })
+  const corrected = buildBazi({ year: 2026, month: 6, day: 15, hour: 12, minute: 0, longitude: 87.6 })
+  assert.equal(plain.pillars.time, '壬午')
+  assert.equal(corrected.pillars.time, '辛巳')
+})
+
+test('真太阳时：校正跨日时日期与日柱一起退一天', () => {
+  // 2026-06-15 00:30 在乌鲁木齐，回拨约 130 分钟后落到 14 日 22:20
+  const chart = buildBazi({ year: 2026, month: 6, day: 15, hour: 0, minute: 30, longitude: 87.6 })
+  assert.equal(chart.pillars.day, '己未')
+  assert.ok((chart.notes ?? []).some(line => line.includes('校正后日期变为 2026-06-14')))
+})
+
+test('真太阳时：经度越界报错', () => {
+  assert.throws(
+    () => buildBazi({ year: 2026, month: 6, day: 15, hour: 12, longitude: 200 }),
+    /longitude must be between/,
+  )
+})

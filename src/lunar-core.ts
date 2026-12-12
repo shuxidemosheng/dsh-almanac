@@ -14,6 +14,7 @@ import { buildBoneWeight } from './bone-weight.js'
 import { compareCompatibility } from './compatibility.js'
 import { buildZiwei } from './ziwei.js'
 import { hourBranchOrdinal } from './ganzhi-utils.js'
+import { adjustToStandardTime } from './solar-time.js'
 // CJS default interop：取整体对象再解构（不依赖 Node 对 CJS 的具名导出探测）。
 const { Solar, Lunar } = lunarPkg as { Solar: any; Lunar: any }
 
@@ -689,6 +690,15 @@ export interface BaziInput {
   /** 子时流派：1 = 23:00 起算次日日柱；2 = 晚子时日柱仍算当天（库默认）。 */
   sect?: 1 | 2
   /**
+   * 当地经度（东经正、西经负），0.11.0 起支持真太阳时。
+   * 给定时按「每偏离东经 120° 一度差 4 分钟」修正时辰；不给则按钟表时间。
+   */
+  longitude?: number
+  /** 夏令时：默认 auto（1986–1991 年夏季自动回拨 60 分钟）；off 表示用户已自行换算过。 */
+  dst?: 'auto' | 'off'
+  /** 是否在经度校正之上再叠加均时差（默认 false，与主流排盘口径一致）。 */
+  equationOfTime?: boolean
+  /**
    * 附加流年（0.6.0）：需要 gender（流年挂在起运后的大运段上，没有大运就没有流年）。
    * 只输出客观干支/年龄/所属大运，不做吉凶判断。
    */
@@ -776,16 +786,42 @@ export function buildBazi(input: BaziInput): import('./types.js').BaziChart {
 
   let lunar: any
   let solar: any
+  // —— 真太阳时 / 夏令时校正（0.11.0） ——
+  //
+  // 顺序很关键：校正必须在构造 Solar **之前**完成，因为它会改时、分，甚至跨日；
+  // 跨日会连带改变日柱与农历日期，所以不能等排完四柱再补。
+  //
+  // 农历输入先折算成公历，再与公历输入走同一条校正路径，避免两套分支各写一遍。
+  let baseSolar: { year: number; month: number; day: number } | undefined
+  let adjustment: import('./solar-time.js').SolarTimeResult | undefined
   try {
+    let baseYear = input.year
+    let baseMonth = input.month
+    let baseDay = input.day
     if (calendar === 'lunar') {
-      lunar = Lunar.fromYmdHms(input.year, input.month, input.day, h, minute, 0)
-      solar = lunar.getSolar()
+      const solarProbe = Lunar.fromYmdHms(input.year, input.month, input.day, h, minute, 0).getSolar()
+      baseYear = solarProbe.getYear() as number
+      baseMonth = solarProbe.getMonth() as number
+      baseDay = solarProbe.getDay() as number
     } else {
       // 公历输入先过真实存在性校验（2 月 30 日这类日期会被库静默接受）。
       createSolar(input.year, input.month, input.day, 'birth date')
-      solar = Solar.fromYmdHms(input.year, input.month, input.day, h, minute, 0)
-      lunar = solar.getLunar()
     }
+    baseSolar = { year: baseYear, month: baseMonth, day: baseDay }
+
+    adjustment = adjustToStandardTime({
+      year: baseYear,
+      month: baseMonth,
+      day: baseDay,
+      hour: h,
+      minute,
+      ...(input.longitude === undefined ? {} : { longitude: input.longitude }),
+      ...(input.dst === undefined ? {} : { dst: input.dst }),
+      ...(input.equationOfTime === undefined ? {} : { equationOfTime: input.equationOfTime }),
+    })
+
+    solar = Solar.fromYmdHms(adjustment.year, adjustment.month, adjustment.day, adjustment.hour, adjustment.minute, 0)
+    lunar = solar.getLunar()
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
     throw new Error(`invalid birth ${calendar === 'lunar' ? 'lunar' : 'gregorian'} date ${input.year}-${input.month}-${input.day}: ${detail}`)
@@ -822,6 +858,19 @@ export function buildBazi(input: BaziInput): import('./types.js').BaziChart {
   }
 
   const notes: string[] = []
+  // 真太阳时 / 夏令时校正的说明（0.11.0）：只在真的动了时刻时才写，避免默认路径也刷提示。
+  if (adjustment !== undefined && adjustment.deltaMinutes !== 0) {
+    notes.push(...adjustment.notes)
+    if (
+      baseSolar !== undefined
+      && (adjustment.year !== baseSolar.year || adjustment.month !== baseSolar.month || adjustment.day !== baseSolar.day)
+    ) {
+      const pad = (value: number): string => String(value).padStart(2, '0')
+      notes.push(
+        `校正后日期变为 ${adjustment.year}-${pad(adjustment.month)}-${pad(adjustment.day)}，日柱与农历日期均以校正后为准`,
+      )
+    }
+  }
   if (!timeKnown) {
     notes.push('Birth hour not provided: the hour pillar was computed with a 午时 (12:00) placeholder and is NOT reliable. Ask the user for the birth time and call again.')
   }
@@ -948,6 +997,46 @@ export function buildBazi(input: BaziInput): import('./types.js').BaziChart {
 
   if (notes.length > 0) result.notes = notes
   return result
+}
+
+/**
+ * 紫微排盘（0.11.0）：按「公历日期 + 钟表时刻」起盘，内部先做真太阳时/夏令时校正。
+ *
+ * 为什么不复用 buildBazi 的 ziwei 分支：面板只要紫微盘，走八字整条链路要顺带算大运、
+ * 五行统计、藏干等一堆用不上的东西。这里直接取校正后的农历年月日调 buildZiwei。
+ *
+ * 关键：`hourOrdinal` 必须用**校正后**的小时——真太阳时把 13:05 拉到 12:55 时，
+ * 命宫会跟着变，这正是校正的意义所在。
+ */
+export function buildZiweiAtClock(input: {
+  year: number
+  month: number
+  day: number
+  hour: number
+  minute?: number
+  longitude?: number
+  dst?: 'auto' | 'off'
+}): import('./types.js').ZiweiChart {
+  const adjusted = adjustToStandardTime({
+    year: input.year,
+    month: input.month,
+    day: input.day,
+    hour: input.hour,
+    minute: input.minute ?? 0,
+    ...(input.longitude === undefined ? {} : { longitude: input.longitude }),
+    ...(input.dst === undefined ? {} : { dst: input.dst }),
+  })
+  const solar = Solar.fromYmdHms(adjusted.year, adjusted.month, adjusted.day, adjusted.hour, adjusted.minute, 0)
+  const lunar = solar.getLunar()
+  const rawMonth = lunar.getMonth() as number
+  return buildZiwei({
+    // 紫微以正月初一换年，不能复用八字的立春口径
+    yearGanZhi: lunar.getYearInGanZhi() as string,
+    lunarMonth: Math.abs(rawMonth),
+    lunarDay: lunar.getDay() as number,
+    hourOrdinal: hourBranchOrdinal(adjusted.hour),
+    isLeapMonth: rawMonth < 0,
+  })
 }
 
 /** 生肖的合法取值（fortune_draw 的 zodiac 参数用）。 */

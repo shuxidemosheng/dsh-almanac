@@ -27,13 +27,6 @@
  *
  * @module dsh-almanac/client
  */
-import type { ReactNode } from 'react';
-declare module 'react-dom' {
-    function createRoot(container: Element | DocumentFragment): {
-        render(node: ReactNode): void;
-        unmount(): void;
-    };
-}
 interface ClientCtx {
     slots: {
         inject(slot: string, register: () => void): void;

@@ -30,10 +30,8 @@
 
 import { useSyncExternalStore, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactElement, ReactNode, PointerEvent as ReactPointerEvent } from 'react'
-import { createRoot } from 'react-dom'
-import { buildAlmanac, daysBetween, ZODIAC_LIST, dayGanOf, DISCLAIMER, resolveSolar } from './lunar-core.js'
-import { hourBranchOrdinal } from './ganzhi-utils.js'
-import { buildZiwei } from './ziwei.js'
+import { createRoot } from 'react-dom/client'
+import { buildAlmanac, daysBetween, ZODIAC_LIST, dayGanOf, DISCLAIMER, buildZiweiAtClock } from './lunar-core.js'
 import { buildLiuyao } from './liuyao.js'
 import { buildMeihua } from './meihua.js'
 import { buildXiaoLiuRen } from './xiao-liu-ren.js'
@@ -51,15 +49,11 @@ import { digestOf } from './render.js'
 import { announcedYears } from './festival-data.js'
 import type { AlmanacDay, FortuneSign, LiuyaoLine, LiuyaoResult, MeihuaResult, XiaoLiuRenResult, ZiweiChart, ZiweiPalace } from './types.js'
 
-// @types/react-dom 只在 'react-dom/client' 子路径声明 createRoot，而平台模块表
-// 只提供 'react-dom' 主入口（运行时主入口确实导出 createRoot）。声明合并让主
-// 入口导入通过类型检查；运行时代码不变。
-declare module 'react-dom' {
-  export function createRoot(container: Element | DocumentFragment): {
-    render(node: ReactNode): void
-    unmount(): void
-  }
-}
+// 注：createRoot 必须从 'react-dom/client' 引入。
+// 宿主 0.2.2 起升到 React 19，`react-dom` 主入口已不再导出 createRoot
+// （旧代码在 React 18 下靠声明合并绕过了类型检查，运行时被主入口"碰巧"支持；
+// 升到 19 后直接抛 TypeError，导致整个客户端入口激活失败）。
+// 宿主模块表同时提供了 "react-dom/client" 映射（client.react-dom-client.js）。
 
 // —— 客户端 ctx 的最小本地类型 ——
 interface ClientCtx {
@@ -405,12 +399,12 @@ function paletteFor(dark: boolean): Palette {
   return dark
     ? {
         yi: 'var(--dsw-alias-success, #8fbf8f)',
-        ji: 'var(--dsw-alias-danger, #df8f8f)',
+        ji: 'var(--dsw-alias-label-error, #df8f8f)',
         seal: '#e06550',
         revealBg: 'rgba(255, 255, 255, 0.04)',
         revealBorder: 'rgba(255, 255, 255, 0.08)',
         ink: 'var(--dsw-alias-label-secondary, #9a9a92)',
-        gold: 'var(--dsw-alias-warning, #d9b96c)',
+        gold: 'var(--dsw-alias-state-warn-label, #d9b96c)',
       }
     : {
         yi: '#2e7d32',
@@ -1167,7 +1161,7 @@ function LiuyaoBoard({ result }: { result: LiuyaoResult }): ReactElement {
       </div>
 
       <div style={{
-        border: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.2))',
+        border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
         borderRadius: 'var(--dsw-radius-sm, 8px)',
         overflow: 'hidden',
       }}>
@@ -1179,10 +1173,10 @@ function LiuyaoBoard({ result }: { result: LiuyaoResult }): ReactElement {
               alignItems: 'center',
               gap: 10,
               padding: '8px 12px',
-              borderTop: index === 0 ? 'none' : '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.12))',
+              borderTop: index === 0 ? 'none' : '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.12))',
               // 动爻底色：用 warning 语义色做淡背景，主题切换时自动跟随
               background: line.moving
-                ? 'color-mix(in srgb, var(--dsw-alias-warning, #d97706) 10%, transparent)'
+                ? 'color-mix(in srgb, var(--dsw-alias-state-warn-label, #d97706) 10%, transparent)'
                 : 'transparent',
             }}
           >
@@ -1191,8 +1185,8 @@ function LiuyaoBoard({ result }: { result: LiuyaoResult }): ReactElement {
             <span style={{ width: 40, fontSize: 12 }}>{line.liuQin}</span>
             <span style={{ width: 62, fontSize: 12 }}>{line.ganZhi}{line.wuXing}</span>
             <span style={{ width: 40, fontSize: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>{line.liuShen}</span>
-            <span style={{ width: 26, fontSize: 12, color: 'var(--dsw-alias-danger, #dc2626)' }}>{line.shiYing ?? ''}</span>
-            <span style={{ fontSize: 12, color: 'var(--dsw-alias-warning, #d97706)' }}>{line.moving ? '○ 动' : ''}</span>
+            <span style={{ width: 26, fontSize: 12, color: 'var(--dsw-alias-label-error, #dc2626)' }}>{line.shiYing ?? ''}</span>
+            <span style={{ fontSize: 12, color: 'var(--dsw-alias-state-warn-label, #d97706)' }}>{line.moving ? '○ 动' : ''}</span>
           </div>
         ))}
       </div>
@@ -1253,7 +1247,7 @@ function LiuyaoPanel(): ReactElement {
       {/* 左：操作区 */}
       <div style={{
         width: 244, flexShrink: 0, padding: '20px 18px', overflow: 'auto',
-        borderRight: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.2))',
+        borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
         display: 'flex', flexDirection: 'column', gap: 14,
       }}>
         <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
@@ -1317,7 +1311,7 @@ function LiuyaoPanel(): ReactElement {
         >按此起卦</button>
 
         {hint !== '' && (
-          <div style={{ fontSize: 11, color: 'var(--dsw-alias-danger, #dc2626)' }}>{hint}</div>
+          <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-error, #dc2626)' }}>{hint}</div>
         )}
 
         <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
@@ -1353,26 +1347,76 @@ function MeihuaBoard({ result }: { result: MeihuaResult }): ReactElement {
   ]
   return (
     <div>
-      <div style={{ display: 'flex', gap: 30, marginBottom: 20, flexWrap: 'wrap' }}>
-        {hexes.map(({ label, hex }) => (
-          <div key={label} style={{ textAlign: 'center', minWidth: 88 }}>
-            <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)', marginBottom: 6 }}>{label}</div>
-            <div style={{ fontSize: 30, lineHeight: 1.1 }}>{hex.symbol}</div>
-            <div style={{ fontSize: 13, marginTop: 8 }}>{hex.name}</div>
-            <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
-              上{hex.upper} 下{hex.lower}
+      {/* 三卦卡片：本卦为主（放大、品牌底、左竖线），互卦/变卦为次（缩小、降透明度）
+          整体居中——三卡总宽约 390px，容器 660px，左对齐会明显偏左 */}
+      <div style={{ display: 'flex', gap: 20, marginBottom: 24, flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'center' }}>
+        {hexes.map(({ label, hex }, index) => {
+          const primary = index === 0
+          return (
+            <div
+              key={label}
+              style={{
+                textAlign: 'center',
+                padding: primary ? '14px 18px' : '10px 14px',
+                minWidth: primary ? 132 : 108,
+                borderRadius: 'var(--dsw-radius-md, 10px)',
+                border: '1px solid ' + (primary
+                  ? 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 45%, transparent)'
+                  : 'var(--dsw-alias-border-l1, rgba(128,128,128,0.2))'),
+                // 深色主题下 6% 几乎不可见，提到 14%；再在左侧压一条品牌色竖线做"卦签"的边
+                background: primary
+                  ? 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 14%, transparent)'
+                  : 'transparent',
+                boxShadow: primary ? 'inset 3px 0 0 var(--dsw-alias-brand-primary, #4f6ef7)' : 'none',
+                opacity: primary ? 1 : 0.8,
+              }}
+            >
+              <div style={{ fontSize: 11, marginBottom: 6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>{label}</div>
+              <div style={{ fontSize: primary ? 32 : 24, lineHeight: 1.1 }}>{hex.symbol}</div>
+              <div style={{ fontSize: primary ? 15 : 13, fontWeight: primary ? 600 : 400, marginTop: 8 }}>{hex.name}</div>
+              <div style={{ fontSize: 11, marginTop: 2, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+                上{hex.upper} 下{hex.lower}
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
 
-      <div style={{ fontSize: 12, lineHeight: 2, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
-        <div>体卦：{result.ti}（{result.tiWuXing}）　用卦：{result.yong}（{result.yongWuXing}）</div>
-        <div>体用关系：{result.relation}　动爻：第 {result.movingLine} 爻</div>
-        <div>
-          起卦数：年 {result.numbers.year}　月 {result.numbers.month}　日 {result.numbers.day}　时 {result.numbers.hour}
-          　→ 上卦和 {result.numbers.upperSum}、总数 {result.numbers.totalSum}
-        </div>
+      {/* —— P1：信息分三组 —— */}
+      {/* 第一组：体用。两列 grid，label 次要色、值主色，避免冒号参差 */}
+      <div style={{
+        display: 'grid', gridTemplateColumns: 'auto 1fr auto 1fr',
+        gap: '3px 10px', fontSize: 12, marginBottom: 10,
+      }}>
+        <span style={{ color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>体</span>
+        <span>{result.ti}（{result.tiWuXing}）</span>
+        <span style={{ color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>用</span>
+        <span>{result.yong}（{result.yongWuXing}）</span>
+      </div>
+      <div style={{ fontSize: 12, marginBottom: 14 }}>
+        <span style={{ color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>关系　</span>
+        {result.relation}
+      </div>
+
+      {/* 第二组：动爻。单独强调——这是断卦时最先看的字段 */}
+      <div style={{
+        borderTop: '1px dashed var(--dsw-alias-border-l1, rgba(128,128,128,0.28))',
+        paddingTop: 10, marginBottom: 10, fontSize: 12,
+      }}>
+        <span style={{ color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>动爻　</span>
+        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--dsw-alias-state-warn-label, #b45309)' }}>
+          第 {result.movingLine} 爻
+        </span>
+      </div>
+
+      {/* 第三组：起卦依据。降到 11px 作脚注，不与盘面抢视线 */}
+      <div style={{
+        borderTop: '1px dashed var(--dsw-alias-border-l1, rgba(128,128,128,0.28))',
+        paddingTop: 10, fontSize: 11, lineHeight: 1.9,
+        color: 'var(--dsw-alias-label-tertiary, #9ca3af)',
+      }}>
+        <div>年 {result.numbers.year} · 月 {result.numbers.month} · 日 {result.numbers.day} · 时 {result.numbers.hour}</div>
+        <div>上卦和 {result.numbers.upperSum}　总数 {result.numbers.totalSum}</div>
         <div>{result.solarText} · {result.lunarText} · {result.shiChen}</div>
       </div>
 
@@ -1417,9 +1461,10 @@ function MeihuaPanel(): ReactElement {
   return (
     <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
       <div style={{
-        width: 244, flexShrink: 0, padding: '20px 18px', overflow: 'auto',
-        borderRight: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.2))',
-        display: 'flex', flexDirection: 'column', gap: 12,
+        width: 232, flexShrink: 0, padding: '20px 18px', boxSizing: 'border-box', overflow: 'auto',
+        borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
+        // 垂直居中放在容器上：内层再用 margin auto 会与 overflow 打架，导致文字撑破左右 padding
+        display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 12,
       }}>
         <button
           type="button"
@@ -1440,24 +1485,27 @@ function MeihuaPanel(): ReactElement {
         <input value={date} onChange={event => { setDate(event.target.value) }} placeholder="日期 2026-12-11" style={FIELD} />
         <input value={hour} onChange={event => { setHour(event.target.value) }} placeholder="时辰 14（0–23）" style={FIELD} />
 
-        {hint !== '' && <div style={{ fontSize: 11, color: 'var(--dsw-alias-danger, #dc2626)' }}>{hint}</div>}
+        {hint !== '' && <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-error, #dc2626)' }}>{hint}</div>}
 
-        <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+        <div style={{ fontSize: 11, lineHeight: 1.7, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
           年支序数 + 农历月 + 农历日 起上卦，加时辰数起下卦，总数取动爻。
         </div>
       </div>
 
       <div style={{ flex: 1, minWidth: 0, padding: '20px 24px', overflow: 'auto' }}>
-        {result === null
-          ? (
-            <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
-              <div style={{ fontSize: 32, opacity: 0.28 }}>☯</div>
-              <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
-                点「时间起卦」，或指定日期时辰
+        {/* 内容限宽居中：宽屏下不左贴，窄屏自然铺满 */}
+        <div style={{ maxWidth: 660, margin: '0 auto' }}>
+          {result === null
+            ? (
+              <div style={{ padding: '80px 0', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontSize: 32, opacity: 0.28 }}>☯</div>
+                <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+                  点「时间起卦」，或指定日期时辰
+                </div>
               </div>
-            </div>
-          )
-          : <MeihuaBoard result={result} />}
+            )
+            : <MeihuaBoard result={result} />}
+        </div>
       </div>
     </div>
   )
@@ -1471,21 +1519,21 @@ function LingqianBoard({ sign }: { sign: FortuneSign }): ReactElement {
     <div style={{
       maxWidth: 480, padding: '24px 28px',
       borderRadius: 'var(--dsw-radius-lg, 16px)',
-      border: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.24))',
-      background: 'color-mix(in srgb, var(--dsw-alias-warning, #b45309) 5%, transparent)',
+      border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.24))',
+      background: 'color-mix(in srgb, var(--dsw-alias-state-warn-label, #b45309) 5%, transparent)',
     }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 10 }}>
         <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>第 {sign.number} 签</div>
         {sign.level !== '' && (
-          <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--dsw-alias-danger, #b91c1c)' }}>{sign.level}</div>
+          <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--dsw-alias-label-error, #b91c1c)' }}>{sign.level}</div>
         )}
       </div>
 
       <div style={{ fontSize: 19, fontWeight: 600, marginBottom: 18 }}>{sign.title}</div>
 
       <div style={{
-        borderTop: '1px dashed var(--dsw-alias-border-l, rgba(128,128,128,0.28))',
-        borderBottom: '1px dashed var(--dsw-alias-border-l, rgba(128,128,128,0.28))',
+        borderTop: '1px dashed var(--dsw-alias-border-l1, rgba(128,128,128,0.28))',
+        borderBottom: '1px dashed var(--dsw-alias-border-l1, rgba(128,128,128,0.28))',
         padding: '14px 0', marginBottom: 16,
       }}>
         {sign.poem.map((line, index) => (
@@ -1542,7 +1590,7 @@ function LingqianPanel(): ReactElement {
     <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
       <div style={{
         width: 244, flexShrink: 0, padding: '20px 18px', overflow: 'auto',
-        borderRight: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.2))',
+        borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
         display: 'flex', flexDirection: 'column', gap: 12,
       }}>
         <div style={{ display: 'flex', justifyContent: 'center' }}>
@@ -1628,7 +1676,7 @@ function XiaoLiuRenBoard({ result }: { result: XiaoLiuRenResult }): ReactElement
                 borderRadius: 'var(--dsw-radius-sm, 8px)',
                 border: '1px solid ' + (active
                   ? 'var(--dsw-alias-brand-primary, #4f6ef7)'
-                  : 'var(--dsw-alias-border-l, rgba(128,128,128,0.2))'),
+                  : 'var(--dsw-alias-border-l1, rgba(128,128,128,0.2))'),
                 background: active
                   ? 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 14%, transparent)'
                   : 'transparent',
@@ -1652,7 +1700,7 @@ function XiaoLiuRenBoard({ result }: { result: XiaoLiuRenResult }): ReactElement
       </div>
 
       <div style={{
-        borderTop: '1px dashed var(--dsw-alias-border-l, rgba(128,128,128,0.28))',
+        borderTop: '1px dashed var(--dsw-alias-border-l1, rgba(128,128,128,0.28))',
         paddingTop: 12,
       }}>
         <div style={{ fontSize: 11, marginBottom: 8, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
@@ -1708,7 +1756,7 @@ function XiaoLiuRenPanel(): ReactElement {
     <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
       <div style={{
         width: 244, flexShrink: 0, padding: '20px 18px', overflow: 'auto',
-        borderRight: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.2))',
+        borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
         display: 'flex', flexDirection: 'column', gap: 12,
       }}>
         <button
@@ -1730,7 +1778,7 @@ function XiaoLiuRenPanel(): ReactElement {
         <input value={date} onChange={event => { setDate(event.target.value) }} placeholder="日期 2026-12-11" style={FIELD} />
         <input value={hour} onChange={event => { setHour(event.target.value) }} placeholder="时辰 14（0–23）" style={FIELD} />
 
-        {hint !== '' && <div style={{ fontSize: 11, color: 'var(--dsw-alias-danger, #dc2626)' }}>{hint}</div>}
+        {hint !== '' && <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-error, #dc2626)' }}>{hint}</div>}
 
         <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
           正月起大安，月上起日、日上起时，三步顺数到落宫。闰月按本月计。
@@ -1756,21 +1804,25 @@ function XiaoLiuRenPanel(): ReactElement {
 // ============ 紫微斗数 ============
 
 /**
- * 公历生辰 → 紫微盘。
+ * 公历生辰 → 紫微盘（0.11.0 起支持真太阳时）。
  *
- * 注意口径：紫微以**农历年干支**起（正月初一换年），与八字的立春换年不同，
- * 所以这里重新取 lunar 的年干支，不能复用八字排出的四柱。
- * 闰月用 lunar.getMonth() 的负值判断（lunar-javascript 用负数表示闰月）。
+ * 紫微以**农历年干支**起（正月初一换年），与八字的立春换年不同，
+ * 因此不能复用八字排出的四柱；`buildZiweiAtClock` 内部已处理这个口径，
+ * 并在构造农历之前完成经度/夏令时校正——校正跨日时农历日期也要跟着退。
  */
-function ziweiFromSolar(date: string, hour: number): ZiweiChart {
-  const lunar = resolveSolar(date, 'date').getLunar()
-  const rawMonth = lunar.getMonth() as number
-  return buildZiwei({
-    yearGanZhi: lunar.getYearInGanZhi() as string,
-    lunarMonth: Math.abs(rawMonth),
-    lunarDay: lunar.getDay() as number,
-    hourOrdinal: hourBranchOrdinal(hour),
-    isLeapMonth: rawMonth < 0,
+function ziweiFromSolar(date: string, hour: number, longitude?: number): ZiweiChart {
+  const parts = date.split('-').map(Number)
+  if (parts.length !== 3 || parts.some(value => !Number.isFinite(value))) {
+    throw new Error('日期格式应为 1998-08-23')
+  }
+  const [year, month, day] = parts
+  return buildZiweiAtClock({
+    year,
+    month,
+    day,
+    hour,
+    minute: 0,
+    ...(longitude === undefined ? {} : { longitude }),
   })
 }
 
@@ -1792,7 +1844,7 @@ const HUA_COLOR: Readonly<Record<string, string>> = {
   禄: 'var(--dsw-alias-success, #16a34a)',
   权: 'var(--dsw-alias-brand-primary, #4f6ef7)',
   科: '#0d9488',
-  忌: 'var(--dsw-alias-danger, #dc2626)',
+  忌: 'var(--dsw-alias-label-error, #dc2626)',
 }
 
 /** 单宫格：地支 + 宫名 + 星曜（主星大、辅星小，四化带色角标）。 */
@@ -1801,8 +1853,8 @@ function ZiweiCell({ palace }: { palace: ZiweiPalace }): ReactElement {
   return (
     <div style={{
       padding: '7px 8px', minHeight: 96, height: '100%', boxSizing: 'border-box', overflow: 'hidden',
-      borderRight: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.22))',
-      borderBottom: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.22))',
+      borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
+      borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
       background: isMing
         ? 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 8%, transparent)'
         : 'transparent',
@@ -1841,8 +1893,8 @@ function ZiweiBoard({ chart }: { chart: ZiweiChart }): ReactElement {
         gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
         gridTemplateRows: 'repeat(4, minmax(96px, auto))',
         maxWidth: 800,
-        borderTop: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.22))',
-        borderLeft: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.22))',
+        borderTop: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
+        borderLeft: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
         borderRadius: 'var(--dsw-radius-sm, 8px)',
         overflow: 'hidden',
       }}>
@@ -1860,8 +1912,8 @@ function ZiweiBoard({ chart }: { chart: ZiweiChart }): ReactElement {
         <div style={{
           gridRow: '2 / 4', gridColumn: '2 / 4',
           padding: '14px 16px', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 6,
-          borderRight: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.22))',
-          borderBottom: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.22))',
+          borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
+          borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
         }}>
           <div style={{ fontSize: 15, fontWeight: 600 }}>紫微斗数</div>
           <div style={{ fontSize: 12, lineHeight: 1.9, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
@@ -1884,6 +1936,7 @@ function ZiweiPanel(): ReactElement {
   const [chart, setChart] = useState<ZiweiChart | null>(null)
   const [date, setDate] = useState('')
   const [hour, setHour] = useState('')
+  const [longitude, setLongitude] = useState('')
   const [hint, setHint] = useState('')
 
   const cast = (): void => {
@@ -1902,9 +1955,20 @@ function ZiweiPanel(): ReactElement {
       setHint('时辰取 0–23 的整数')
       return
     }
+    // 经度可选：留空按钟表时间，填了就按真太阳时校正（东经正、西经负）
+    const lngText = longitude.trim()
+    let lng: number | undefined
+    if (lngText !== '') {
+      const parsed = Number(lngText)
+      if (!Number.isFinite(parsed) || parsed < -180 || parsed > 180) {
+        setHint('经度取 -180 到 180，东经为正（如北京 116.4、乌鲁木齐 87.6）')
+        return
+      }
+      lng = parsed
+    }
     try {
       setHint('')
-      setChart(ziweiFromSolar(day, hourNum))
+      setChart(ziweiFromSolar(day, hourNum, lng))
     } catch (error) {
       setHint(error instanceof Error ? error.message : '排盘失败')
     }
@@ -1922,7 +1986,7 @@ function ZiweiPanel(): ReactElement {
     <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
       <div style={{
         width: 244, flexShrink: 0, padding: '20px 18px', overflow: 'auto',
-        borderRight: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.2))',
+        borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
         display: 'flex', flexDirection: 'column', gap: 12,
       }}>
         <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
@@ -1930,6 +1994,7 @@ function ZiweiPanel(): ReactElement {
         </div>
         <input value={date} onChange={event => { setDate(event.target.value) }} placeholder="1998-08-23" style={FIELD} />
         <input value={hour} onChange={event => { setHour(event.target.value) }} placeholder="出生时辰 14（0–23）" style={FIELD} />
+        <input value={longitude} onChange={event => { setLongitude(event.target.value) }} placeholder="经度 116.4（可选）" style={FIELD} />
 
         <button
           type="button"
@@ -1944,7 +2009,7 @@ function ZiweiPanel(): ReactElement {
           }}
         >排盘</button>
 
-        {hint !== '' && <div style={{ fontSize: 11, color: 'var(--dsw-alias-danger, #dc2626)' }}>{hint}</div>}
+        {hint !== '' && <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-error, #dc2626)' }}>{hint}</div>}
 
         <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
           输入公历日期即可，内部按农历年干支起盘。出生时辰决定命宫与身宫，无法留空。
@@ -1981,7 +2046,7 @@ function DivinationView(): ReactElement {
       {/* 方法切换 */}
       <div style={{
         display: 'flex', gap: 4, padding: '10px 20px', flexShrink: 0,
-        borderBottom: '1px solid var(--dsw-alias-border-l, rgba(128,128,128,0.2))',
+        borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
       }}>
         {DIVINATION_METHODS.map(item => (
           <button
@@ -2021,6 +2086,17 @@ function DivinationView(): ReactElement {
 let applied = false
 
 export function apply(ctx: ClientCtx): void {
+  try {
+    applyInner(ctx)
+  } catch (error) {
+    // 宿主会把激活失败吞成一句 "entry did not activate" 的 warning，不吐堆栈。
+    // 这里显式打出来：0.11.0 那次 createRoot 崩溃就是靠它定位的，务必保留。
+    console.error('[dsh-almanac] apply failed:', error)
+    throw error
+  }
+}
+
+function applyInner(ctx: ClientCtx): void {
   // 重入守卫：宿主重复调用 apply（禁用后重新启用等）不翻倍 interval、不重复挂根。
   if (applied) return
   applied = true
@@ -2032,7 +2108,6 @@ export function apply(ctx: ClientCtx): void {
   ctx.slots.inject('conversation.session.header.actions', () => {
     ctx.slots.register({ name: 'conversation.session.header.actions', id: HEADER_ACTION_ID, order: 45 }, HeaderAction)
   })
-  // 最小验证：注册占卜视图（标签页形式，占满内容区）。验证通过后再填内容。
   ctx.slots.inject('conversation.view', () => {
     ctx.slots.register({
       name: 'conversation.view',

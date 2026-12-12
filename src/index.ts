@@ -130,6 +130,9 @@ const DESCRIBE_BAZI = 'BaZi (八字/四柱) chart from a birth date (+ optional 
   + '`boneWeight: true` adds 称骨算命, which only sums the traditional weight table (no verse: copies differ). '
   + '`partner: {...}` adds 合婚, reporting only branch relations and WuXing distribution — '
   + 'never turn that into "you two are compatible/incompatible". '
+  + 'True solar time: pass `longitude` (east positive) to correct the hour by 4 min per degree from 120°E; '
+  + 'China 1986–1991 summer DST is rewound 60 min automatically unless `dst: off`. '
+  + 'Correction can move the date, and the day pillar follows the corrected date. '
   + 'Entertainment/reference only.'
 
 const DESCRIBE_XIAOLIUREN =
@@ -589,6 +592,19 @@ function buildBaziTool(toolName: string) {
         type: 'integer',
         enum: [1, 2],
         description: 'Zi-hour convention: 1 = 23:00 counts as NEXT day pillar; 2 = late Zi-hour keeps current day (default).',
+      },
+      longitude: {
+        type: 'number',
+        description: 'True-solar-time correction: local longitude, east positive / west negative. Each degree away from 120°E shifts 4 minutes (0.11.0); Urumqi 87.6 ≈ −130 min. Omit to use clock time. Correcting may move the date — day pillar follows the corrected date.',
+      },
+      dst: {
+        type: 'string',
+        enum: ['auto', 'off'],
+        description: 'Daylight saving: auto (default) rewinds 60 min for the China 1986–1991 summer periods; off if the user already did the conversion themselves.',
+      },
+      equationOfTime: {
+        type: 'boolean',
+        description: 'Also apply the equation of time (±16 min) on top of the longitude correction. Off by default: most almanacs use mean solar time, longitude-only.',
       },
       liuNian: {
         type: 'boolean',
