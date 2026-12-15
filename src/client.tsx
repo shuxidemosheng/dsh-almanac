@@ -1204,11 +1204,138 @@ function LiuyaoBoard({ result }: { result: LiuyaoResult }): ReactElement {
 }
 
 /** 六爻交互区：左侧摇卦/手输，右侧盘面。 */
+// ============ 最近排过 / 看示例（0.12.0） ============
+//
+// 借自 dsh-metaphysics 的做法，但刻意收窄：
+//   1. 存的是**输入参数**，不是排盘结果——结果可以重算，参数每次都要重新敲；
+//   2. 只存本机 localStorage，不上传，界面会写明；
+//   3. 每个面板独立命名空间，最多 5 条，重复键去重后挪到最前。
+
+interface RecentEntry {
+  /** 同一面板内的去重键 */
+  key: string
+  /** chip 上显示的文字 */
+  label: string
+  /** 点击回填用的参数 */
+  params: Record<string, string>
+}
+
+const RECENT_KEY = 'dsh-almanac-recent-v1'
+const RECENT_LIMIT = 5
+
+function readRecentMap(): Record<string, RecentEntry[]> {
+  try {
+    const raw = window.localStorage.getItem(RECENT_KEY)
+    if (raw === null) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    return parsed as Record<string, RecentEntry[]>
+  } catch {
+    return {} // localStorage 不可用（隐私模式等）：当作没有历史
+  }
+}
+
+function loadRecent(kind: string): RecentEntry[] {
+  const list = readRecentMap()[kind]
+  return Array.isArray(list) ? list.slice(0, RECENT_LIMIT) : []
+}
+
+function storeRecent(kind: string, entry: RecentEntry): void {
+  try {
+    const map = readRecentMap()
+    const rest = (map[kind] ?? []).filter(item => item.key !== entry.key)
+    map[kind] = [entry, ...rest].slice(0, RECENT_LIMIT)
+    window.localStorage.setItem(RECENT_KEY, JSON.stringify(map))
+  } catch {
+    /* 写失败不影响排盘 */
+  }
+}
+
+function dropRecent(kind: string): void {
+  try {
+    const map = readRecentMap()
+    delete map[kind]
+    window.localStorage.setItem(RECENT_KEY, JSON.stringify(map))
+  } catch {
+    /* 同上 */
+  }
+}
+
+/** 面板内的「最近」状态：读初值、追加、清空。 */
+function useRecent(kind: string): {
+  items: RecentEntry[]
+  remember: (entry: RecentEntry) => void
+  forget: () => void
+} {
+  const [items, setItems] = useState<RecentEntry[]>(() => loadRecent(kind))
+  const remember = (entry: RecentEntry): void => {
+    storeRecent(kind, entry)
+    setItems(loadRecent(kind))
+  }
+  const forget = (): void => {
+    dropRecent(kind)
+    setItems([])
+  }
+  return { items, remember, forget }
+}
+
+/** 左栏的「最近排过」列表：为空时整块不渲染。 */
+function RecentChips({ items, onPick, onClear }: {
+  items: RecentEntry[]
+  onPick: (entry: RecentEntry) => void
+  onClear: () => void
+}): ReactElement | null {
+  if (items.length === 0) return null
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+        <span style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>最近排过</span>
+        <button
+          type="button"
+          onClick={onClear}
+          style={{ fontSize: 11, padding: 0, border: 'none', background: 'none', color: 'var(--dsw-alias-label-tertiary, #9ca3af)', cursor: 'pointer' }}
+        >清空</button>
+      </div>
+      {items.map(entry => (
+        <button
+          key={entry.key}
+          type="button"
+          onClick={() => { onPick(entry) }}
+          title={entry.label}
+          style={{
+            textAlign: 'left', padding: '5px 8px', fontSize: 11,
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
+            background: 'transparent', color: 'var(--dsw-alias-label-secondary, #6b7280)',
+            cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+          }}
+        >{entry.label}</button>
+      ))}
+    </div>
+  )
+}
+
+/** 小号的「看示例」文字按钮：填入一组示例参数并直接排一次。 */
+function ExampleButton({ onClick }: { onClick: () => void }): ReactElement {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={{
+        padding: 0, fontSize: 11, border: 'none', background: 'none', alignSelf: 'center',
+        color: 'var(--dsw-alias-label-secondary, #6b7280)', cursor: 'pointer',
+        textDecoration: 'underline', textUnderlineOffset: 3,
+      }}
+    >看示例</button>
+  )
+}
+
 function LiuyaoPanel(): ReactElement {
   const [result, setResult] = useState<LiuyaoResult | null>(null)
   const [tossing, setTossing] = useState(false)
   const [manual, setManual] = useState('')
   const [hint, setHint] = useState('')
+  const { items: recent, remember, forget } = useRecent('liuyao')
 
   /**
    * 摇卦：900ms 的延迟不是装饰——一是给"掷六次"一个可感知的节奏，
@@ -1232,14 +1359,21 @@ function LiuyaoPanel(): ReactElement {
    *   · 分隔：9 7 8 6 7 8 / 9,7,8,6,7,8 / 9、7、8、6、7、8
    * 先把分隔符全部去掉再校验六位，两种写法走同一条路径。
    */
-  const castManual = (): void => {
-    const compact = manual.replace(/[\s,，、]+/g, '')
+  const castManual = (raw?: string): void => {
+    const compact = (raw ?? manual).replace(/[\s,，、]+/g, '')
     if (!/^[6-9]{6}$/.test(compact)) {
       setHint('需要六个 6/7/8/9，可连写 978678，或空格分隔 9 7 8 6 7 8')
       return
     }
     setHint('')
-    setResult(buildLiuyao([...compact].map(Number), dayGanOf()))
+    const next = buildLiuyao([...compact].map(Number), dayGanOf())
+    setResult(next)
+    // 摇卦是随机的、没法回放；只有手输的六爻值可复现，才记入「最近」
+    remember({
+      key: compact,
+      label: `${compact} · ${next.original.name}${next.changed !== undefined ? ` → ${next.changed.name}` : ''}`,
+      params: { manual: compact },
+    })
   }
 
   return (
@@ -1299,7 +1433,7 @@ function LiuyaoPanel(): ReactElement {
         />
         <button
           type="button"
-          onClick={castManual}
+          onClick={() => { castManual() }}
           style={{
             padding: '7px 0', fontSize: 12,
             borderRadius: 'var(--dsw-radius-sm, 8px)',
@@ -1310,9 +1444,17 @@ function LiuyaoPanel(): ReactElement {
           }}
         >按此起卦</button>
 
+        <ExampleButton onClick={() => { setManual('978678'); castManual('978678') }} />
+
         {hint !== '' && (
           <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-error, #dc2626)' }}>{hint}</div>
         )}
+
+        <RecentChips
+          items={recent}
+          onPick={entry => { const raw = entry.params.manual ?? ''; setManual(raw); castManual(raw) }}
+          onClear={forget}
+        />
 
         <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
           起卦时刻决定日干，六神据此起。日辰按子时换日（23 点后算次日）。
@@ -1433,10 +1575,12 @@ function MeihuaPanel(): ReactElement {
   const [date, setDate] = useState('')
   const [hour, setHour] = useState('')
   const [hint, setHint] = useState('')
+  const { items: recent, remember, forget } = useRecent('meihua')
 
-  const cast = (): void => {
-    const day = date.trim()
-    const hourText = hour.trim()
+  // 起卦逻辑抽成带参函数：按钮、示例、点击「最近排过」三条路径共用
+  const runCast = (dayRaw: string, hourRaw: string): void => {
+    const day = dayRaw.trim()
+    const hourText = hourRaw.trim()
     const hourNum = hourText === '' ? undefined : Number(hourText)
     if (hourNum !== undefined && (!Number.isInteger(hourNum) || hourNum < 0 || hourNum > 23)) {
       setHint('时辰取 0–23 的整数，留空按当前时辰')
@@ -1444,11 +1588,21 @@ function MeihuaPanel(): ReactElement {
     }
     try {
       setHint('')
-      setResult(buildMeihua(day === '' ? undefined : day, hourNum))
+      const next = buildMeihua(day === '' ? undefined : day, hourNum)
+      setResult(next)
+      setDate(day)
+      setHour(hourText)
+      remember({
+        key: `${day}|${hourText}`,
+        label: `${day === '' ? '此刻' : day} ${hourText === '' ? '' : `${hourText}时`} · ${next.original.name}`,
+        params: { date: day, hour: hourText },
+      })
     } catch (error) {
       setHint(error instanceof Error ? error.message : '起卦失败')
     }
   }
+
+  const cast = (): void => { runCast(date, hour) }
 
   const FIELD: CSSProperties = {
     padding: '8px 10px', fontSize: 12, boxSizing: 'border-box', width: '100%',
@@ -1485,7 +1639,15 @@ function MeihuaPanel(): ReactElement {
         <input value={date} onChange={event => { setDate(event.target.value) }} placeholder="日期 2026-12-11" style={FIELD} />
         <input value={hour} onChange={event => { setHour(event.target.value) }} placeholder="时辰 14（0–23）" style={FIELD} />
 
+        <ExampleButton onClick={() => { runCast('1998-08-23', '14') }} />
+
         {hint !== '' && <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-error, #dc2626)' }}>{hint}</div>}
+
+        <RecentChips
+          items={recent}
+          onPick={entry => { runCast(entry.params.date ?? '', entry.params.hour ?? '') }}
+          onClear={forget}
+        />
 
         <div style={{ fontSize: 11, lineHeight: 1.7, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
           年支序数 + 农历月 + 农历日 起上卦，加时辰数起下卦，总数取动爻。
@@ -1569,20 +1731,29 @@ function LingqianPanel(): ReactElement {
   const [sign, setSign] = useState<FortuneSign | null>(null)
   const [question, setQuestion] = useState('')
   const [drawing, setDrawing] = useState(false)
+  const { items: recent, remember, forget } = useRecent('lingqian')
 
-  const draw = (): void => {
+  const draw = (questionRaw?: string): void => {
     if (drawing) return
+    const q = (questionRaw ?? question).trim()
+    setQuestion(q)
     setDrawing(true)
     // 与六爻同样的节奏：给"摇"一个可感知的停顿，同时防连点
     window.setTimeout(() => {
       // 签库来自打包的 JSON（与服务端 data/ 下同一份文件），算法来自 fortune-core
       const picked = pickSign(
         signData as unknown as SignRecord[],
-        question.trim() === '' ? undefined : question.trim(),
+        q === '' ? undefined : q,
         undefined,
       )
       setSign(picked.sign)
       setDrawing(false)
+      // 灵签的签号是随机的，回放只能重摇——所以「最近」只存所问之事，不存签
+      remember({
+        key: q,
+        label: q === '' ? '（未填所问）' : q,
+        params: { question: q },
+      })
     }, 900)
   }
 
@@ -1607,7 +1778,7 @@ function LingqianPanel(): ReactElement {
 
         <button
           type="button"
-          onClick={draw}
+          onClick={() => { draw() }}
           disabled={drawing}
           style={{
             padding: '10px 0', fontSize: 13, fontWeight: 600,
@@ -1633,6 +1804,14 @@ function LingqianPanel(): ReactElement {
             background: 'transparent',
             color: 'var(--dsw-alias-label-primary, #1f2328)',
           }}
+        />
+
+        <ExampleButton onClick={() => { draw('这次面试') }} />
+
+        <RecentChips
+          items={recent}
+          onPick={entry => { draw(entry.params.question ?? '') }}
+          onClear={forget}
         />
 
         <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
@@ -1727,10 +1906,12 @@ function XiaoLiuRenPanel(): ReactElement {
   const [date, setDate] = useState('')
   const [hour, setHour] = useState('')
   const [hint, setHint] = useState('')
+  const { items: recent, remember, forget } = useRecent('xiaoliuren')
 
-  const cast = (): void => {
-    const day = date.trim()
-    const hourText = hour.trim()
+  // 起课逻辑抽成带参函数：按钮、示例、点击「最近排过」三条路径共用
+  const runCast = (dayRaw: string, hourRaw: string): void => {
+    const day = dayRaw.trim()
+    const hourText = hourRaw.trim()
     const hourNum = hourText === '' ? undefined : Number(hourText)
     if (hourNum !== undefined && (!Number.isInteger(hourNum) || hourNum < 0 || hourNum > 23)) {
       setHint('时辰取 0–23 的整数，留空按当前时辰')
@@ -1738,11 +1919,21 @@ function XiaoLiuRenPanel(): ReactElement {
     }
     try {
       setHint('')
-      setResult(buildXiaoLiuRen(day === '' ? undefined : day, hourNum))
+      const next = buildXiaoLiuRen(day === '' ? undefined : day, hourNum)
+      setResult(next)
+      setDate(day)
+      setHour(hourText)
+      remember({
+        key: `${day}|${hourText}`,
+        label: `${day === '' ? '此刻' : day} ${hourText === '' ? '' : `${hourText}时`} · ${next.result.name}`,
+        params: { date: day, hour: hourText },
+      })
     } catch (error) {
       setHint(error instanceof Error ? error.message : '起课失败')
     }
   }
+
+  const cast = (): void => { runCast(date, hour) }
 
   const FIELD: CSSProperties = {
     padding: '8px 10px', fontSize: 12, boxSizing: 'border-box', width: '100%',
@@ -1778,7 +1969,15 @@ function XiaoLiuRenPanel(): ReactElement {
         <input value={date} onChange={event => { setDate(event.target.value) }} placeholder="日期 2026-12-11" style={FIELD} />
         <input value={hour} onChange={event => { setHour(event.target.value) }} placeholder="时辰 14（0–23）" style={FIELD} />
 
+        <ExampleButton onClick={() => { runCast('1998-08-23', '14') }} />
+
         {hint !== '' && <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-error, #dc2626)' }}>{hint}</div>}
+
+        <RecentChips
+          items={recent}
+          onPick={entry => { runCast(entry.params.date ?? '', entry.params.hour ?? '') }}
+          onClear={forget}
+        />
 
         <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
           正月起大安，月上起日、日上起时，三步顺数到落宫。闰月按本月计。
@@ -1847,17 +2046,23 @@ const HUA_COLOR: Readonly<Record<string, string>> = {
   忌: 'var(--dsw-alias-label-error, #dc2626)',
 }
 
+/** 三方四正：命宫、财帛、官禄、迁移四宫（对宫 + 三合两宫），盘面上加浅底。 */
+const SAN_FANG_SI_ZHENG: ReadonlySet<string> = new Set(['命宫', '财帛', '官禄', '迁移'])
+
 /** 单宫格：地支 + 宫名 + 星曜（主星大、辅星小，四化带色角标）。 */
 function ZiweiCell({ palace }: { palace: ZiweiPalace }): ReactElement {
   const isMing = palace.name === '命宫'
+  const isSanFang = !isMing && SAN_FANG_SI_ZHENG.has(palace.name)
   return (
     <div style={{
       padding: '7px 8px', minHeight: 96, height: '100%', boxSizing: 'border-box', overflow: 'hidden',
       borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
       borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
       background: isMing
-        ? 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 8%, transparent)'
-        : 'transparent',
+        ? 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 12%, transparent)'
+        : isSanFang
+          ? 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 4%, transparent)'
+          : 'transparent',
     }}>
       <div style={{ fontSize: 11, marginBottom: 4, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
         {palace.branch} · {palace.name}
@@ -1886,8 +2091,38 @@ function ZiweiCell({ palace }: { palace: ZiweiPalace }): ReactElement {
 
 /** 紫微盘面：4×4 宫格，中宫放五行局与命身主。 */
 function ZiweiBoard({ chart }: { chart: ZiweiChart }): ReactElement {
+  const [showLegend, setShowLegend] = useState(false)
+
+  // 「要点」摘要：把用户最常问的三件事直接写出来（命宫坐哪、主星是什么、身宫在哪），不做吉凶判断
+  const mingPalace = chart.palaces.find(palace => palace.name === '命宫')
+  const mingMainStars = (mingPalace?.stars ?? [])
+    .filter(star => star.type === '主星')
+    .map(star => star.name)
+    .join('、')
+  const shenPalace = chart.palaces.find(palace => palace.branch === chart.shenGong)
+  const shenText = shenPalace === undefined
+    ? chart.shenGong
+    : `${chart.shenGong}（${shenPalace.name}）`
+  const tag: CSSProperties = { color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }
+
   return (
     <div>
+      {/* 要点：一句话摘出命宫/身宫/五行局，不做断语 */}
+      <div style={{
+        display: 'flex', flexWrap: 'wrap', gap: '2px 18px', alignItems: 'baseline',
+        padding: '10px 14px', marginBottom: 12, maxWidth: 800, boxSizing: 'border-box',
+        borderRadius: 'var(--dsw-radius-sm, 8px)',
+        border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
+        background: 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 4%, transparent)',
+        fontSize: 12, lineHeight: 1.9,
+      }}>
+        <span style={{ fontWeight: 600 }}>要点</span>
+        <span><span style={tag}>命宫　</span>{chart.mingGong} · {mingMainStars === '' ? '无主星' : mingMainStars}</span>
+        <span><span style={tag}>身宫　</span>{shenText}</span>
+        <span><span style={tag}>五行局　</span>{chart.wuXingJu}</span>
+        <span><span style={tag}>命主　</span>{chart.mingZhu}　<span style={tag}>身主　</span>{chart.shenZhu}</span>
+      </div>
+
       <div style={{
         display: 'grid',
         gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
@@ -1924,8 +2159,22 @@ function ZiweiBoard({ chart }: { chart: ZiweiChart }): ReactElement {
         </div>
       </div>
 
-      <div style={{ marginTop: 10, fontSize: 11, lineHeight: 1.7, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
-        只排命身宫、五行局、十二宫、主星与四化。没有庙旺利陷、大限流年、格局。禄绿 权蓝 科青 忌红。
+      <div style={{ marginTop: 10 }}>
+        <button
+          type="button"
+          onClick={() => { setShowLegend(value => !value) }}
+          style={{
+            padding: 0, border: 'none', background: 'none', cursor: 'pointer', fontSize: 11,
+            color: 'var(--dsw-alias-label-tertiary, #9ca3af)',
+          }}
+        >{showLegend ? '▾' : '▸'} 显示设置 · 图例</button>
+        {showLegend && (
+          <div style={{ marginTop: 6, fontSize: 11, lineHeight: 1.9, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+            <div>底色：命宫 12% 品牌色；三方四正（命宫、财帛、官禄、迁移）4%</div>
+            <div>四化：禄 绿 · 权 蓝 · 科 青 · 忌 红</div>
+            <div>只排命身宫、五行局、十二宫、主星与四化；没有庙旺利陷、大限流年、格局。</div>
+          </div>
+        )}
       </div>
     </div>
   )
@@ -1938,14 +2187,16 @@ function ZiweiPanel(): ReactElement {
   const [hour, setHour] = useState('')
   const [longitude, setLongitude] = useState('')
   const [hint, setHint] = useState('')
+  const { items: recent, remember, forget } = useRecent('ziwei')
 
-  const cast = (): void => {
-    const day = date.trim()
+  // 排盘逻辑抽成带参函数：按钮、示例、点击「最近排过」三条路径共用
+  const runCast = (dayRaw: string, hourRaw: string, lngRaw: string): void => {
+    const day = dayRaw.trim()
     if (day === '') {
       setHint('紫微需要出生日期，格式 1998-08-23')
       return
     }
-    const hourText = hour.trim()
+    const hourText = hourRaw.trim()
     if (hourText === '') {
       setHint('紫微需要出生时辰（0–23），时辰不同命宫位置会变')
       return
@@ -1956,7 +2207,7 @@ function ZiweiPanel(): ReactElement {
       return
     }
     // 经度可选：留空按钟表时间，填了就按真太阳时校正（东经正、西经负）
-    const lngText = longitude.trim()
+    const lngText = lngRaw.trim()
     let lng: number | undefined
     if (lngText !== '') {
       const parsed = Number(lngText)
@@ -1968,11 +2219,22 @@ function ZiweiPanel(): ReactElement {
     }
     try {
       setHint('')
-      setChart(ziweiFromSolar(day, hourNum, lng))
+      const next = ziweiFromSolar(day, hourNum, lng)
+      setChart(next)
+      setDate(day)
+      setHour(hourText)
+      setLongitude(lngText)
+      remember({
+        key: `${day}|${hourText}|${lngText}`,
+        label: `${day} ${hourText}时${lngText === '' ? '' : ` · 经度 ${lngText}`} · ${next.wuXingJu} 命宫${next.mingGong}`,
+        params: { date: day, hour: hourText, longitude: lngText },
+      })
     } catch (error) {
       setHint(error instanceof Error ? error.message : '排盘失败')
     }
   }
+
+  const cast = (): void => { runCast(date, hour, longitude) }
 
   const FIELD: CSSProperties = {
     padding: '8px 10px', fontSize: 12, boxSizing: 'border-box', width: '100%',
@@ -2009,10 +2271,18 @@ function ZiweiPanel(): ReactElement {
           }}
         >排盘</button>
 
+        <ExampleButton onClick={() => { runCast('1998-08-23', '14', '') }} />
+
         {hint !== '' && <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-error, #dc2626)' }}>{hint}</div>}
 
+        <RecentChips
+          items={recent}
+          onPick={entry => { runCast(entry.params.date ?? '', entry.params.hour ?? '', entry.params.longitude ?? '') }}
+          onClear={forget}
+        />
+
         <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
-          输入公历日期即可，内部按农历年干支起盘。出生时辰决定命宫与身宫，无法留空。
+          公历日期按农历年干支起盘。时辰决定命宫与身宫，不能留空；经度仅用于真太阳时校正，不填按钟表时间。
         </div>
       </div>
 
