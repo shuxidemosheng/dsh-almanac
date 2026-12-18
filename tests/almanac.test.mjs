@@ -12,7 +12,9 @@ import { palaceOf } from '../lib/najia.js'
 import { zhuangGua } from '../lib/najia.js'
 import { renderLiuyao } from '../lib/render.js'
 import { dayGanOf } from '../lib/lunar-core.js'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 /**
  * 六十四卦装卦夹具（0.7.0）。
@@ -32,6 +34,8 @@ import { parseBaziArgs, parseLiurenArgs, parsePickArgs } from '../lib/commands.j
 import { renderAlmanac, renderBazi, renderMeihua, renderPick, renderXiaoLiuRen, digestOf } from '../lib/render.js'
 import { holidayOf, announcedYears } from '../lib/festival-data.js'
 import { buildMonthGrid, shiftMonth } from '../lib/calendar-month.js'
+import { eventsOnDate, eventOccursOn, lunarMonthDayOf, nextOccurrence, normalizeEventInput, ymdOfLocalDate } from '../lib/calendar-core.js'
+import { createCalendarRpcHandler, loadCalendarEvents } from '../lib/calendar-store.js'
 
 // —— 今日黄历 ——
 
@@ -1429,4 +1433,187 @@ test('工具经度参数：xiaoliuren / gua_divine 透传 longitude 并返回 so
   assert.ok(liuyao.liuyao.solarTime !== undefined)
   assert.ok(Math.round(liuyao.liuyao.solarTime.deltaMinutes) < -120)
   assert.ok(gua.output.render({}, liuyao)[0].text.includes('**真太阳时校正**'))
+})
+
+// —— 0.18.0：日历事件核心与存储 ——
+
+test('calendar 输入校验：标题/日期/时间/重复/提醒/备注边界', () => {
+  const ok = normalizeEventInput({
+    title: ' 体检 ', date: '2026-12-20', time: '09:30', repeat: 'yearly-solar', remindBefore: 60, note: ' 空腹 ',
+  })
+  assert.equal(ok.ok, true)
+  assert.deepEqual(ok.value, { title: '体检', date: '2026-12-20', time: '09:30', repeat: 'yearly-solar', remindBefore: 60, note: '空腹' })
+  // 缺省值：repeat=none、remindBefore=0、无 time/note
+  const minimal = normalizeEventInput({ title: '交房租', date: '2026-12-31' })
+  assert.equal(minimal.ok, true)
+  assert.deepEqual(minimal.value, { title: '交房租', date: '2026-12-31', repeat: 'none', remindBefore: 0 })
+  // 非法输入逐项拒绝
+  assert.equal(normalizeEventInput(null).ok, false)
+  assert.match(normalizeEventInput({ title: '  ', date: '2026-12-31' }).message, /标题/)
+  assert.match(normalizeEventInput({ title: 'x', date: '2026-02-30' }).message, /日期/)
+  assert.match(normalizeEventInput({ title: 'x', date: '2026-12-31', time: '24:00' }).message, /时间/)
+  assert.match(normalizeEventInput({ title: 'x', date: '2026-12-31', repeat: 'weekly' }).message, /重复/)
+  assert.match(normalizeEventInput({ title: 'x', date: '2026-12-31', remindBefore: -1 }).message, /提醒/)
+  assert.match(normalizeEventInput({ title: 'x', date: '2026-12-31', remindBefore: 10081 }).message, /提醒/)
+  assert.match(normalizeEventInput({ title: 'x', date: '2026-12-31', note: 'a'.repeat(501) }).message, /备注/)
+})
+
+test('calendar 发生日：一次性 / 每年公历 / 每年农历（含闰月按本月）', () => {
+  const once = { id: 'e1', title: '体检', date: '2026-12-20', time: '09:30', repeat: 'none', remindBefore: 0, createdAt: '' }
+  assert.equal(eventOccursOn(once, '2026-12-20'), true)
+  assert.equal(eventOccursOn(once, '2026-12-21'), false)
+  assert.equal(eventOccursOn(once, '2027-12-20'), false)
+
+  const yearly = { id: 'e2', title: '生日', date: '2020-05-01', repeat: 'yearly-solar', remindBefore: 0, createdAt: '' }
+  assert.equal(eventOccursOn(yearly, '2026-05-01'), true)
+  assert.equal(eventOccursOn(yearly, '2026-05-02'), false)
+  assert.equal(eventOccursOn(yearly, '2019-05-01'), false) // 基准日之前不回溯
+  // 2 月 29 日只在闰年出现
+  const leap = { id: 'e3', title: '闰日', date: '2024-02-29', repeat: 'yearly-solar', remindBefore: 0, createdAt: '' }
+  assert.equal(eventOccursOn(leap, '2028-02-29'), true)
+  assert.equal(eventOccursOn(leap, '2027-02-28'), false)
+  assert.equal(eventOccursOn(leap, '2027-03-01'), false)
+
+  // 农历周年：2026-12-18 是农历冬月初十
+  assert.deepEqual({ month: lunarMonthDayOf('2026-12-18').month, day: lunarMonthDayOf('2026-12-18').day }, { month: 11, day: 10 })
+  const lunar = { id: 'e4', title: '农历生日', date: '2026-12-18', repeat: 'yearly-lunar', remindBefore: 0, createdAt: '' }
+  // 找到 2027 年里农历冬月初十对应的公历日
+  let nextLunarDate = null
+  for (let offset = 1; offset <= 400; offset++) {
+    const d = new Date(Date.UTC(2026, 11, 18 + offset)).toISOString().slice(0, 10)
+    const md = lunarMonthDayOf(d)
+    if (md.month === 11 && md.day === 10) { nextLunarDate = d; break }
+  }
+  assert.ok(nextLunarDate !== null)
+  assert.equal(eventOccursOn(lunar, nextLunarDate), true)
+  assert.equal(eventOccursOn(lunar, '2026-12-19'), false)
+  // 闰月按本月计：2025-07-25 是闰六月初一；基准在 2025 闰六月初一，2026 六月初一也应命中
+  const leapBase = { id: 'e5', title: '六月初一', date: '2025-07-25', repeat: 'yearly-lunar', remindBefore: 0, createdAt: '' }
+  assert.deepEqual({ month: lunarMonthDayOf('2025-07-25').month, day: lunarMonthDayOf('2025-07-25').day }, { month: 6, day: 1 })
+  let nextSixth = null
+  for (let offset = 1; offset <= 400; offset++) {
+    const d = new Date(Date.UTC(2025, 6, 25 + offset)).toISOString().slice(0, 10)
+    const md = lunarMonthDayOf(d)
+    if (md.month === 6 && md.day === 1 && d > '2025-08-01') { nextSixth = d; break }
+  }
+  assert.ok(nextSixth !== null)
+  assert.equal(eventOccursOn(leapBase, nextSixth), true)
+
+  // 某天事件列表：全天在前、按时间升序
+  const list = eventsOnDate([
+    { id: 'a', title: 'B 会', date: '2026-12-18', time: '14:00', repeat: 'none', remindBefore: 0, createdAt: '' },
+    { id: 'b', title: 'A 全天', date: '2026-12-18', repeat: 'none', remindBefore: 0, createdAt: '' },
+    { id: 'c', title: 'C 早', date: '2026-12-18', time: '08:00', repeat: 'none', remindBefore: 0, createdAt: '' },
+    { id: 'd', title: '别的天', date: '2026-12-19', repeat: 'none', remindBefore: 0, createdAt: '' },
+  ], '2026-12-18')
+  assert.deepEqual(list.map(item => item.id), ['b', 'c', 'a'])
+})
+
+test('calendar 下一次发生：一次性过期返回 null、公历周年跨年、农历周年逐日找到', () => {
+  const now = new Date(2026, 11, 18, 12, 0, 0)
+  const past = { id: 'p', title: '过期', date: '2026-12-17', time: '09:00', repeat: 'none', remindBefore: 0, createdAt: '' }
+  assert.equal(nextOccurrence(past, now), null)
+  const future = { id: 'f', title: '将来', date: '2026-12-18', time: '13:00', repeat: 'none', remindBefore: 0, createdAt: '' }
+  const nextFuture = nextOccurrence(future, now)
+  assert.ok(nextFuture !== null)
+  assert.equal(ymdOfLocalDate(nextFuture), '2026-12-18')
+  assert.equal(nextFuture.getHours(), 13)
+  // 全天事件按 09:00 计
+  const allDay = { id: 'a', title: '全天', date: '2026-12-19', repeat: 'none', remindBefore: 0, createdAt: '' }
+  const nextAllDay = nextOccurrence(allDay, now)
+  assert.ok(nextAllDay !== null)
+  assert.equal(nextAllDay.getHours(), 9)
+  // 每年公历：今年已过 → 明年
+  const yearly = { id: 'y', title: '元旦', date: '2026-01-01', repeat: 'yearly-solar', remindBefore: 0, createdAt: '' }
+  const nextYearly = nextOccurrence(yearly, now)
+  assert.ok(nextYearly !== null)
+  assert.equal(ymdOfLocalDate(nextYearly), '2027-01-01')
+  // 农历周年：冬月初十，2026-12-18 当天 09:00 已过 → 下一次在下一年农历冬月初十
+  const lunar = { id: 'l', title: '农历生日', date: '2026-12-18', repeat: 'yearly-lunar', remindBefore: 0, createdAt: '' }
+  const nextLunar = nextOccurrence(lunar, now)
+  assert.ok(nextLunar !== null)
+  assert.ok(nextLunar.getTime() > now.getTime())
+  const md = lunarMonthDayOf(ymdOfLocalDate(nextLunar))
+  assert.deepEqual({ month: md.month, day: md.day }, { month: 11, day: 10 })
+})
+
+test('calendar RPC 注册：apply 在 connection+webServer 就绪后注册 /almanac-calendar 通道', async () => {
+  const mod = await import('../lib/index.js')
+  const tools = new Map()
+  const logger = { info() {}, warn() {}, error() {}, debug() {} }
+  let injectedDeps = null
+  let channel = null
+  let handler = null
+  const connection = {
+    rpc: {
+      handle(ch, h) {
+        channel = ch
+        handler = h
+        return () => {}
+      },
+    },
+  }
+  const ctx = {
+    tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
+    logger,
+    get: () => undefined,
+    inject(deps, callback) {
+      injectedDeps = deps
+      callback({ get: name => (name === 'connection' ? connection : undefined) })
+    },
+  }
+  mod.apply(ctx, undefined)
+  // 必须同时等 connection 与 webServer：Connection 的通用 RPC 通道挂在 WebServer 路由上
+  assert.deepEqual(injectedDeps, ['connection', 'webServer'])
+  assert.equal(channel, '/almanac-calendar')
+  assert.equal(typeof handler, 'function')
+})
+
+test('calendar RPC：add/list/remove 持久化到 JSON 文件，非法输入与坏文件安全降级', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'almanac-cal-'))
+  const file = join(dir, 'calendar.json')
+  try {
+    const rpc = createCalendarRpcHandler(file)
+    // 空文件/不存在：list 返回空
+    assert.deepEqual(await rpc('list', {}), { ok: true, value: { events: [] } })
+    // 非法输入
+    const bad = await rpc('add', { title: '', date: '2026-12-18' })
+    assert.equal(bad.ok, false)
+    assert.equal(bad.error.code, 'calendar/invalid')
+    // 新增
+    const added = await rpc('add', { title: '体检', date: '2026-12-20', time: '09:30', repeat: 'none', remindBefore: 10 })
+    assert.equal(added.ok, true)
+    assert.match(added.value.event.id, /^ev-[0-9a-f]{8}$/)
+    assert.equal(added.value.event.title, '体检')
+    // 新 handler 实例读取同一文件：持久化生效
+    const rpc2 = createCalendarRpcHandler(file)
+    const listed = await rpc2('list', {})
+    assert.equal(listed.ok, true)
+    assert.equal(listed.value.events.length, 1)
+    assert.equal(listed.value.events[0].title, '体检')
+    // 删除
+    const removed = await rpc2('remove', { id: added.value.event.id })
+    assert.deepEqual(removed, { ok: true, value: { removed: added.value.event.id } })
+    assert.equal((await rpc2('list', {})).value.events.length, 0)
+    const missing = await rpc2('remove', { id: 'ev-00000000' })
+    assert.equal(missing.ok, false)
+    assert.equal(missing.error.code, 'calendar/not-found')
+    // 未知端点
+    const unknown = await rpc2('nope', {})
+    assert.equal(unknown.ok, false)
+    assert.equal(unknown.error.code, 'calendar/unknown-endpoint')
+    // 坏文件：list 安全降级为空，不抛错；坏记录被跳过
+    writeFileSync(file, '{not json', 'utf8')
+    assert.deepEqual(loadCalendarEvents(file), [])
+    writeFileSync(file, JSON.stringify({ version: 1, events: [
+      { id: 'ok-1', title: '好记录', date: '2026-12-18', repeat: 'none', remindBefore: 0, createdAt: '2026-12-18T00:00:00.000Z' },
+      { id: 'bad-1', title: '', date: 'nope' },
+      null,
+    ] }), 'utf8')
+    const mixed = loadCalendarEvents(file)
+    assert.equal(mixed.length, 1)
+    assert.equal(mixed[0].id, 'ok-1')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

@@ -29,6 +29,7 @@ import { fortuneDraw } from './fortune.js'
 import { dailyQuote } from './quotes.js'
 import { renderAlmanac, renderBazi, renderFortune, renderPick, renderRange, renderXiaoLiuRen, renderGua } from './render.js'
 import { registerCommands } from './commands.js'
+import { createCalendarRpcHandler } from './calendar-store.js'
 import type { AlmanacConfig } from './types.js'
 import type { BaziInput } from './lunar-core.js'
 
@@ -1469,4 +1470,31 @@ export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
 
   // 斜杠命令：软探测注册（服务缺失/名字被占用都只降级，不影响工具）。
   registerCommands(ctx)
+
+  // 日历事件 RPC（0.18.0）：等宿主 connection + webServer 服务就绪后再注册（/almanac-calendar）。
+  // 两者缺一不可（Connection 的通用 RPC 通道要挂在 WebServer 路由上）；旧宿主缺服务时回调
+  // 不触发，也不影响工具注册；注册失败只告警。
+  try {
+    const inject = (ctx as unknown as { inject?: (deps: string[], callback: (scoped: Context) => void) => unknown }).inject
+    if (typeof inject === 'function') {
+      inject.call(ctx, ['connection', 'webServer'], (scoped: Context) => {
+        try {
+          const connection = (scoped as unknown as { get?: (name: string) => unknown }).get?.('connection') as
+            | { rpc?: { handle?: (channel: string, handler: (endpoint: string, payload: unknown) => Promise<unknown>) => unknown } }
+            | undefined
+          if (connection?.rpc?.handle !== undefined) {
+            connection.rpc.handle('/almanac-calendar', createCalendarRpcHandler())
+          }
+        } catch (error) {
+          ctx.logger.warn(
+            `dsh-almanac: calendar RPC unavailable — ${error instanceof Error ? error.message : String(error)}`,
+          )
+        }
+      })
+    }
+  } catch (error) {
+    ctx.logger.warn(
+      `dsh-almanac: calendar RPC unavailable — ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
 }

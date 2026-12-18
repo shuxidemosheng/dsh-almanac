@@ -28,6 +28,8 @@
  * @module dsh-almanac/client
  */
 interface ClientCtx {
+    /** Cordis 服务读取（0.18.0：读 connection 做日程 RPC；旧宿主可能没有）。 */
+    get?(name: string): unknown;
     slots: {
         inject(slot: string, register: () => void): void;
         register(def: {

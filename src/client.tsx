@@ -43,6 +43,11 @@ import signData from '../data/guanyin-100.json' with { type: 'json' }
 import { buildMonthGrid, shiftMonth } from './calendar-month.js'
 import { dailyFortune } from './fortune-daily.js'
 import { applyCheckIn, checkInsInMonth, effectiveStreak, loadCheckIn, milestoneFor, totalCheckIns, yearSummary } from './checkin-core.js'
+import {
+  eventsOnDate, lunarMonthDayOf, nextOccurrence, ymdOfLocalDate,
+  CALENDAR_REPEATS, REMIND_PRESETS,
+  type CalendarEvent, type CalendarEventInput, type CalendarRepeat,
+} from './calendar-core.js'
 import type { CheckInState } from './checkin-core.js'
 import { dailyQuote } from './quotes.js'
 import { digestOf } from './render.js'
@@ -58,6 +63,8 @@ import type { ZiweiLeapMonthRule } from './ziwei.js'
 
 // —— 客户端 ctx 的最小本地类型 ——
 interface ClientCtx {
+  /** Cordis 服务读取（0.18.0：读 connection 做日程 RPC；旧宿主可能没有）。 */
+  get?(name: string): unknown
   slots: {
     inject(slot: string, register: () => void): void
     register(def: {
@@ -109,8 +116,8 @@ interface UiState {
   revealCollapsedDate?: string
   /** 开发者视角（0.5.0）：卡片是否展示宜忌的开发语义翻译，默认关，记在本机。 */
   developerView: boolean
-  /** 视图（0.5.0 日/月；0.16.0 加年度回顾）：日卡 / 月历网格 / 年度回顾。 */
-  view: 'day' | 'month' | 'year'
+  /** 视图（0.5.0 日/月；0.16.0 加年度回顾；0.18.0 加日程管理）：日卡 / 月历网格 / 年度回顾 / 日程。 */
+  view: 'day' | 'month' | 'year' | 'events'
 }
 
 const DEF_GEOM: Geom = { x: null, y: null, w: null, h: null }
@@ -125,7 +132,7 @@ function loadState(): UiState {
         hidden: parsed.hidden === true,
         minimized: parsed.minimized === true,
         developerView: parsed.developerView === true,
-        view: parsed.view === 'month' ? 'month' : parsed.view === 'year' ? 'year' : 'day',
+        view: parsed.view === 'month' ? 'month' : parsed.view === 'year' ? 'year' : parsed.view === 'events' ? 'events' : 'day',
         revealCollapsedDate: typeof parsed.revealCollapsedDate === 'string' && parsed.revealCollapsedDate !== ''
           ? parsed.revealCollapsedDate
           : undefined,
@@ -301,6 +308,180 @@ const checkinStore = (() => {
     },
   }
 })()
+
+// —— 日历事件 store（0.18.0）：经宿主 Connection RPC 读写服务端 JSON 文件 ——
+
+/** 最近一次 apply 拿到的客户端 Cordis 上下文（用于读取 connection 服务）。 */
+let clientCtx: ClientCtx | null = null
+
+interface CalendarRpcResponse {
+  ok: boolean
+  value?: unknown
+  error?: { code?: string; message?: string }
+}
+interface CalendarRpcCaller {
+  call(channel: string, endpoint: string, payload: unknown, signal?: AbortSignal): Promise<CalendarRpcResponse>
+}
+
+/** 取宿主的通用 RPC 调用器；旧宿主/无连接服务时返回 null。 */
+function calendarRpc(): CalendarRpcCaller | null {
+  const connection = clientCtx?.get?.('connection') as { rpc?: { call?: unknown } } | undefined
+  if (typeof connection?.rpc?.call !== 'function') return null
+  return connection.rpc as unknown as CalendarRpcCaller
+}
+
+interface CalendarSnapshot {
+  /** 宿主是否提供 connection.rpc（旧宿主可能没有） */
+  available: boolean
+  loaded: boolean
+  events: CalendarEvent[]
+  error: string | null
+}
+
+const calendarStore = (() => {
+  let state: CalendarSnapshot = { available: false, loaded: false, events: [], error: null }
+  const listeners = new Set<() => void>()
+  function emit(): void { listeners.forEach(listener => listener()) }
+  function update(next: Partial<CalendarSnapshot>): void { state = { ...state, ...next }; emit() }
+
+  async function refresh(): Promise<void> {
+    const rpc = calendarRpc()
+    if (rpc === null) { update({ available: false, loaded: true }); return }
+    try {
+      const res = await rpc.call('/almanac-calendar', 'list', {})
+      if (res.ok === true) {
+        const value = res.value as { events?: unknown } | undefined
+        const events = Array.isArray(value?.events) ? value.events as CalendarEvent[] : []
+        update({ available: true, loaded: true, events, error: null })
+      } else {
+        update({ available: true, loaded: true, error: res.error?.message ?? '读取日程失败' })
+      }
+    } catch (error) {
+      update({ available: true, loaded: true, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  async function add(input: CalendarEventInput): Promise<string | null> {
+    const rpc = calendarRpc()
+    if (rpc === null) return '当前宿主版本不支持本地日程'
+    try {
+      const res = await rpc.call('/almanac-calendar', 'add', input)
+      if (res.ok === true) { await refresh(); return null }
+      return res.error?.message ?? '保存日程失败'
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+  }
+
+  async function remove(id: string): Promise<string | null> {
+    const rpc = calendarRpc()
+    if (rpc === null) return '当前宿主版本不支持本地日程'
+    try {
+      const res = await rpc.call('/almanac-calendar', 'remove', { id })
+      if (res.ok === true) { await refresh(); return null }
+      return res.error?.message ?? '删除日程失败'
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+  }
+
+  return {
+    getSnapshot(): CalendarSnapshot { return state },
+    subscribe(listener: () => void): () => void { listeners.add(listener); return () => { listeners.delete(listener) } },
+    refresh,
+    add,
+    remove,
+  }
+})()
+
+/** 应用内提醒横幅（系统通知不可用/被拒时的兜底，不落盘）。 */
+const reminderBannerStore = (() => {
+  let message: string | null = null
+  const listeners = new Set<() => void>()
+  return {
+    getSnapshot(): string | null { return message },
+    subscribe(listener: () => void): () => void { listeners.add(listener); return () => { listeners.delete(listener) } },
+    show(text: string): void { message = text; listeners.forEach(listener => listener()) },
+    clear(): void { message = null; listeners.forEach(listener => listener()) },
+  }
+})()
+
+const REMINDER_GRACE_MS = 10 * 60 * 1000
+const NOTIFIED_KEY = 'dsh-almanac-calendar-notified'
+
+function readNotified(): Record<string, boolean> {
+  try {
+    const raw = window.localStorage.getItem(NOTIFIED_KEY)
+    if (raw === null) return {}
+    const parsed = JSON.parse(raw) as unknown
+    return typeof parsed === 'object' && parsed !== null ? parsed as Record<string, boolean> : {}
+  } catch { return {} }
+}
+
+function writeNotified(map: Record<string, boolean>): void {
+  try { window.localStorage.setItem(NOTIFIED_KEY, JSON.stringify(map)) } catch { /* 忽略 */ }
+}
+
+/** 弹系统通知；不可用/被拒时退回卡片内横幅。 */
+function showReminder(text: string): void {
+  try {
+    if (typeof Notification !== 'undefined') {
+      const deliver = (): boolean => {
+        try { new Notification('黄历日程', { body: text }); return true } catch { return false }
+      }
+      if (Notification.permission === 'granted') {
+        if (deliver()) return
+      } else if (Notification.permission === 'default') {
+        void Notification.requestPermission().then(result => {
+          if (result === 'granted' && deliver()) return
+          reminderBannerStore.show(text)
+        }).catch(() => { reminderBannerStore.show(text) })
+        return
+      }
+    }
+  } catch { /* 走横幅兜底 */ }
+  reminderBannerStore.show(text)
+}
+
+function formatRemindBefore(minutes: number): string {
+  if (minutes <= 0) return '准时'
+  if (minutes % 1440 === 0) return `提前 ${minutes / 1440} 天`
+  if (minutes % 60 === 0) return `提前 ${minutes / 60} 小时`
+  return `提前 ${minutes} 分钟`
+}
+
+/** 轮询检查到点的日程提醒（应用运行时生效；窗口在后台可能被宿主节流）。 */
+function checkCalendarReminders(): void {
+  const snapshot = calendarStore.getSnapshot()
+  if (!snapshot.available || snapshot.events.length === 0) return
+  const now = new Date()
+  const searchFrom = new Date(now.getTime() - REMINDER_GRACE_MS)
+  const notified = readNotified()
+  let changed = false
+  for (const event of snapshot.events) {
+    const occurrence = nextOccurrence(event, searchFrom)
+    if (occurrence === null) continue
+    const remindAt = occurrence.getTime() - event.remindBefore * 60_000
+    if (remindAt > now.getTime() || now.getTime() > remindAt + REMINDER_GRACE_MS) continue
+    const key = `${event.id}|${ymdOfLocalDate(occurrence)}|${event.time ?? 'allday'}`
+    if (notified[key] === true) continue
+    notified[key] = true
+    changed = true
+    const when = event.time ?? '全天'
+    showReminder(`${ymdOfLocalDate(occurrence)} ${when} · ${event.title}${event.remindBefore > 0 ? `（${formatRemindBefore(event.remindBefore)}提醒）` : ''}`)
+  }
+  if (changed) {
+    // 只保留最近 120 条通知记录，避免无限增长
+    const keys = Object.keys(notified)
+    if (keys.length > 120) {
+      const trimmed: Record<string, boolean> = {}
+      for (const key of keys.slice(-120)) trimmed[key] = true
+      writeNotified(trimmed)
+    } else {
+      writeNotified(notified)
+    }
+  }
+}
 
 // —— 会话界面活跃标记（todo-plus 模式：dock 桥卸载 = 离开会话视图，浮窗隐藏） ——
 
@@ -509,7 +690,13 @@ const devChipStyle: CSSProperties = {
 }
 
 /** 卡片正文（展开态）。 */
-function AlmanacCardBody({ almanac, palette, showDev }: { almanac: AlmanacDay; palette: Palette; showDev: boolean }): ReactNode {
+function AlmanacCardBody({ almanac, palette, showDev, events }: {
+  almanac: AlmanacDay
+  palette: Palette
+  showDev: boolean
+  /** 当日日程（0.18.0）：由 AlmanacPanel 按 almanac.date 过滤后传入 */
+  events?: readonly CalendarEvent[]
+}): ReactNode {
   const countdown = jieQiCountdown(almanac)
   const coverageHint = holidayCoverageHint(almanac.date)
   // 复制反馈：1.6s 后自动恢复，避免按钮永久停在"已复制"。
@@ -576,6 +763,23 @@ function AlmanacCardBody({ almanac, palette, showDev }: { almanac: AlmanacDay; p
             ? `法定 ${almanac.holiday.label}假期${almanac.holiday.dayIndex !== undefined && almanac.holiday.totalDays !== undefined ? ` 第${almanac.holiday.dayIndex}/${almanac.holiday.totalDays}天` : ''}`
             : `法定 ${almanac.holiday.label}调休上班`}
           {almanac.holiday.source === 'estimated' ? '（预计）' : ''}
+        </div>
+      )}
+      {/* 当日日程（0.18.0）：今天显示「今日日程」，回看其他日期显示「当日日程」 */}
+      {events !== undefined && events.length > 0 && (
+        <div style={{ marginTop: 3 }}>
+          <span style={{
+            ...rowLabelStyle, display: 'inline-block', padding: '1px 6px', borderRadius: 4, fontSize: 11,
+            background: `color-mix(in srgb, ${palette.gold} 18%, transparent)`, color: palette.gold,
+          }}>{almanac.date === todayYmd() ? '今日日程' : '当日日程'}</span>
+          {events.map(event => (
+            <div key={event.id} style={{ fontSize: 11, color: 'var(--dsw-alias-label-primary, #e6e6e6)' }}>
+              <span style={{ color: palette.seal }}>{event.time ?? '全天'}</span> {event.title}
+              {event.repeat !== 'none' && (
+                <span style={{ color: 'var(--dsw-alias-label-secondary, #b5b1a9)' }}> · {repeatLabel(event.repeat)}</span>
+              )}
+            </div>
+          ))}
         </div>
       )}
       {showDev && almanac.devHints !== undefined && (
@@ -714,6 +918,9 @@ function AlmanacPanel(): ReactElement {
   // 打卡历史（0.15.0）：月视图标已打卡日、月历头显示本月打卡天数。
   const checkinState = useSyncExternalStore(checkinStore.subscribe, checkinStore.getSnapshot)
   const checkinDates = useMemo(() => new Set(checkinState.history ?? []), [checkinState.history])
+  // 日历事件（0.18.0）：月历事件点、当日日程、日程页与提醒横幅。
+  const calendarState = useSyncExternalStore(calendarStore.subscribe, calendarStore.getSnapshot)
+  const reminderBanner = useSyncExternalStore(reminderBannerStore.subscribe, reminderBannerStore.getSnapshot)
   const panelRef = useRef<HTMLDivElement | null>(null)
   // 窗口尺寸变化时锚定位置会变，强制重算一次
   const [, resizeTick] = useState(0)
@@ -721,6 +928,10 @@ function AlmanacPanel(): ReactElement {
     const onResize = (): void => resizeTick(n => n + 1)
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
+  }, [])
+  // 面板挂载时刷新一次日程：插件激活瞬间 connection 服务可能还没就绪。
+  useEffect(() => {
+    void calendarStore.refresh().then(() => { checkCalendarReminders() })
   }, [])
 
   const minimized = state.minimized
@@ -896,13 +1107,15 @@ function AlmanacPanel(): ReactElement {
         onPointerUp={onHeaderPointerUp}
       >
         <span style={titleStyle}>
-          {view === 'year'
-            ? `🧧 黄历 · ${yearCursor}年 回顾`
-            : view === 'month'
-              ? `🧧 黄历 · ${monthCursor.year}年${monthCursor.month}月`
-              : snap.viewingToday
-                ? `🧧 今日黄历 · ${snap.data.lunarText.replace(/^[^(]*\(/, '').replace(/\)/, '')}`
-                : `🧧 黄历 · ${snap.dateText.slice(5)} 回看`}
+          {view === 'events'
+            ? '🧧 黄历 · 日程'
+            : view === 'year'
+              ? `🧧 黄历 · ${yearCursor}年 回顾`
+              : view === 'month'
+                ? `🧧 黄历 · ${monthCursor.year}年${monthCursor.month}月`
+                : snap.viewingToday
+                  ? `🧧 今日黄历 · ${snap.data.lunarText.replace(/^[^(]*\(/, '').replace(/\)/, '')}`
+                  : `🧧 黄历 · ${snap.dateText.slice(5)} 回看`}
         </span>
         <span style={{ flex: 1 }} />
         {/* 回看历史日期时才出现"今"按钮，平时不占位 */}
@@ -918,7 +1131,7 @@ function AlmanacPanel(): ReactElement {
         )}
         <button
           style={iconBtnStyle}
-          title={view === 'month' ? '回到今日' : view === 'year' ? '返回月历' : '查看月历'}
+          title={view === 'month' ? '回到今日' : (view === 'year' || view === 'events') ? '返回月历' : '查看月历'}
           onClick={(event) => {
             event.stopPropagation()
             uiStore.set({ view: view === 'month' ? 'day' : 'month' }, { persist: true })
@@ -945,41 +1158,74 @@ function AlmanacPanel(): ReactElement {
       </div>
       {/* 正文：最小化时只留标题条；展开时卡片正文 + 打卡区（同在滚动区内，
           卡片被用户缩矮时打卡区随正文滚动可达，不会被 overflow:hidden 裁掉） */}
+      {/* 日程提醒横幅（0.18.0）：系统通知不可用/被拒时的卡片内兜底 */}
+      {!minimized && reminderBanner !== null && (
+        <div style={{
+          flexShrink: 0, display: 'flex', alignItems: 'center', gap: 6, padding: '4px 10px',
+          background: `color-mix(in srgb, ${palette.seal} 10%, transparent)`,
+          borderBottom: `1px solid ${palette.revealBorder}`, fontSize: 11,
+        }}>
+          <span style={{ color: palette.seal }}>⏰</span>
+          <span style={{ flex: 1, color: palette.ink }}>{reminderBanner}</span>
+          <button
+            onClick={() => reminderBannerStore.clear()}
+            title="关闭提醒"
+            style={{ border: 'none', background: 'transparent', color: 'var(--dsw-alias-label-secondary, #b5b1a9)', cursor: 'pointer', fontSize: 12, lineHeight: 1, padding: 0 }}
+          >×</button>
+        </div>
+      )}
       {/* 正文（flex:1 滚动区）+ 钉底的打卡行（flexShrink:0，永远可见；运势面超高时行内滚动） */}
       {!minimized && (
         <div style={view === 'day'
           ? { ...bodyStyle, flex: '1 1 auto', minHeight: 40, overflowY: 'auto' }
           : { flex: '1 1 auto', minHeight: 40, overflowY: 'auto' }}>
-          {view === 'year'
+          {view === 'events'
             ? (
-              <YearReviewView
-                year={yearCursor}
-                history={checkinState.history ?? []}
+              <EventsView
                 palette={palette}
-                onShiftYear={(delta) => setYearCursor(prev => prev + delta)}
+                snapshot={calendarState}
                 onBack={() => uiStore.set({ view: 'month' }, { persist: false })}
               />
             )
-            : view === 'month'
+            : view === 'year'
               ? (
-                <MonthView
-                  cursor={monthCursor}
-                  onShift={(delta) => setMonthCursor(prev => shiftMonth(prev.year, prev.month, delta))}
-                  onPick={(date) => {
-                    almanacStore.select(date)
-                    // 选中即切回日视图；view 不落盘，下次打开仍默认今日
-                    uiStore.set({ view: 'day' }, { persist: false })
-                  }}
-                  onOpenYear={() => {
-                    setYearCursor(new Date().getFullYear())
-                    uiStore.set({ view: 'year' }, { persist: false })
-                  }}
+                <YearReviewView
+                  year={yearCursor}
+                  history={checkinState.history ?? []}
                   palette={palette}
-                  today={todayYmd()}
-                  checkinDates={checkinDates}
+                  onShiftYear={(delta) => setYearCursor(prev => prev + delta)}
+                  onBack={() => uiStore.set({ view: 'month' }, { persist: false })}
                 />
               )
-              : <AlmanacCardBody almanac={snap.data} palette={palette} showDev={state.developerView} />}
+              : view === 'month'
+                ? (
+                  <MonthView
+                    cursor={monthCursor}
+                    onShift={(delta) => setMonthCursor(prev => shiftMonth(prev.year, prev.month, delta))}
+                    onPick={(date) => {
+                      almanacStore.select(date)
+                      // 选中即切回日视图；view 不落盘，下次打开仍默认今日
+                      uiStore.set({ view: 'day' }, { persist: false })
+                    }}
+                    onOpenYear={() => {
+                      setYearCursor(new Date().getFullYear())
+                      uiStore.set({ view: 'year' }, { persist: false })
+                    }}
+                    onOpenEvents={() => uiStore.set({ view: 'events' }, { persist: false })}
+                    palette={palette}
+                    today={todayYmd()}
+                    checkinDates={checkinDates}
+                    events={calendarState.events}
+                  />
+                )
+                : (
+                  <AlmanacCardBody
+                    almanac={snap.data}
+                    palette={palette}
+                    showDev={state.developerView}
+                    events={eventsOnDate(calendarState.events, snap.data.date)}
+                  />
+                )}
         </div>
       )}
       {/* 打卡区只在"今天"出现：打卡/今日运势只对当天成立，回看历史日期时藏起来，
@@ -1180,23 +1426,36 @@ const monthNavBtnStyle: CSSProperties = {
  *
  * 0.6.0 起可点选：点任意格 → 切回日视图并展示该日完整黄历（由 almanacStore.select 驱动）。
  */
-function MonthView({ cursor, onShift, onPick, onOpenYear, palette, today, checkinDates }: {
+function MonthView({ cursor, onShift, onPick, onOpenYear, onOpenEvents, palette, today, checkinDates, events }: {
   cursor: { year: number; month: number }
   onShift: (delta: number) => void
   /** 点选某日（YYYY-MM-DD） */
   onPick: (date: string) => void
   /** 打开年度回顾（0.16.0） */
   onOpenYear: () => void
+  /** 打开日程管理（0.18.0） */
+  onOpenEvents: () => void
   palette: Palette
   today: string
   /** 已打卡日期集合（0.15.0）：格内右下角标 ✓，图例说明 */
   checkinDates: ReadonlySet<string>
+  /** 全部日程（0.18.0）：格内左下角标圆点，title 列出当天日程 */
+  events: readonly CalendarEvent[]
 }): ReactElement {
   // 每次月份/今天变化才重算 42 格；否则拖动卡片时不必反复算农历。
   const grid = useMemo(
     () => buildMonthGrid(cursor.year, cursor.month, today),
     [cursor.year, cursor.month, today],
   )
+  // 42 格 × 事件数的发生日映射；只在月份/事件变化时重算。
+  const eventsByDate = useMemo(() => {
+    const map = new Map<string, CalendarEvent[]>()
+    for (const cell of grid.cells) {
+      const list = eventsOnDate(events, cell.date)
+      if (list.length > 0) map.set(cell.date, list)
+    }
+    return map
+  }, [grid, events])
   const monthCheckIns = useMemo(() => {
     const prefix = `${String(cursor.year).padStart(4, '0')}-${String(cursor.month).padStart(2, '0')}-`
     let count = 0
@@ -1222,10 +1481,12 @@ function MonthView({ cursor, onShift, onPick, onOpenYear, palette, today, checki
         {WEEK_HEADS.map(head => (
           <div key={head} style={{ textAlign: 'center', color: secondary, fontSize: 10, paddingBottom: 2 }}>{head}</div>
         ))}
-        {grid.cells.map(cell => (
+        {grid.cells.map(cell => {
+          const dayEvents = eventsByDate.get(cell.date) ?? []
+          return (
           <div
             key={cell.date}
-            title={`${cell.date} ${cell.lunarLabel}${cell.holiday !== undefined ? ` · ${cell.holiday.status}（${cell.holiday.label}）` : ''}（点击查看该日黄历）`}
+            title={`${cell.date} ${cell.lunarLabel}${cell.holiday !== undefined ? ` · ${cell.holiday.status}（${cell.holiday.label}）` : ''}${dayEvents.length > 0 ? ` · 日程：${dayEvents.map(event => event.title).join('、')}` : ''}（点击查看该日黄历）`}
             onClick={() => onPick(cell.date)}
             style={{
               position: 'relative',
@@ -1275,30 +1536,254 @@ function MonthView({ cursor, onShift, onPick, onOpenYear, palette, today, checki
                 }}
               >✓</span>
             )}
+            {/* 日程标记（0.18.0）：当天有日程时左下角一个金色小圆点 */}
+            {dayEvents.length > 0 && (
+              <span
+                aria-label="有日程"
+                style={{
+                  position: 'absolute',
+                  bottom: 2,
+                  left: 4,
+                  width: 4,
+                  height: 4,
+                  borderRadius: '50%',
+                  background: palette.gold,
+                }}
+              />
+            )}
           </div>
-        ))}
+          )
+        })}
       </div>
       <div style={{ marginTop: 6, display: 'flex', alignItems: 'flex-start', gap: 8 }}>
         <div style={{ flex: 1, color: secondary, fontSize: 10 }}>
-          休 = 法定放假 · 班 = 调休上班 · 朱框 = 今天 · ✓ = 已打卡
+          休 = 法定放假 · 班 = 调休上班 · 朱框 = 今天 · ✓ = 已打卡 · • = 有日程
           {monthCheckIns > 0 && <span style={{ color: palette.seal }}>（本月已打卡 {monthCheckIns} 天）</span>}
         </div>
-        {/* 年度回顾入口（0.16.0） */}
+        <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+          {/* 日程入口（0.18.0） */}
+          <button
+            onClick={onOpenEvents}
+            title="查看与添加日程"
+            style={{
+              border: `1px solid ${palette.revealBorder}`,
+              background: 'transparent',
+              color: palette.ink,
+              borderRadius: 6,
+              padding: '2px 7px',
+              fontSize: 10,
+              lineHeight: 1.4,
+              cursor: 'pointer',
+            }}
+          >日程 ›</button>
+          {/* 年度回顾入口（0.16.0） */}
+          <button
+            onClick={onOpenYear}
+            title="查看年度打卡回顾"
+            style={{
+              border: `1px solid ${palette.revealBorder}`,
+              background: 'transparent',
+              color: palette.ink,
+              borderRadius: 6,
+              padding: '2px 7px',
+              fontSize: 10,
+              lineHeight: 1.4,
+              cursor: 'pointer',
+            }}
+          >年度回顾 ›</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// —— 日程管理视图（0.18.0） ——
+
+/** 重复方式的中文短标签。 */
+function repeatLabel(repeat: CalendarRepeat): string {
+  return repeat === 'yearly-solar' ? '每年公历' : repeat === 'yearly-lunar' ? '每年农历' : '不重复'
+}
+
+/** 日程表单输入框样式（纸本配色）。 */
+const eventFieldStyle: CSSProperties = {
+  width: '100%',
+  boxSizing: 'border-box',
+  border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))',
+  background: 'transparent',
+  color: 'var(--dsw-alias-label-primary, #e6e6e6)',
+  borderRadius: 6,
+  padding: '3px 6px',
+  fontSize: 11,
+  fontFamily: 'inherit',
+}
+
+/** 日程视图：新建/删除事件 + 列表 + 提醒说明；数据经 RPC 存服务端 JSON 文件。 */
+function EventsView({ palette, snapshot, onBack }: {
+  palette: Palette
+  snapshot: CalendarSnapshot
+  onBack: () => void
+}): ReactElement {
+  const [title, setTitle] = useState('')
+  const [date, setDate] = useState(() => todayYmd())
+  const [time, setTime] = useState('')
+  const [repeat, setRepeat] = useState<CalendarRepeat>('none')
+  const [remindBefore, setRemindBefore] = useState<number>(0)
+  const [note, setNote] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
+
+  const submit = (): void => {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    const input: CalendarEventInput = {
+      title,
+      date,
+      ...(time !== '' ? { time } : {}),
+      repeat,
+      remindBefore,
+      ...(note.trim() !== '' ? { note } : {}),
+    }
+    void calendarStore.add(input).then(message => {
+      setBusy(false)
+      if (message !== null) { setError(message); return }
+      setTitle('')
+      setNote('')
+    })
+  }
+
+  const remove = (id: string): void => {
+    setError(null)
+    void calendarStore.remove(id).then(message => { if (message !== null) setError(message) })
+  }
+
+  // 按下一次发生时间排序（已无下一次的一次性事件排最后）。
+  const sorted = useMemo(() => {
+    const now = new Date()
+    const list = snapshot.events.map(event => ({ event, next: nextOccurrence(event, now) }))
+    list.sort((a, b) => {
+      if (a.next === null && b.next === null) return a.event.date.localeCompare(b.event.date)
+      if (a.next === null) return 1
+      if (b.next === null) return -1
+      return a.next.getTime() - b.next.getTime()
+    })
+    return list
+  }, [snapshot.events])
+
+  return (
+    <div style={{ padding: '8px 12px 12px', fontSize: 11 }}>
+      <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>日程</div>
+      {!snapshot.available && snapshot.loaded && (
+        <div style={{ color: secondary, lineHeight: 1.7 }}>
+          当前宿主版本不支持本地日程（缺少连接服务），升级宿主后可在此添加日程。
+        </div>
+      )}
+      {snapshot.error !== null && (
+        <div style={{ marginBottom: 4, color: palette.ji, fontSize: 10 }}>{snapshot.error}</div>
+      )}
+      {snapshot.available && (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 6px' }}>
+            <input
+              style={{ ...eventFieldStyle, gridColumn: '1 / -1' }}
+              placeholder="标题（如：体检、妈妈生日）"
+              value={title}
+              maxLength={80}
+              onChange={event => setTitle(event.target.value)}
+            />
+            <input
+              style={eventFieldStyle}
+              type="date"
+              value={date}
+              title="日期"
+              onChange={event => setDate(event.target.value)}
+            />
+            <input
+              style={eventFieldStyle}
+              type="time"
+              value={time}
+              title="时间（留空 = 全天）"
+              onChange={event => setTime(event.target.value)}
+            />
+            <select
+              style={eventFieldStyle}
+              value={repeat}
+              title="重复方式"
+              onChange={event => setRepeat(event.target.value as CalendarRepeat)}
+            >
+              {CALENDAR_REPEATS.map(value => <option key={value} value={value}>{repeatLabel(value)}</option>)}
+            </select>
+            <select
+              style={eventFieldStyle}
+              value={remindBefore}
+              title="提前提醒"
+              onChange={event => setRemindBefore(Number(event.target.value))}
+            >
+              {REMIND_PRESETS.map(minutes => <option key={minutes} value={minutes}>{formatRemindBefore(minutes)}</option>)}
+            </select>
+            <input
+              style={{ ...eventFieldStyle, gridColumn: '1 / -1' }}
+              placeholder="备注（可选）"
+              value={note}
+              maxLength={500}
+              onChange={event => setNote(event.target.value)}
+            />
+          </div>
+          <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              onClick={submit}
+              disabled={busy}
+              style={{
+                border: `1px solid ${palette.revealBorder}`,
+                background: `color-mix(in srgb, ${palette.seal} 12%, transparent)`,
+                color: palette.ink,
+                borderRadius: 6,
+                padding: '3px 10px',
+                fontSize: 11,
+                cursor: busy ? 'default' : 'pointer',
+              }}
+            >{busy ? '保存中…' : '添加日程'}</button>
+            <span style={{ color: secondary, fontSize: 10 }}>时间留空 = 全天（按 09:00 提醒）</span>
+          </div>
+          {error !== null && <div style={{ marginTop: 4, color: palette.ji, fontSize: 10 }}>{error}</div>}
+          <div style={{ marginTop: 8 }}>
+            {snapshot.events.length === 0
+              ? <div style={{ color: secondary, fontSize: 10 }}>还没有日程。添加后会在月历格子里显示 • 标记，到点在应用内提醒。</div>
+              : sorted.map(({ event, next }) => (
+                <div key={event.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 6, padding: '3px 0', borderTop: `1px solid color-mix(in srgb, ${palette.revealBorder} 60%, transparent)` }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ color: palette.ink }}>
+                      <span style={{ color: palette.seal }}>{event.time ?? '全天'}</span> {event.title}
+                    </div>
+                    <div style={{ color: secondary, fontSize: 10, lineHeight: 1.6 }}>
+                      {event.date}
+                      {event.repeat === 'yearly-lunar' && ` · 农历${lunarMonthDayOf(event.date).monthText}月${lunarMonthDayOf(event.date).dayText}`}
+                      {event.repeat !== 'none' ? ` · ${repeatLabel(event.repeat)}` : ''}
+                      {' · '}{formatRemindBefore(event.remindBefore)}
+                      {next !== null && ` · 下次 ${ymdOfLocalDate(next)}${event.time !== undefined ? ` ${event.time}` : ''}`}
+                      {event.note !== undefined && ` · ${event.note}`}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => remove(event.id)}
+                    title="删除这条日程"
+                    style={{ border: 'none', background: 'transparent', color: secondary, cursor: 'pointer', fontSize: 11, padding: 0 }}
+                  >删除</button>
+                </div>
+              ))}
+          </div>
+        </>
+      )}
+      <div style={{ marginTop: 8, color: secondary, fontSize: 10, lineHeight: 1.6 }}>
+        提醒仅在应用运行时生效（窗口最小化/后台可能延迟）；关闭应用不会提醒。
+        农历周年按农历月/日匹配，闰月按本月计。日程保存在本机，不联网。
+      </div>
+      <div style={{ marginTop: 6 }}>
         <button
-          onClick={onOpenYear}
-          title="查看年度打卡回顾"
-          style={{
-            flexShrink: 0,
-            border: `1px solid ${palette.revealBorder}`,
-            background: 'transparent',
-            color: palette.ink,
-            borderRadius: 6,
-            padding: '2px 7px',
-            fontSize: 10,
-            lineHeight: 1.4,
-            cursor: 'pointer',
-          }}
-        >年度回顾 ›</button>
+          onClick={onBack}
+          style={{ border: 'none', background: 'transparent', color: secondary, fontSize: 10, cursor: 'pointer', padding: 0 }}
+        >‹ 返回月历</button>
       </div>
     </div>
   )
@@ -3099,9 +3584,32 @@ function applyInner(ctx: ClientCtx): void {
   const win = window as unknown as {
     __dshAlmanacTick?: number
     __dshAlmanacThemeObserver?: MutationObserver
+    __dshAlmanacCalendarTimer?: number
+    __dshAlmanacCalendarVisHandler?: () => void
+    __dshAlmanacCalendarFocusHandler?: () => void
   }
   if (win.__dshAlmanacTick !== undefined) window.clearInterval(win.__dshAlmanacTick)
   win.__dshAlmanacTick = window.setInterval(() => { almanacStore.tick() }, 60_000)
+
+  // 日程与提醒（0.18.0）：记住客户端 ctx 供 RPC 使用；拉取事件列表并启动提醒轮询。
+  clientCtx = ctx
+  void calendarStore.refresh().then(() => { checkCalendarReminders() })
+  if (win.__dshAlmanacCalendarTimer !== undefined) window.clearInterval(win.__dshAlmanacCalendarTimer)
+  win.__dshAlmanacCalendarTimer = window.setInterval(() => { checkCalendarReminders() }, 30_000)
+  const onCalendarVisible = (): void => {
+    if (document.visibilityState === 'hidden') return
+    void calendarStore.refresh().then(() => { checkCalendarReminders() })
+  }
+  if (win.__dshAlmanacCalendarVisHandler !== undefined) {
+    document.removeEventListener('visibilitychange', win.__dshAlmanacCalendarVisHandler)
+  }
+  win.__dshAlmanacCalendarVisHandler = onCalendarVisible
+  document.addEventListener('visibilitychange', onCalendarVisible)
+  if (win.__dshAlmanacCalendarFocusHandler !== undefined) {
+    window.removeEventListener('focus', win.__dshAlmanacCalendarFocusHandler)
+  }
+  win.__dshAlmanacCalendarFocusHandler = onCalendarVisible
+  window.addEventListener('focus', onCalendarVisible)
   // 主题切换即时重绘：观察宿主 body 的 data-ds-dark-theme 属性（0.4.1 配色按主题分支）。
   try {
     win.__dshAlmanacThemeObserver?.disconnect()

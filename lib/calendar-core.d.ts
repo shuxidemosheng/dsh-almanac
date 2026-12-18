@@ -1,0 +1,79 @@
+export type CalendarRepeat = 'none' | 'yearly-solar' | 'yearly-lunar';
+export declare const CALENDAR_REPEATS: readonly CalendarRepeat[];
+/** 提醒提前量（分钟）的常用档位；存储允许 0..MAX_REMIND_BEFORE 的任意整数。 */
+export declare const REMIND_PRESETS: readonly [0, 10, 60, 1440];
+export declare const MAX_REMIND_BEFORE = 10080;
+export declare const MAX_EVENTS = 500;
+export declare const MAX_TITLE_LENGTH = 80;
+export declare const MAX_NOTE_LENGTH = 500;
+/** 一条日历事件（服务端存储形状）。 */
+export interface CalendarEvent {
+    id: string;
+    title: string;
+    /** 公历基准日期 YYYY-MM-DD；yearly-lunar 时用它换算农历月日 */
+    date: string;
+    /** 可选时刻 HH:mm；缺省 = 全天（提醒按当天 09:00 计） */
+    time?: string;
+    repeat: CalendarRepeat;
+    /** 提前提醒分钟数（0 = 准时） */
+    remindBefore: number;
+    note?: string;
+    createdAt: string;
+}
+/** 新建事件时客户端/调用方传入的形状（无 id / createdAt）。 */
+export interface CalendarEventInput {
+    title: string;
+    date: string;
+    time?: string;
+    repeat?: CalendarRepeat;
+    remindBefore?: number;
+    note?: string;
+}
+export interface CalendarEventInputNormalized {
+    title: string;
+    date: string;
+    time?: string;
+    repeat: CalendarRepeat;
+    remindBefore: number;
+    note?: string;
+}
+export type ValidationResult = {
+    ok: true;
+    value: CalendarEventInputNormalized;
+} | {
+    ok: false;
+    message: string;
+};
+/** 农历月日（闰月折算为同月，month 1-12）。 */
+export interface LunarMonthDay {
+    month: number;
+    day: number;
+    monthText: string;
+    dayText: string;
+}
+/** 严格校验 YYYY-MM-DD（Date.UTC 会把 2026-13-40 滚动成合法日期，必须回读比对）。 */
+export declare function isValidYmd(text: string): boolean;
+/** 严格校验 HH:mm（00-23:00-59）。 */
+export declare function isValidHm(text: string): boolean;
+/** 校验并规范化新建事件的输入；失败返回可读中文原因。 */
+export declare function normalizeEventInput(raw: unknown): ValidationResult;
+/** 把磁盘上的记录规范化成 CalendarEvent；损坏/缺字段的记录返回 null（跳过，不拖垮列表）。 */
+export declare function normalizeStoredEvent(raw: unknown): CalendarEvent | null;
+/** 公历日期 → 农历月日（闰月折算为同月）。 */
+export declare function lunarMonthDayOf(date: string): LunarMonthDay;
+/** 把 Date 的本地日期转成 YYYY-MM-DD。 */
+export declare function ymdOfLocalDate(date: Date): string;
+/** 该事件在指定公历日期是否发生。 */
+export declare function eventOccursOn(event: CalendarEvent, date: string): boolean;
+/** 某天发生的事件（全天在前，其余按时间升序）。 */
+export declare function eventsOnDate(events: readonly CalendarEvent[], date: string): CalendarEvent[];
+/** 某天某事件的发生时刻（本地时间）；全天事件按当天 09:00 计。 */
+export declare function occurrenceDateTime(event: CalendarEvent, date: string): Date;
+/**
+ * 事件在 now 之后（含 now）的下一次发生时刻；找不到返回 null。
+ * - none：一次性事件，已过则 null
+ * - yearly-solar：从今年起往后找 3 年（覆盖 2 月 29 日）
+ * - yearly-lunar：从今天起逐日向后找最多 400 天，按农历月日匹配
+ * 提醒判定时调用方传入 now - grace，可覆盖刚过去几分钟内的事件。
+ */
+export declare function nextOccurrence(event: CalendarEvent, now: Date): Date | null;
