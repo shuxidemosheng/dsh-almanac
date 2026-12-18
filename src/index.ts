@@ -263,6 +263,9 @@ function buildTodayTool(toolName: string, developerView: boolean) {
           },
           yi: { type: 'array', required: true, items: { type: 'string' } },
           ji: { type: 'array', required: true, items: { type: 'string' } },
+          // 0.17.0：吉神宜趋 / 凶神宜忌（lunar-javascript 同源）
+          jiShen: { type: 'array', required: true, items: { type: 'string' } },
+          xiongSha: { type: 'array', required: true, items: { type: 'string' } },
           chongSha: {
             type: 'object',
             required: true,

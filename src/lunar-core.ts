@@ -289,6 +289,9 @@ export function buildAlmanac(
     },
     yi: [...lunar.getDayYi()],
     ji: [...lunar.getDayJi()],
+    // 吉神宜趋 / 凶神宜忌（0.17.0）：lunar-javascript 同源数据，直接透传。
+    jiShen: [...lunar.getDayJiShen()],
+    xiongSha: [...lunar.getDayXiongSha()],
     chongSha: {
       desc: lunar.getDayChongDesc(),
       zodiac: lunar.getDayChongShengXiao(),

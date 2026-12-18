@@ -534,6 +534,42 @@ test('dayOccasionOf：轻量取节气与节日名，供年度回顾相遇统计'
   assert.ok(spring.festivals.includes('春节'))
 })
 
+test('吉神宜趋/凶神宜忌（0.17.0）：库内同源数据，render 与工具输出带字段', async () => {
+  const day = buildAlmanac('2026-12-18')
+  assert.deepEqual(day.jiShen, ['月空', '天恩', '时德', '相日', '驿马', '天后', '天马', '天巫', '福德', '福生', '五合', '鸣吠对'])
+  assert.deepEqual(day.xiongSha, ['五虚', '归忌', '白虎'])
+  const text = renderAlmanac(day)
+  assert.ok(text.includes('吉神宜趋：月空、天恩、时德'))
+  assert.ok(text.includes('凶神宜忌：五虚、归忌、白虎'))
+  // 旧回放数据没有这两个字段：render 防御式不渲染、不抛错
+  const legacy = { ...day }
+  delete legacy.jiShen
+  delete legacy.xiongSha
+  const legacyText = renderAlmanac(legacy)
+  assert.ok(!legacyText.includes('吉神宜趋'))
+  assert.ok(!legacyText.includes('凶神宜忌'))
+
+  const mod = await import('../lib/index.js')
+  const tools = new Map()
+  const logger = { info() {}, warn() {}, error() {}, debug() {} }
+  mod.apply({
+    tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
+    logger,
+    get: () => undefined,
+  }, undefined)
+  const today = tools.get('almanac_today')
+  const out = await today.execute({ date: '2026-12-18' })
+  assert.deepEqual(out.jiShen, day.jiShen)
+  assert.deepEqual(out.xiongSha, day.xiongSha)
+  // 时辰宜忌所需数据：13 格含干支与吉凶（点选时辰时用 hourDetail 取完整宜忌）
+  assert.equal(out.times.length, 13)
+  assert.equal(out.times[0].ganZhi, '戊子')
+  assert.equal(out.times[0].tianShenLuck, '吉')
+  const withHour = await today.execute({ date: '2026-12-18', hour: 13 })
+  assert.equal(withHour.hourDetail.name, '未')
+  assert.ok(Array.isArray(withHour.hourDetail.yi))
+})
+
 test('checkin 里程碑：7/30/100 有真实引文彩蛋，其余天数无', () => {
   assert.equal(milestoneFor(6), undefined)
   assert.equal(milestoneFor(8), undefined)

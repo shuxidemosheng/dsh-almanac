@@ -141,6 +141,10 @@ export interface AlmanacDay {
   yi: string[]
   /** 忌（无内容时为 ["无"]） */
   ji: string[]
+  /** 吉神宜趋（0.17.0）：来自 lunar-javascript getDayJiShen() */
+  jiShen: string[]
+  /** 凶神宜忌（0.17.0）：来自 lunar-javascript getDayXiongSha() */
+  xiongSha: string[]
   chongSha: ChongShaInfo
   /** 十二建除值神，如 "成" */
   zhiXing: string

@@ -514,6 +514,21 @@ function AlmanacCardBody({ almanac, palette, showDev }: { almanac: AlmanacDay; p
   const coverageHint = holidayCoverageHint(almanac.date)
   // 复制反馈：1.6s 后自动恢复，避免按钮永久停在"已复制"。
   const [copied, setCopied] = useState(false)
+  // 详细黄历折叠区（0.17.0）：默认收起，避免 372px 卡片被撑爆。
+  const [showDetail, setShowDetail] = useState(false)
+  // 选中的时辰格下标（0..12）；切日期时重置。
+  const [hourSlot, setHourSlot] = useState<number | null>(null)
+  useEffect(() => { setHourSlot(null) }, [almanac.date])
+  // 点选时辰时按需调 buildAlmanac(date, hour) 取该时辰完整宜忌（不额外预计算）。
+  const hourDetail = useMemo(() => {
+    if (hourSlot === null) return undefined
+    const slot = almanac.times[hourSlot]
+    if (slot === undefined) return undefined
+    const hour = Number(slot.start.slice(0, 2))
+    try {
+      return buildAlmanac(almanac.date, hour).hourDetail
+    } catch { return undefined }
+  }, [hourSlot, almanac])
   const handleCopy = (): void => {
     // 非安全上下文（http 非 localhost）没有 clipboard：保持原状，不给假成功提示。
     if (navigator.clipboard === undefined) return
@@ -584,7 +599,76 @@ function AlmanacCardBody({ almanac, palette, showDev }: { almanac: AlmanacDay; p
           title="复制四行黄历摘要到剪贴板"
           onClick={handleCopy}
         >{copied ? '已复制 ✓' : '复制摘要'}</button>
+        <button
+          style={devChipStyle}
+          title="展开纳音、值神、胎神、吉神凶神与十二时辰吉凶"
+          aria-expanded={showDetail}
+          onClick={() => setShowDetail(prev => !prev)}
+        >{showDetail ? '▾' : '▸'} 详细黄历</button>
       </div>
+      {showDetail && (
+        <div style={{ marginTop: 5, fontSize: 11, lineHeight: 1.7 }}>
+          {/* 两列速查：纳音五行 / 值神 / 冲煞 / 胎神 / 诸神方位 / 建除 / 彭祖 / 星宿 / 吉神 / 凶神 */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2px 10px' }}>
+            {[
+              { label: '纳音五行', value: almanac.naYin.day },
+              { label: '值神', value: `${almanac.tianShen}（${almanac.tianShenType}）` },
+              { label: '冲煞', value: `冲${almanac.chongSha.zodiac}煞${almanac.chongSha.sha}` },
+              { label: '胎神', value: almanac.positionTai },
+              { label: '诸神方位', value: `喜${almanac.positions.xi} 财${almanac.positions.cai} 福${almanac.positions.fu}` },
+              { label: '建除', value: `值${almanac.zhiXing}日` },
+              { label: '彭祖百忌', value: `${almanac.pengZu.gan}；${almanac.pengZu.zhi}` },
+              { label: '二十八宿', value: `${almanac.xiu28.gong}方${almanac.xiu28.shou} · ${almanac.xiu28.xiu}${almanac.xiu28.zheng}${almanac.xiu28.animal}` },
+              { label: '吉神宜趋', value: almanac.jiShen.length > 0 ? almanac.jiShen.join(' ') : '无' },
+              { label: '凶神宜忌', value: almanac.xiongSha.length > 0 ? almanac.xiongSha.join(' ') : '无' },
+            ].map(item => (
+              <div key={item.label} style={{ display: 'flex', gap: 4, minWidth: 0 }}>
+                <span style={{ flexShrink: 0, color: 'var(--dsw-alias-label-secondary, #b5b1a9)' }}>{item.label}</span>
+                <span style={{ color: 'var(--dsw-alias-label-primary, #e6e6e6)', wordBreak: 'break-all' }}>{item.value}</span>
+              </div>
+            ))}
+          </div>
+          {/* 十二时辰吉凶（13 格含早晚子时）：点选查看该时辰完整宜忌 */}
+          <div style={{ marginTop: 6, color: 'var(--dsw-alias-label-secondary, #b5b1a9)' }}>时辰宜忌（点选看宜忌）</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(13, 1fr)', gap: 1, marginTop: 2 }}>
+            {almanac.times.map((slot, index) => {
+              const active = hourSlot === index
+              const luckColor = slot.tianShenLuck === '吉' ? palette.yi : palette.ji
+              return (
+                <button
+                  key={`${slot.start}-${slot.ganZhi}`}
+                  title={`${slot.start} ${slot.name}时（${slot.ganZhi}）· ${slot.tianShenType} · ${slot.tianShenLuck}`}
+                  onClick={() => setHourSlot(active ? null : index)}
+                  style={{
+                    border: active ? `1px solid ${palette.seal}` : '1px solid transparent',
+                    background: active ? `color-mix(in srgb, ${palette.seal} 10%, transparent)` : 'transparent',
+                    borderRadius: 4,
+                    padding: '1px 0',
+                    cursor: 'pointer',
+                    fontSize: 9,
+                    lineHeight: 1.25,
+                    textAlign: 'center',
+                    color: 'var(--dsw-alias-label-primary, #e6e6e6)',
+                  }}
+                >
+                  <span style={{ display: 'block' }}>{slot.ganZhi[0]}</span>
+                  <span style={{ display: 'block' }}>{slot.ganZhi[1]}</span>
+                  <span style={{ display: 'block', color: luckColor }}>{slot.tianShenLuck}</span>
+                </button>
+              )
+            })}
+          </div>
+          {hourDetail !== undefined && (
+            <div style={{ marginTop: 4, fontSize: 11 }}>
+              <div style={{ color: palette.gold }}>
+                {hourDetail.start} {hourDetail.name}时（{hourDetail.ganZhi}）· {hourDetail.tianShenType}（{hourDetail.tianShen}，{hourDetail.tianShenLuck}）
+              </div>
+              <div style={{ color: palette.yi }}>宜：{hourDetail.yi.join('、')}</div>
+              <div style={{ color: palette.ji }}>忌：{hourDetail.ji.join('、')}</div>
+            </div>
+          )}
+        </div>
+      )}
       {coverageHint !== null && (
         <div style={{ color: 'var(--dsw-alias-label-tertiary, #7a7a74)', fontSize: 10 }}>{coverageHint}</div>
       )}
