@@ -1233,19 +1233,19 @@ function AlmanacPanel(): ReactElement {
 
   return (
     <div ref={panelRef} style={panelStyle}>
-      {/* 背景装饰（0.23.0）：CC0 仙山图水印（放大铺在中下部，避开纯底部被打卡区遮住）；不拦截事件、压在内容之下 */}
+      {/* 背景装饰（0.23.1）：CC0 竖幅古画整卡铺底（cover，自下而上显现），不再留下半截空白 */}
       <div aria-hidden="true" style={{ position: 'absolute', inset: 0, overflow: 'hidden', borderRadius: 'inherit', pointerEvents: 'none', zIndex: 0 }}>
         <img
           alt=""
-          src={ART_IMAGES.mountains}
+          src={ART_IMAGES.landscape}
           style={{
-            position: 'absolute', left: '-25%', bottom: '26%', width: '150%', maxWidth: 'none', height: 'auto',
-            opacity: dark ? 0.20 : 0.22,
+            position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center 40%',
+            opacity: dark ? 0.13 : 0.17,
             filter: dark
-              ? 'sepia(0.35) saturate(0.65) brightness(1.5) contrast(0.92)'
-              : 'sepia(0.3) saturate(0.8) contrast(0.95)',
-            WebkitMaskImage: 'linear-gradient(to top, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.6) 55%, transparent 100%)',
-            maskImage: 'linear-gradient(to top, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.6) 55%, transparent 100%)',
+              ? 'sepia(0.35) saturate(0.6) brightness(1.45) contrast(0.9)'
+              : 'sepia(0.25) saturate(0.75) contrast(0.95)',
+            WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.45) 22%, rgba(0,0,0,0.9) 60%, rgba(0,0,0,0.95) 100%)',
+            maskImage: 'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.45) 22%, rgba(0,0,0,0.9) 60%, rgba(0,0,0,0.95) 100%)',
           }}
         />
       </div>
@@ -1515,7 +1515,7 @@ function CheckInSection({ almanac, palette }: { almanac: AlmanacDay; palette: Pa
         )}
       </div>
       {panelOpen && fortune !== null && (
-        <div style={{ ...revealStyle, background: palette.revealBg, border: `1px solid ${palette.revealBorder}` }}>
+        <div style={{ ...revealStyle, background: `color-mix(in srgb, ${palette.revealBg} 78%, transparent)`, border: `1px solid ${palette.revealBorder}` }}>
           {/* 签文纸面：§ 用朱印色，等级字用墨色，不按吉凶变色（印章只管仪式感） */}
           <div style={{ fontSize: 26, fontWeight: 700, letterSpacing: 6, color: palette.ink }}>
             <span style={{ color: palette.seal }}>§ </span>
