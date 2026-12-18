@@ -133,6 +133,8 @@ export interface AlmanacDay {
   shengXiao: string
   /** 当日节气名（无则空串） */
   jieQi: string
+  /** 今日物候（0.16.0）：如 "大雪 三候 · 荔挺出"；取不到时为空串 */
+  wuHou: string
   /** 下一节气 */
   nextJieQi: { name: string; date: string }
   /** 宜（无内容时为 ["无"]） */

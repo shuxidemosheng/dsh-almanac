@@ -261,6 +261,16 @@ export function buildAlmanac(
   const solar = resolveSolar(date, 'date')
   const lunar = solar.getLunar()
   const nextJieQi = lunar.getNextJieQi()
+  // 今日物候（0.16.0）：lunar-javascript 自带 72 候表，getHou() 给"节气 候序"、
+  // getWuHou() 给物候名（如 大雪 三候 · 荔挺出）。仅展示用，异常时留空不拖垮黄历。
+  let wuHou = ''
+  try {
+    const hou = lunar.getHou()
+    const wuHouName = lunar.getWuHou()
+    if (typeof hou === 'string' && typeof wuHouName === 'string' && hou !== '' && wuHouName !== '') {
+      wuHou = `${hou} · ${wuHouName}`
+    }
+  } catch { /* 物候取不到就留空 */ }
   const result: import('./types.js').AlmanacDay = {
     date: solar.toYmd(),
     weekday: `周${solar.getWeekInChinese()}`,
@@ -272,6 +282,7 @@ export function buildAlmanac(
     },
     shengXiao: lunar.getYearShengXiao(),
     jieQi: lunar.getJieQi() ?? '',
+    wuHou,
     nextJieQi: {
       name: nextJieQi.getName(),
       date: nextJieQi.getSolar().toYmd(),
@@ -346,6 +357,23 @@ export function buildAlmanac(
     if (hints.yi.length > 0 || hints.ji.length > 0) result.devHints = hints
   }
   return result
+}
+
+/** 单日节令/节日速查（0.16.0 年度回顾用）：只取节气名与节日名，不算宜忌/时辰。 */
+export interface DayOccasion {
+  date: string
+  jieQi: string
+  /** 主表节日 + 其他节日（含民俗节日名），去重 */
+  festivals: string[]
+}
+
+export function dayOccasionOf(date: string): DayOccasion {
+  const solar = resolveSolar(date, 'date')
+  const lunar = solar.getLunar()
+  const jieQi = lunar.getJieQi() ?? ''
+  const names: string[] = [...lunar.getFestivals(), ...lunar.getOtherFestivals()]
+  const festivals = [...new Set(names.filter(name => typeof name === 'string' && name !== ''))]
+  return { date: solar.toYmd(), jieQi, festivals }
 }
 
 // —— 区间黄历（0.6.0） ——

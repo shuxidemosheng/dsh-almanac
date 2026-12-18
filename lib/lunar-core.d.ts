@@ -68,6 +68,14 @@ export interface BuildAlmanacOptions {
 }
 /** 生成单日完整黄历数据。date 未提供时取今天；hour 提供时附该时辰完整宜忌；event 提供时附单事项判定。 */
 export declare function buildAlmanac(date: string | undefined, hour?: number, event?: string, options?: BuildAlmanacOptions): import('./types.js').AlmanacDay;
+/** 单日节令/节日速查（0.16.0 年度回顾用）：只取节气名与节日名，不算宜忌/时辰。 */
+export interface DayOccasion {
+    date: string;
+    jieQi: string;
+    /** 主表节日 + 其他节日（含民俗节日名），去重 */
+    festivals: string[];
+}
+export declare function dayOccasionOf(date: string): DayOccasion;
 /** 区间黄历的最大天数：再长就该用择吉日或按月看，一天天列出来模型也读不完。 */
 export declare const RANGE_MAX_DAYS = 7;
 /**

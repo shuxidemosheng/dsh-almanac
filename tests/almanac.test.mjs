@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildAlmanac, buildBazi, buildRange, buildZiweiAtClock, castClockOf, daysBetween, pickDays, resolveEvent, ZODIAC_LIST } from '../lib/lunar-core.js'
+import { buildAlmanac, buildBazi, buildRange, buildZiweiAtClock, castClockOf, dayOccasionOf, daysBetween, pickDays, resolveEvent, ZODIAC_LIST } from '../lib/lunar-core.js'
 import { buildXiaoLiuRen, hourBranchName } from '../lib/xiao-liu-ren.js'
 import { buildMeihua } from '../lib/meihua.js'
 import { buildLiuyao } from '../lib/liuyao.js'
@@ -26,7 +26,7 @@ import { TRIGRAMS, makeHexagram } from '../lib/gua.js'
 import { buildZiwei } from '../lib/ziwei.js'
 import { fortuneDraw } from '../lib/fortune.js'
 import { dailyFortune } from '../lib/fortune-daily.js'
-import { applyCheckIn, checkInsInMonth, effectiveStreak, loadCheckIn, milestoneFor, totalCheckIns } from '../lib/checkin-core.js'
+import { applyCheckIn, checkInsInMonth, effectiveStreak, loadCheckIn, milestoneFor, totalCheckIns, yearSummary } from '../lib/checkin-core.js'
 import { dailyQuote, QUOTE_COUNT, QUOTE_LIST } from '../lib/quotes.js'
 import { parseBaziArgs, parseLiurenArgs, parsePickArgs } from '../lib/commands.js'
 import { renderAlmanac, renderBazi, renderMeihua, renderPick, renderXiaoLiuRen, digestOf } from '../lib/render.js'
@@ -467,6 +467,71 @@ test('checkin 月度统计与累计：checkInsInMonth / totalCheckIns', () => {
   // 兼容无 history 的旧状态对象（运行中热更新残留）
   assert.equal(totalCheckIns({ lastCheckIn: '2026-12-18', streak: 1, bestStreak: 1 }), 1)
   assert.equal(totalCheckIns({ lastCheckIn: null, streak: 0, bestStreak: 0 }), 0)
+})
+
+test('年度回顾 yearSummary：总天数/月度分布/最长连续/最早最近，跨年与重复忽略', () => {
+  const history = [
+    '2025-12-31', '2026-01-01', '2026-01-02', '2026-01-01',
+    '2026-02-14', '2026-02-15', '2026-02-16', '2026-02-17',
+    '2026-03-01', '2027-01-01', 'bad',
+  ]
+  const summary = yearSummary(history, 2026)
+  assert.equal(summary.year, 2026)
+  assert.equal(summary.total, 7)
+  assert.deepEqual(summary.months, [2, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+  assert.deepEqual(summary.longestRun, { start: '2026-02-14', end: '2026-02-17', days: 4 })
+  assert.equal(summary.first, '2026-01-01')
+  assert.equal(summary.last, '2026-03-01')
+  assert.deepEqual(summary.dates, [
+    '2026-01-01', '2026-01-02', '2026-02-14', '2026-02-15', '2026-02-16', '2026-02-17', '2026-03-01',
+  ])
+  // 空年份：全零 + null，不抛错
+  const empty = yearSummary(history, 2024)
+  assert.equal(empty.total, 0)
+  assert.deepEqual(empty.months, new Array(12).fill(0))
+  assert.equal(empty.longestRun, null)
+  assert.equal(empty.first, null)
+  assert.equal(empty.last, null)
+  assert.deepEqual(empty.dates, [])
+  // 闰年 2/29 连续：2-28 → 2-29 → 3-1 算 3 天
+  const leap = yearSummary(['2024-02-28', '2024-02-29', '2024-03-01'], 2024)
+  assert.deepEqual(leap.longestRun, { start: '2024-02-28', end: '2024-03-01', days: 3 })
+})
+
+test('今日物候 wuHou：库内 72 候表直出，节气当天为初候；render 与工具输出带物候', async () => {
+  const day = buildAlmanac('2026-12-18')
+  assert.equal(day.wuHou, '大雪 三候 · 荔挺出')
+  // 节气当天：初候
+  const jieQiDay = buildAlmanac('2026-12-07')
+  assert.equal(jieQiDay.jieQi, '大雪')
+  assert.equal(jieQiDay.wuHou, '大雪 初候 · 鹖鴠不鸣')
+  assert.ok(renderAlmanac(day).includes('物候：大雪 三候 · 荔挺出'))
+  // 旧回放数据没有 wuHou 字段：render 防御式不渲染、不抛错
+  const legacy = { ...day }
+  delete legacy.wuHou
+  assert.ok(!renderAlmanac(legacy).includes('物候：'))
+
+  const mod = await import('../lib/index.js')
+  const tools = new Map()
+  const logger = { info() {}, warn() {}, error() {}, debug() {} }
+  mod.apply({
+    tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
+    logger,
+    get: () => undefined,
+  }, undefined)
+  const today = tools.get('almanac_today')
+  const out = await today.execute({ date: '2026-12-18' })
+  assert.equal(out.wuHou, '大雪 三候 · 荔挺出')
+})
+
+test('dayOccasionOf：轻量取节气与节日名，供年度回顾相遇统计', () => {
+  const plain = dayOccasionOf('2026-12-18')
+  assert.equal(plain.jieQi, '')
+  assert.deepEqual(plain.festivals, [])
+  const jieQi = dayOccasionOf('2026-12-07')
+  assert.equal(jieQi.jieQi, '大雪')
+  const spring = dayOccasionOf('2026-02-17')
+  assert.ok(spring.festivals.includes('春节'))
 })
 
 test('checkin 里程碑：7/30/100 有真实引文彩蛋，其余天数无', () => {

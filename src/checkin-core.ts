@@ -136,6 +136,70 @@ export function totalCheckIns(state: CheckInState): number {
   return state.lastCheckIn !== null ? 1 : 0
 }
 
+// —— 年度回顾（0.16.0）：纯统计，不依赖 DOM / 历法库 ——
+
+/** 一段连续打卡区间。 */
+export interface YearRun {
+  start: string
+  end: string
+  days: number
+}
+
+/** 年度回顾统计（只基于本机 history；更早未保留的日期无法统计）。 */
+export interface YearSummary {
+  year: number
+  total: number
+  /** 12 个月各自的打卡天数（下标 0 = 1 月） */
+  months: number[]
+  /** 该年最长连续打卡区间；没有记录时为 null */
+  longestRun: YearRun | null
+  /** 该年最早 / 最近一次打卡（YYYY-MM-DD） */
+  first: string | null
+  last: string | null
+  /** 该年全部打卡日期（升序），供上层做节气/节日相遇统计 */
+  dates: string[]
+}
+
+/**
+ * 汇总某一年的打卡记录：总天数、12 个月分布、最长连续区间、最早/最近日期。
+ * 只认 YYYY-MM-DD 且落在该年的日期；非法/重复项忽略。
+ */
+export function yearSummary(history: readonly string[], year: number): YearSummary {
+  const prefix = `${String(year).padStart(4, '0')}-`
+  const dates = [...new Set(
+    history.filter(day => day.startsWith(prefix) && /^\d{4}-\d{2}-\d{2}$/.test(day)),
+  )].sort()
+  const months = new Array<number>(12).fill(0)
+  let longestRun: YearRun | null = null
+  let runStart = ''
+  let runDays = 0
+  let prevTime = 0
+  for (const day of dates) {
+    const monthIndex = Number(day.slice(5, 7)) - 1
+    if (monthIndex >= 0 && monthIndex < 12) months[monthIndex] += 1
+    const time = Date.parse(`${day}T00:00:00Z`)
+    if (runDays > 0 && time - prevTime === 86400000) {
+      runDays += 1
+    } else {
+      runStart = day
+      runDays = 1
+    }
+    prevTime = time
+    if (longestRun === null || runDays > longestRun.days) {
+      longestRun = { start: runStart, end: day, days: runDays }
+    }
+  }
+  return {
+    year,
+    total: dates.length,
+    months,
+    longestRun,
+    first: dates[0] ?? null,
+    last: dates[dates.length - 1] ?? null,
+    dates,
+  }
+}
+
 /**
  * 展示口径的"当前连续"：最后打卡日是今天或昨天 → streak（昨天打过说明连续还在，
  * 今天打卡会 +1）；再往前 → 已断签，返回 0。bestStreak 由调用方单独展示。

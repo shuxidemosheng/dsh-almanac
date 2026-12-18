@@ -56,6 +56,8 @@ export function renderAlmanac(value: AlmanacDay): string {
   lines.push(`干支：${value.ganzhi.year}年 ${value.ganzhi.month}月 ${value.ganzhi.day}日 · 生肖：${value.shengXiao}`)
   const extras: string[] = []
   if (value.jieQi !== '') extras.push(`节气：${value.jieQi}`)
+  // 今日物候（0.16.0，可选兼容旧回放数据）：如 "大雪 三候 · 荔挺出"
+  if (typeof value.wuHou === 'string' && value.wuHou !== '') extras.push(`物候：${value.wuHou}`)
   extras.push(`下一节气：${value.nextJieQi.name} (${value.nextJieQi.date})`)
   if (value.festivals.length > 0 || value.otherFestivals.length > 0) {
     const festivals = [...value.festivals, ...value.otherFestivals]

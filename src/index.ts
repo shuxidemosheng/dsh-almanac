@@ -250,6 +250,8 @@ function buildTodayTool(toolName: string, developerView: boolean) {
           },
           shengXiao: { type: 'string', required: true },
           jieQi: { type: 'string', required: true },
+          // 0.16.0：今日物候（如 "大雪 三候 · 荔挺出"），取不到时为空串
+          wuHou: { type: 'string', required: true },
           nextJieQi: {
             type: 'object',
             required: true,

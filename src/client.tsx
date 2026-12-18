@@ -31,7 +31,7 @@
 import { useSyncExternalStore, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactElement, ReactNode, PointerEvent as ReactPointerEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { buildAlmanac, daysBetween, ZODIAC_LIST, dayGanOf, DISCLAIMER, buildZiweiAtClock, castClockOf } from './lunar-core.js'
+import { buildAlmanac, dayOccasionOf, daysBetween, ZODIAC_LIST, dayGanOf, DISCLAIMER, buildZiweiAtClock, castClockOf } from './lunar-core.js'
 import { buildLiuyao } from './liuyao.js'
 import { buildMeihua } from './meihua.js'
 import { buildXiaoLiuRen } from './xiao-liu-ren.js'
@@ -42,7 +42,7 @@ import { pickSign, type SignRecord } from './fortune-core.js'
 import signData from '../data/guanyin-100.json' with { type: 'json' }
 import { buildMonthGrid, shiftMonth } from './calendar-month.js'
 import { dailyFortune } from './fortune-daily.js'
-import { applyCheckIn, checkInsInMonth, effectiveStreak, loadCheckIn, milestoneFor, totalCheckIns } from './checkin-core.js'
+import { applyCheckIn, checkInsInMonth, effectiveStreak, loadCheckIn, milestoneFor, totalCheckIns, yearSummary } from './checkin-core.js'
 import type { CheckInState } from './checkin-core.js'
 import { dailyQuote } from './quotes.js'
 import { digestOf } from './render.js'
@@ -109,8 +109,8 @@ interface UiState {
   revealCollapsedDate?: string
   /** 开发者视角（0.5.0）：卡片是否展示宜忌的开发语义翻译，默认关，记在本机。 */
   developerView: boolean
-  /** 视图（0.5.0）：日卡 or 月历网格。 */
-  view: 'day' | 'month'
+  /** 视图（0.5.0 日/月；0.16.0 加年度回顾）：日卡 / 月历网格 / 年度回顾。 */
+  view: 'day' | 'month' | 'year'
 }
 
 const DEF_GEOM: Geom = { x: null, y: null, w: null, h: null }
@@ -125,7 +125,7 @@ function loadState(): UiState {
         hidden: parsed.hidden === true,
         minimized: parsed.minimized === true,
         developerView: parsed.developerView === true,
-        view: parsed.view === 'month' ? 'month' : 'day',
+        view: parsed.view === 'month' ? 'month' : parsed.view === 'year' ? 'year' : 'day',
         revealCollapsedDate: typeof parsed.revealCollapsedDate === 'string' && parsed.revealCollapsedDate !== ''
           ? parsed.revealCollapsedDate
           : undefined,
@@ -646,6 +646,8 @@ function AlmanacPanel(): ReactElement {
     const now = new Date()
     return { year: now.getFullYear(), month: now.getMonth() + 1 }
   })
+  // 年度回顾游标（0.16.0）：默认当前年，可前后翻看已保留的历史。
+  const [yearCursor, setYearCursor] = useState(() => new Date().getFullYear())
   const width = state.geom.w ?? DEF_W
   const height = state.geom.h
 
@@ -810,11 +812,13 @@ function AlmanacPanel(): ReactElement {
         onPointerUp={onHeaderPointerUp}
       >
         <span style={titleStyle}>
-          {view === 'month'
-            ? `🧧 黄历 · ${monthCursor.year}年${monthCursor.month}月`
-            : snap.viewingToday
-              ? `🧧 今日黄历 · ${snap.data.lunarText.replace(/^[^(]*\(/, '').replace(/\)/, '')}`
-              : `🧧 黄历 · ${snap.dateText.slice(5)} 回看`}
+          {view === 'year'
+            ? `🧧 黄历 · ${yearCursor}年 回顾`
+            : view === 'month'
+              ? `🧧 黄历 · ${monthCursor.year}年${monthCursor.month}月`
+              : snap.viewingToday
+                ? `🧧 今日黄历 · ${snap.data.lunarText.replace(/^[^(]*\(/, '').replace(/\)/, '')}`
+                : `🧧 黄历 · ${snap.dateText.slice(5)} 回看`}
         </span>
         <span style={{ flex: 1 }} />
         {/* 回看历史日期时才出现"今"按钮，平时不占位 */}
@@ -830,7 +834,7 @@ function AlmanacPanel(): ReactElement {
         )}
         <button
           style={iconBtnStyle}
-          title={view === 'month' ? '回到今日' : '查看月历'}
+          title={view === 'month' ? '回到今日' : view === 'year' ? '返回月历' : '查看月历'}
           onClick={(event) => {
             event.stopPropagation()
             uiStore.set({ view: view === 'month' ? 'day' : 'month' }, { persist: true })
@@ -859,25 +863,39 @@ function AlmanacPanel(): ReactElement {
           卡片被用户缩矮时打卡区随正文滚动可达，不会被 overflow:hidden 裁掉） */}
       {/* 正文（flex:1 滚动区）+ 钉底的打卡行（flexShrink:0，永远可见；运势面超高时行内滚动） */}
       {!minimized && (
-        <div style={view === 'month'
-          ? { flex: '1 1 auto', minHeight: 40, overflowY: 'auto' }
-          : { ...bodyStyle, flex: '1 1 auto', minHeight: 40, overflowY: 'auto' }}>
-          {view === 'month'
+        <div style={view === 'day'
+          ? { ...bodyStyle, flex: '1 1 auto', minHeight: 40, overflowY: 'auto' }
+          : { flex: '1 1 auto', minHeight: 40, overflowY: 'auto' }}>
+          {view === 'year'
             ? (
-              <MonthView
-                cursor={monthCursor}
-                onShift={(delta) => setMonthCursor(prev => shiftMonth(prev.year, prev.month, delta))}
-                onPick={(date) => {
-                  almanacStore.select(date)
-                  // 选中即切回日视图；view 不落盘，下次打开仍默认今日
-                  uiStore.set({ view: 'day' }, { persist: false })
-                }}
+              <YearReviewView
+                year={yearCursor}
+                history={checkinState.history ?? []}
                 palette={palette}
-                today={todayYmd()}
-                checkinDates={checkinDates}
+                onShiftYear={(delta) => setYearCursor(prev => prev + delta)}
+                onBack={() => uiStore.set({ view: 'month' }, { persist: false })}
               />
             )
-            : <AlmanacCardBody almanac={snap.data} palette={palette} showDev={state.developerView} />}
+            : view === 'month'
+              ? (
+                <MonthView
+                  cursor={monthCursor}
+                  onShift={(delta) => setMonthCursor(prev => shiftMonth(prev.year, prev.month, delta))}
+                  onPick={(date) => {
+                    almanacStore.select(date)
+                    // 选中即切回日视图；view 不落盘，下次打开仍默认今日
+                    uiStore.set({ view: 'day' }, { persist: false })
+                  }}
+                  onOpenYear={() => {
+                    setYearCursor(new Date().getFullYear())
+                    uiStore.set({ view: 'year' }, { persist: false })
+                  }}
+                  palette={palette}
+                  today={todayYmd()}
+                  checkinDates={checkinDates}
+                />
+              )
+              : <AlmanacCardBody almanac={snap.data} palette={palette} showDev={state.developerView} />}
         </div>
       )}
       {/* 打卡区只在"今天"出现：打卡/今日运势只对当天成立，回看历史日期时藏起来，
@@ -1015,6 +1033,10 @@ function CheckInSection({ almanac, palette }: { almanac: AlmanacDay; palette: Pa
           {occasion !== '' && (
             <div style={{ marginTop: 6, fontSize: 11, color: palette.gold }}>{occasion}</div>
           )}
+          {/* 今日物候（0.16.0）：来自 lunar-javascript 的 72 候表，纯展示 */}
+          {typeof almanac.wuHou === 'string' && almanac.wuHou !== '' && (
+            <div style={{ marginTop: 4, ...revealSecondaryStyle }}>今日物候：{almanac.wuHou}</div>
+          )}
           {milestone !== undefined && (
             <div style={{ marginTop: 6, fontSize: 12, color: palette.gold }}>
               {milestone.label} ·「{milestone.quote}」（{milestone.source}）
@@ -1074,11 +1096,13 @@ const monthNavBtnStyle: CSSProperties = {
  *
  * 0.6.0 起可点选：点任意格 → 切回日视图并展示该日完整黄历（由 almanacStore.select 驱动）。
  */
-function MonthView({ cursor, onShift, onPick, palette, today, checkinDates }: {
+function MonthView({ cursor, onShift, onPick, onOpenYear, palette, today, checkinDates }: {
   cursor: { year: number; month: number }
   onShift: (delta: number) => void
   /** 点选某日（YYYY-MM-DD） */
   onPick: (date: string) => void
+  /** 打开年度回顾（0.16.0） */
+  onOpenYear: () => void
   palette: Palette
   today: string
   /** 已打卡日期集合（0.15.0）：格内右下角标 ✓，图例说明 */
@@ -1170,9 +1194,121 @@ function MonthView({ cursor, onShift, onPick, palette, today, checkinDates }: {
           </div>
         ))}
       </div>
-      <div style={{ marginTop: 6, color: secondary, fontSize: 10 }}>
-        休 = 法定放假 · 班 = 调休上班 · 朱框 = 今天 · ✓ = 已打卡
-        {monthCheckIns > 0 && <span style={{ color: palette.seal }}>（本月已打卡 {monthCheckIns} 天）</span>}
+      <div style={{ marginTop: 6, display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+        <div style={{ flex: 1, color: secondary, fontSize: 10 }}>
+          休 = 法定放假 · 班 = 调休上班 · 朱框 = 今天 · ✓ = 已打卡
+          {monthCheckIns > 0 && <span style={{ color: palette.seal }}>（本月已打卡 {monthCheckIns} 天）</span>}
+        </div>
+        {/* 年度回顾入口（0.16.0） */}
+        <button
+          onClick={onOpenYear}
+          title="查看年度打卡回顾"
+          style={{
+            flexShrink: 0,
+            border: `1px solid ${palette.revealBorder}`,
+            background: 'transparent',
+            color: palette.ink,
+            borderRadius: 6,
+            padding: '2px 7px',
+            fontSize: 10,
+            lineHeight: 1.4,
+            cursor: 'pointer',
+          }}
+        >年度回顾 ›</button>
+      </div>
+    </div>
+  )
+}
+
+// —— 年度回顾（0.16.0） ——
+
+/** 年度回顾：只基于本机打卡历史做统计与节令相遇回顾，不做年度运势/预测。 */
+function YearReviewView({ year, history, palette, onShiftYear, onBack }: {
+  year: number
+  history: readonly string[]
+  palette: Palette
+  onShiftYear: (delta: number) => void
+  onBack: () => void
+}): ReactElement {
+  const summary = useMemo(() => yearSummary(history, year), [history, year])
+  // 节令相遇：只对已打卡日期算（最多 400 天），打开年度视图时才懒算一次。
+  const encounters = useMemo(() => {
+    const jieQi: { date: string; name: string }[] = []
+    const festivals: { date: string; name: string }[] = []
+    for (const date of summary.dates) {
+      const occasion = dayOccasionOf(date)
+      if (occasion.jieQi !== '') jieQi.push({ date, name: occasion.jieQi })
+      if (occasion.festivals.length > 0) festivals.push({ date, name: occasion.festivals.join('、') })
+    }
+    return { jieQi, festivals }
+  }, [summary.dates])
+  const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
+  const maxMonth = Math.max(1, ...summary.months)
+  const yearQuote = dailyQuote(`${year}-12-31`)
+  const md = (date: string): string => date.slice(5).replace('-', '/')
+  return (
+    <div style={{ padding: '8px 12px 12px', fontSize: 11 }}>
+      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}>
+        <button style={monthNavBtnStyle} title="上一年" onClick={() => onShiftYear(-1)}>‹</button>
+        <span style={{ flex: 1, textAlign: 'center', fontSize: 12, fontWeight: 600 }}>{year}年 · 年度回顾</span>
+        <button style={monthNavBtnStyle} title="下一年" onClick={() => onShiftYear(1)}>›</button>
+      </div>
+      {summary.total === 0 ? (
+        <div style={{ padding: '10px 0', color: secondary, lineHeight: 1.7 }}>
+          这一年没有打卡记录。
+          <br />本机只保留最近 400 天打卡历史，更早的记录无法追溯。
+        </div>
+      ) : (
+        <>
+          <div style={{ lineHeight: 1.8 }}>
+            <span style={{ color: palette.gold }}>{year} 年打卡 {summary.total} 天</span>
+            {summary.longestRun !== null && (
+              <span> · 最长连续 {summary.longestRun.days} 天（{md(summary.longestRun.start)}–{md(summary.longestRun.end)}）</span>
+            )}
+          </div>
+          <div style={{ color: secondary, fontSize: 10 }}>
+            最早 {summary.first} · 最近 {summary.last} · 记录在本机
+          </div>
+          {/* 月度分布：12 个月小横条，宽度按当年最高月份归一 */}
+          <div style={{ marginTop: 8, display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '2px 10px' }}>
+            {summary.months.map((count, index) => (
+              <div key={index} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <span style={{ width: 26, color: secondary, fontSize: 10 }}>{index + 1}月</span>
+                <span style={{ flex: 1, height: 5, background: `color-mix(in srgb, ${palette.seal} 12%, transparent)`, borderRadius: 3, overflow: 'hidden' }}>
+                  <span style={{ display: 'block', height: '100%', width: `${Math.round((count / maxMonth) * 100)}%`, background: palette.seal, opacity: count === 0 ? 0 : 0.75 }} />
+                </span>
+                <span style={{ width: 18, textAlign: 'right', fontSize: 10, color: count > 0 ? 'var(--dsw-alias-label-primary, #e6e6e6)' : secondary }}>{count}</span>
+              </div>
+            ))}
+          </div>
+          {/* 与节令相遇：打卡日恰逢节气/节日的记录（数据来自 lunar-javascript，纯事实展示） */}
+          <div style={{ marginTop: 8, lineHeight: 1.7 }}>
+            <div style={{ color: palette.gold, fontSize: 11 }}>与节令相遇</div>
+            <div style={{ color: secondary, fontSize: 10 }}>
+              节气日打卡 {encounters.jieQi.length} 天
+              {encounters.jieQi.length > 0 && (
+                <span style={{ color: 'var(--dsw-alias-label-primary, #e6e6e6)' }}>
+                  ：{encounters.jieQi.map(item => `${item.name} ${md(item.date)}`).join('、')}
+                </span>
+              )}
+            </div>
+            {encounters.festivals.length > 0 && (
+              <div style={{ color: secondary, fontSize: 10 }}>
+                节日打卡 {encounters.festivals.length} 天：
+                <span style={{ color: 'var(--dsw-alias-label-primary, #e6e6e6)' }}>{encounters.festivals.map(item => `${item.name} ${md(item.date)}`).join('、')}</span>
+              </div>
+            )}
+          </div>
+          {/* 年度一句：取自当年最后一天的古语，标注出处，不做伪个性化总结 */}
+          <div style={{ marginTop: 8, fontSize: 11, color: palette.ink }}>「{yearQuote.text}」—— {yearQuote.source}</div>
+          <div style={{ color: secondary, fontSize: 10 }}>取自当年最后一天的古语 · 仅供记录与回味</div>
+        </>
+      )}
+      <div style={{ marginTop: 8 }}>
+        <button
+          onClick={onBack}
+          style={{ border: 'none', background: 'transparent', color: secondary, fontSize: 10, cursor: 'pointer', padding: 0 }}
+        >‹ 返回月历</button>
       </div>
     </div>
   )
