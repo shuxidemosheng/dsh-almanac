@@ -50,6 +50,7 @@ import {
 } from './calendar-core.js'
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from './ritual-core.js'
 import { ART_IMAGES } from './art-assets.js'
+import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide, type GuideSection } from './reading-guide.js'
 import type { CheckInState } from './checkin-core.js'
 import { dailyQuote } from './quotes.js'
 import { digestOf } from './render.js'
@@ -780,6 +781,50 @@ const devChipStyle: CSSProperties = {
 }
 
 /** 卡片正文（展开态）。 */
+/**
+ * 占卜盘面的「怎么读」折叠区（0.24.0）：默认收起，点击展开传统读法说明。
+ * 只讲传统怎么看（体用生克/世应/六亲/十二宫/四化象意），不判吉凶。
+ */
+function ReadingGuide({ sections }: { sections: readonly GuideSection[] }): ReactElement {
+  const [open, setOpen] = useState(false)
+  return (
+    <div style={{ marginTop: 14, maxWidth: 660 }}>
+      <button
+        type="button"
+        onClick={() => setOpen(value => !value)}
+        aria-expanded={open}
+        title={open ? '收起读法说明' : '展开传统读法说明（不判吉凶）'}
+        style={{
+          display: 'inline-flex', alignItems: 'center', gap: 4,
+          padding: '3px 10px', fontSize: 12, lineHeight: 1.5,
+          borderRadius: 'var(--dsw-radius-sm, 8px)',
+          border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))',
+          background: open ? 'color-mix(in srgb, #b08d3f 10%, transparent)' : 'transparent',
+          color: 'var(--dsw-alias-label-primary, #1f2328)',
+          cursor: 'pointer',
+        }}
+      >{open ? '▾' : '▸'} 怎么读（传统读法，不判吉凶）</button>
+      {open && (
+        <div style={{
+          marginTop: 8, padding: '10px 14px', borderRadius: 'var(--dsw-radius-sm, 8px)',
+          border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
+          borderLeft: '3px solid #b08d3f',
+          background: 'color-mix(in srgb, #b08d3f 5%, transparent)',
+          fontSize: 12, lineHeight: 1.9,
+          color: 'var(--dsw-alias-label-secondary, #4b5563)',
+        }}>
+          {sections.map((section, index) => (
+            <div key={section.heading} style={{ marginBottom: index === sections.length - 1 ? 0 : 8 }}>
+              <div style={{ fontWeight: 600, color: 'var(--dsw-alias-label-primary, #1f2328)', marginBottom: 2 }}>{section.heading}</div>
+              <div>{section.text}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** 通用「复制文本」按钮（0.20.0）：成功显示「已复制 ✓」1.6s；无 clipboard 时静默。 */
 function CopyTextButton({ text, label }: { text: string; label: string }): ReactElement {
   const [copied, setCopied] = useState(false)
@@ -2644,6 +2689,7 @@ function LiuyaoBoard({ result }: { result: LiuyaoResult }): ReactElement {
           )}
         </div>
       )}
+      <ReadingGuide sections={liuyaoGuide(result)} />
       <div style={{ marginTop: 8, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
         六亲以本卦宫为准，变卦以其自身宫为准。断卦（用神、旺衰、应期）不做，只给盘面。
       </div>
@@ -3051,6 +3097,7 @@ function MeihuaBoard({ result }: { result: MeihuaResult }): ReactElement {
         )}
       </div>
 
+      <ReadingGuide sections={meihuaGuide(result)} />
       <div style={{ marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
         体用只给五行关系，吉凶断语不做。
       </div>
@@ -3429,6 +3476,7 @@ function XiaoLiuRenBoard({ result }: { result: XiaoLiuRenResult }): ReactElement
         ))}
       </div>
 
+      <ReadingGuide sections={xiaoliurenGuide(result)} />
       <div style={{ marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
         {result.solarText} · {result.lunarText} · {result.shiChen}
         {result.solarTime !== undefined && result.solarTime.notes.length > 0 && (
@@ -3758,6 +3806,8 @@ function ZiweiBoard({ chart }: { chart: ZiweiChart }): ReactElement {
         </div>
         </div>
       </div>
+
+      <ReadingGuide sections={ziweiGuide(chart)} />
 
       <div style={{ marginTop: 10 }}>
         <button

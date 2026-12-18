@@ -37,6 +37,7 @@ import { buildMonthGrid, shiftMonth } from '../lib/calendar-month.js'
 import { applyEventPatch, describeCalendarEvent, eventsOnDate, eventOccursOn, lunarMonthDayOf, nextOccurrence, normalizeEventInput, repeatLabel, ymdOfLocalDate } from '../lib/calendar-core.js'
 import { createCalendarRpcHandler, loadCalendarEvents } from '../lib/calendar-store.js'
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from '../lib/ritual-core.js'
+import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide } from '../lib/reading-guide.js'
 
 // —— 今日黄历 ——
 
@@ -1832,4 +1833,82 @@ test('灵签分享文案（0.20.0）：签号/等级/签题/签诗/象辞/浅释
   assert.ok(bare.includes('【观音灵签 · 第 1 签】\n'))
   assert.ok(!bare.includes('所问：'))
   assert.ok(!bare.includes('浅释：'))
+})
+
+// —— 0.24.0：占卜「怎么读」文案层（分层解读，不下吉凶结论） ——
+
+test('六爻「怎么读」（0.24.0）：引用盘面真实数据，静卦/动卦两种口径，不判吉凶', () => {
+  const moving = buildLiuyao([9, 7, 8, 6, 7, 8])
+  const sections = liuyaoGuide(moving)
+  const headings = sections.map(s => s.heading)
+  for (const expected of ['先看本卦与变卦', '动爻在哪里', '世爻与应爻', '六亲怎么取用', '六神只是象意', '边界']) {
+    assert.ok(headings.includes(expected), 'missing heading ' + expected)
+  }
+  const text = sections.map(s => s.text).join('\n')
+  assert.ok(text.includes(moving.original.name))
+  assert.ok(text.includes(moving.changed.name))
+  assert.ok(text.includes(`世爻在第 ${moving.shi} 爻`))
+  assert.ok(text.includes(`应爻在第 ${moving.ying} 爻`))
+  assert.ok(text.includes(`第 ${moving.movingLines.join('、')} 爻`))
+  assert.ok(text.includes(moving.dayGan))
+  assert.ok(text.includes('不判成败吉凶'))
+  assert.ok(text.includes('传统上'))
+
+  // 六爻皆静：不另立变卦
+  const still = buildLiuyao([7, 7, 8, 8, 7, 8])
+  const stillText = liuyaoGuide(still).map(s => s.text).join('\n')
+  assert.ok(stillText.includes('没有动爻'))
+  assert.ok(stillText.includes('六爻皆静'))
+})
+
+test('梅花「怎么读」（0.24.0）：三卦/体用/动爻对回盘面，注明体用关系与流派差异', () => {
+  const result = buildMeihua('2026-12-18', 14)
+  const sections = meihuaGuide(result)
+  const text = sections.map(s => s.text).join('\n')
+  assert.ok(text.includes(result.original.name))
+  assert.ok(text.includes(result.mutual.name))
+  assert.ok(text.includes(result.changed.name))
+  assert.ok(text.includes(result.ti))
+  assert.ok(text.includes(result.yong))
+  assert.ok(text.includes(`「${result.relation}」`))
+  assert.ok(text.includes(`第 ${result.movingLine} 爻`))
+  assert.ok(text.includes('体用生克'))
+  assert.ok(text.includes('不判吉凶'))
+  assert.ok(sections.some(s => s.heading === '体用关系怎么读'))
+})
+
+test('小六壬「怎么读」（0.24.0）：六神大意 + 落宫 + 断语口径', () => {
+  const result = buildXiaoLiuRen('2026-11-30', 12)
+  const sections = xiaoliurenGuide(result)
+  const text = sections.map(s => s.text).join('\n')
+  assert.ok(text.includes(result.result.name))
+  assert.ok(text.includes(result.result.wuXing))
+  assert.ok(text.includes('大安主安稳'))
+  assert.ok(text.includes('民间口诀'))
+  assert.ok(text.includes('不判吉凶'))
+})
+
+test('紫微「怎么读」（0.24.0）：十二宫/命身宫/四化落星/主星象意/三方四正', () => {
+  const chart = {
+    wuXingJu: '水二局', ju: 2, mingGong: '子', shenGong: '午', mingGanZhi: '丙子',
+    mingZhu: '贪狼', shenZhu: '火星', notes: [], disclaimer: '',
+    palaces: [
+      { name: '命宫', branch: '子', ganZhi: '丙子', stars: [{ name: '紫微', type: '主星', hua: '权' }] },
+      { name: '财帛', branch: '申', ganZhi: '甲申', stars: [{ name: '武曲', type: '主星', hua: '禄' }] },
+    ],
+  }
+  const sections = ziweiGuide(chart)
+  const text = sections.map(s => s.text).join('\n')
+  assert.ok(text.includes('命宫在 子'))
+  assert.ok(text.includes('身宫在 午'))
+  assert.ok(text.includes('五行局为 水二局'))
+  assert.ok(text.includes('紫微化权（命宫·子）'))
+  assert.ok(text.includes('武曲化禄（财帛·申）'))
+  assert.ok(sections.some(s => s.heading === '十二宫看什么'))
+  assert.ok(text.includes('三方四正'))
+  assert.ok(text.includes('庙旺利陷'))
+  assert.ok(text.includes('不判吉凶'))
+  // 无四化时不报错
+  const noHua = ziweiGuide({ ...chart, palaces: [{ name: '命宫', branch: '子', ganZhi: '丙子', stars: [{ name: '紫微', type: '主星' }] }] })
+  assert.ok(noHua.map(s => s.text).join('\n').includes('未检出四化'))
 })
