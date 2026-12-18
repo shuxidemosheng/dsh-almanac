@@ -315,7 +315,14 @@ function setConversationActive(active: boolean): void {
 
 // —— inline styles（材质走宿主 token，亮暗主题自动跟随） ——
 
+// Electron 的窗口拖拽区（Windows 标题栏顶部 40px、macOS 拖拽行）按几何叠加，
+// 不看 z-index：面板若被拖到窗口顶部，落在拖拽区内的部分会吞掉鼠标事件（按钮和
+// 整行点击全失效）。csstype 没有 -webkit-app-region，这里绕过类型声明；只标在
+// 面板本体（而非铺满视口的 host）上，避免把整条标题栏的窗口拖动也一起禁掉。
+const NO_DRAG = { WebkitAppRegion: 'no-drag' } as unknown as CSSProperties
+
 const panelBaseStyle: CSSProperties = {
+  ...NO_DRAG,
   pointerEvents: 'auto',
   background: 'var(--dsw-menu-surface-fill, rgba(67, 69, 74, 0.45))',
   backdropFilter: 'blur(40px) saturate(1.5)',
@@ -351,7 +358,10 @@ const iconBtnStyle: CSSProperties = {
   color: 'var(--dsw-alias-label-secondary, #9a9a92)',
   cursor: 'pointer',
   fontSize: 12,
-  padding: '0 4px',
+  // 视觉大小不变，可点击热区扩到约 28×28（原 12×20 太小、容易点不准）：
+  // padding 撑开 border box，负 margin 抵消占位，标题栏布局与高度零变化。
+  padding: '8px 8px',
+  margin: '-8px -4px',
   lineHeight: 1,
 }
 
@@ -585,6 +595,9 @@ function AlmanacCardBody({ almanac, palette, showDev }: { almanac: AlmanacDay; p
 
 // —— 拖动 / 缩放状态（模块级，pointer capture 期间跨事件保持上下文） ——
 
+/** 标题栏「点击 vs 拖动」判定阈值（px）：位移不超过它算点击，超过算拖动。 */
+const CLICK_SLOP = 4
+
 const dragState: {
   mode: 'idle' | 'drag' | 'resize'
   startX: number
@@ -593,7 +606,11 @@ const dragState: {
   baseY: number
   baseW: number
   baseH: number
-} = { mode: 'idle', startX: 0, startY: 0, baseX: 0, baseY: 0, baseW: 0, baseH: 0 }
+  /** 本次拖动是否已超过 CLICK_SLOP（超过后不再当点击处理）。 */
+  moved: boolean
+  /** 上一次标题栏点击的时间戳（ms），用于识别双击的第二下并吞掉，避免来回切换。 */
+  lastClickAt: number
+} = { mode: 'idle', startX: 0, startY: 0, baseX: 0, baseY: 0, baseW: 0, baseH: 0, moved: false, lastClickAt: 0 }
 
 /** 把坐标钳进视口：至少保留 60px 宽 / 36px 高在可视区内。 */
 function clampPos(x: number, y: number, w: number, h: number): { x: number; y: number } {
@@ -665,6 +682,7 @@ function AlmanacPanel(): ReactElement {
     if (panel === null) return
     const rect = panel.getBoundingClientRect()
     dragState.mode = 'drag'
+    dragState.moved = false
     dragState.startX = event.clientX
     dragState.startY = event.clientY
     dragState.baseX = rect.left
@@ -674,9 +692,14 @@ function AlmanacPanel(): ReactElement {
   }
   const onHeaderPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (dragState.mode !== 'drag') return
+    const dx = event.clientX - dragState.startX
+    const dy = event.clientY - dragState.startY
+    // 阈值内不移动面板：既避免点击时卡片抖动，也让「点击 / 拖动」判定干净。
+    if (!dragState.moved && Math.hypot(dx, dy) <= CLICK_SLOP) return
+    dragState.moved = true
     const next = clampPos(
-      dragState.baseX + (event.clientX - dragState.startX),
-      dragState.baseY + (event.clientY - dragState.startY),
+      dragState.baseX + dx,
+      dragState.baseY + dy,
       width,
       height ?? (minimized ? COLLAPSED_H : 220),
     )
@@ -686,7 +709,18 @@ function AlmanacPanel(): ReactElement {
     if (dragState.mode !== 'drag') return
     dragState.mode = 'idle'
     event.currentTarget.releasePointerCapture(event.pointerId)
-    uiStore.setGeom({ ...uiStore.getSnapshot().geom }, true) // 拖完落盘
+    if (dragState.moved) {
+      uiStore.setGeom({ ...uiStore.getSnapshot().geom }, true) // 拖完落盘
+      dragState.lastClickAt = 0
+      return
+    }
+    // 未移动 = 点击（按钮已被 pointerdown 排除）：整行除按钮外均可展开/收起。
+    // 双击标题栏同样只切换一次——第一下已切换，300ms 内的第二下直接吞掉，
+    // 否则会展开又立刻收起，等于没反应。数据兜底条不参与切换。
+    const now = Date.now()
+    const isSecond = now - dragState.lastClickAt < 300
+    dragState.lastClickAt = isSecond ? 0 : now
+    if (!isSecond && snap.data !== null) uiStore.set({ minimized: !minimized }, { persist: true })
   }
 
   // —— 缩放（右下角握把） ——
@@ -764,8 +798,14 @@ function AlmanacPanel(): ReactElement {
 
   return (
     <div ref={panelRef} style={panelStyle}>
-      {/* 标题栏：拖动把手 + 最小化/关闭 */}
-      <div style={headerBarStyle} onPointerDown={onHeaderPointerDown} onPointerMove={onHeaderPointerMove} onPointerUp={onHeaderPointerUp}>
+      {/* 标题栏：拖动把手 + 点击/双击整行展开收起 + 最小化/关闭 */}
+      <div
+        style={{ ...headerBarStyle, cursor: minimized ? 'pointer' : 'move' }}
+        title={minimized ? '点击或双击展开 · 拖动可移动位置' : '点击或双击收起 · 拖动可移动位置'}
+        onPointerDown={onHeaderPointerDown}
+        onPointerMove={onHeaderPointerMove}
+        onPointerUp={onHeaderPointerUp}
+      >
         <span style={titleStyle}>
           {view === 'month'
             ? `🧧 黄历 · ${monthCursor.year}年${monthCursor.month}月`
@@ -795,7 +835,9 @@ function AlmanacPanel(): ReactElement {
         >{view === 'month' ? '日' : '月'}</button>
         <button
           style={iconBtnStyle}
-          title={minimized ? '展开卡片' : '最小化为标题条'}
+          title={minimized ? '展开卡片（点击标题栏任意处也可以）' : '最小化为标题条（点击标题栏任意处也可以）'}
+          aria-expanded={!minimized}
+          aria-label={minimized ? '展开黄历卡片' : '收起为标题条'}
           onClick={(event) => {
             event.stopPropagation()
             uiStore.set({ minimized: !minimized }, { persist: true })
