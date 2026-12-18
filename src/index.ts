@@ -27,9 +27,13 @@ import { castClockOf, dayGanOf } from './lunar-core.js'
 import type { SolarCorrectionOptions } from './solar-time.js'
 import { fortuneDraw } from './fortune.js'
 import { dailyQuote } from './quotes.js'
-import { renderAlmanac, renderBazi, renderFortune, renderPick, renderRange, renderXiaoLiuRen, renderGua } from './render.js'
+import { renderAlmanac, renderBazi, renderCalendarEvent, renderFortune, renderPick, renderRange, renderXiaoLiuRen, renderGua } from './render.js'
 import { registerCommands } from './commands.js'
-import { createCalendarRpcHandler } from './calendar-store.js'
+import {
+  addCalendarEvent, createCalendarRpcHandler, listCalendarEvents,
+  removeCalendarEvent, updateCalendarEvent,
+} from './calendar-store.js'
+import { describeCalendarEvent } from './calendar-core.js'
 import type { AlmanacConfig } from './types.js'
 import type { BaziInput } from './lunar-core.js'
 
@@ -49,12 +53,17 @@ const DEFAULT_NAMES = {
   range: 'almanac_range',
   liuRen: 'xiaoliuren',
   gua: 'gua_divine',
+  calendarEvent: 'calendar_event',
 } as const
 
 /** 手写配置校验：未知键直接抛错，让部署笔误启动时就炸出来。 */
 function resolveConfig(
   config: AlmanacConfig | undefined,
-): { today: string; pickDay: string; bazi: string; fortune: string; range: string; liuRen: string; gua: string; developerView: boolean } {
+): {
+  today: string; pickDay: string; bazi: string; fortune: string
+  range: string; liuRen: string; gua: string; calendarEvent: string
+  developerView: boolean
+} {
   if (config === undefined) return { ...DEFAULT_NAMES, developerView: false }
   const unknown = Object.keys(config).filter(key => key !== 'toolNames' && key !== 'developerView')
   if (unknown.length > 0) {
@@ -68,7 +77,8 @@ function resolveConfig(
   }
   const names = config.toolNames ?? {}
   const unknownNames = Object.keys(names).filter(
-    key => key !== 'today' && key !== 'pickDay' && key !== 'bazi' && key !== 'fortune' && key !== 'range' && key !== 'liuRen' && key !== 'gua',
+    key => key !== 'today' && key !== 'pickDay' && key !== 'bazi' && key !== 'fortune'
+      && key !== 'range' && key !== 'liuRen' && key !== 'gua' && key !== 'calendarEvent',
   )
   if (unknownNames.length > 0) {
     throw new Error(
@@ -88,6 +98,7 @@ function resolveConfig(
     range: names.range?.trim() ?? DEFAULT_NAMES.range,
     liuRen: names.liuRen?.trim() ?? DEFAULT_NAMES.liuRen,
     gua: names.gua?.trim() ?? DEFAULT_NAMES.gua,
+    calendarEvent: names.calendarEvent?.trim() ?? DEFAULT_NAMES.calendarEvent,
     developerView: config.developerView === true,
   }
 }
@@ -183,6 +194,7 @@ const CARD_TITLES = {
   range: 'Range almanac (区间黄历)',
   liuRen: 'Xiao Liu Ren (小六壬)',
   gua: 'Gua divination (梅花/六爻)',
+  calendar: 'Calendar events (日程)',
 } as const
 
 /** 真太阳时/夏令时校正摘要的 output schema（0.14.0，梅花/六爻/小六壬共用）。 */
@@ -1428,6 +1440,159 @@ function buildGuaTool(toolName: string) {
   })
 }
 
+// —— calendar_event：本地日程（0.19.0） ——
+
+const DESCRIBE_CALENDAR =
+  'Manage local calendar events shown in the desktop almanac card (日程): action = add | list | update | remove. '
+  + 'Events are stored on this machine only (no network); reminders fire only while the desktop app is running. '
+  + 'Dates are Gregorian YYYY-MM-DD; optional time HH:mm (omit for all-day; all-day reminders use 09:00 local). '
+  + 'repeat: none = one-off; yearly-solar = every year on the same Gregorian month-day; '
+  + 'yearly-lunar = every year on the same lunar month-day derived from the base date (e.g. lunar birthdays; leap months match the same month). '
+  + 'remindBefore = minutes before the event (0 = on time; e.g. 10, 60, 1440). '
+  + 'Use this for the user\'s own appointments and anniversaries; for scheduled agent tasks use the host schedule tools instead.'
+
+/** 日历事件对象 schema（工具输出用）。 */
+const CALENDAR_EVENT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    id: { type: 'string', required: true },
+    title: { type: 'string', required: true },
+    date: { type: 'string', required: true },
+    time: { type: 'string' },
+    repeat: { type: 'string', required: true, enum: ['none', 'yearly-solar', 'yearly-lunar'] },
+    remindBefore: { type: 'integer', required: true },
+    note: { type: 'string' },
+    createdAt: { type: 'string', required: true },
+  },
+} as const
+
+function buildCalendarTool(toolName: string) {
+  return defineTool({
+    name: toolName,
+    description: DESCRIBE_CALENDAR,
+    parameters: {
+      action: {
+        type: 'string',
+        required: true,
+        enum: ['add', 'list', 'update', 'remove'],
+        description: 'Operation to perform on local calendar events.',
+      },
+      id: {
+        type: 'string',
+        description: 'Event id (required for update / remove; ids come from add or list).',
+      },
+      title: {
+        type: 'string',
+        description: 'Event title (required for add; optional for update).',
+      },
+      date: {
+        type: 'string',
+        description: 'Gregorian date "YYYY-MM-DD" (required for add; for yearly-lunar this is the base date used to derive the lunar month/day).',
+      },
+      time: {
+        type: 'string',
+        description: 'Optional "HH:mm" 24-hour time; omit for an all-day event. On update pass an empty string to clear the time.',
+      },
+      repeat: {
+        type: 'string',
+        enum: ['none', 'yearly-solar', 'yearly-lunar'],
+        description: 'Repeat rule (default none). yearly-lunar repeats on the same lunar month/day each year.',
+      },
+      remindBefore: {
+        type: 'integer',
+        description: 'Minutes before the event to remind (0 = on time; default 0).',
+      },
+      note: {
+        type: 'string',
+        description: 'Optional note (on update pass an empty string to clear it).',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          action: { type: 'string', required: true, enum: ['add', 'list', 'update', 'remove'] },
+          ok: { type: 'boolean', required: true },
+          message: { type: 'string', required: true },
+          event: CALENDAR_EVENT_SCHEMA,
+          events: { type: 'array', items: CALENDAR_EVENT_SCHEMA },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: renderCalendarEvent(value) }],
+    },
+    execute(args) {
+      if (args.action === 'list') {
+        const events = listCalendarEvents()
+        return Promise.resolve({
+          action: 'list' as const,
+          ok: true,
+          message: events.length === 0 ? '当前没有日程' : `共 ${events.length} 条日程`,
+          events,
+        })
+      }
+      if (args.action === 'add') {
+        const result = addCalendarEvent({
+          title: args.title,
+          date: args.date,
+          ...(args.time !== undefined ? { time: args.time } : {}),
+          ...(args.repeat !== undefined ? { repeat: args.repeat } : {}),
+          ...(args.remindBefore !== undefined ? { remindBefore: args.remindBefore } : {}),
+          ...(args.note !== undefined ? { note: args.note } : {}),
+        })
+        if (!result.ok) {
+          return Promise.resolve({ action: 'add' as const, ok: false, message: result.message })
+        }
+        return Promise.resolve({
+          action: 'add' as const,
+          ok: true,
+          message: `已添加日程：${describeCalendarEvent(result.event)}`,
+          event: result.event,
+        })
+      }
+      if (args.action === 'update') {
+        if (typeof args.id !== 'string' || args.id.trim() === '') {
+          return Promise.resolve({ action: 'update' as const, ok: false, message: '缺少日程 id' })
+        }
+        const patch: Record<string, unknown> = {}
+        if (args.title !== undefined) patch.title = args.title
+        if (args.date !== undefined) patch.date = args.date
+        if (args.time !== undefined) patch.time = args.time
+        if (args.repeat !== undefined) patch.repeat = args.repeat
+        if (args.remindBefore !== undefined) patch.remindBefore = args.remindBefore
+        if (args.note !== undefined) patch.note = args.note
+        const result = updateCalendarEvent(args.id, patch)
+        if (!result.ok) {
+          return Promise.resolve({ action: 'update' as const, ok: false, message: result.message })
+        }
+        return Promise.resolve({
+          action: 'update' as const,
+          ok: true,
+          message: `已修改日程：${describeCalendarEvent(result.event)}`,
+          event: result.event,
+        })
+      }
+      if (args.action === 'remove') {
+        if (typeof args.id !== 'string' || args.id.trim() === '') {
+          return Promise.resolve({ action: 'remove' as const, ok: false, message: '缺少日程 id' })
+        }
+        const result = removeCalendarEvent(args.id)
+        if (!result.ok) {
+          return Promise.resolve({ action: 'remove' as const, ok: false, message: result.message })
+        }
+        return Promise.resolve({
+          action: 'remove' as const,
+          ok: true,
+          message: `已删除日程（id: ${result.removed}）`,
+        })
+      }
+      return Promise.resolve({ action: args.action, ok: false, message: '未知操作' })
+    },
+    presentCall: () => ({ card: 'generic', title: CARD_TITLES.calendar, kind: 'other' }),
+  })
+}
+
 // —— apply：注册入口 ——
 
 /**
@@ -1446,6 +1611,7 @@ export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
     buildFortuneTool(names.fortune),
     buildXiaoLiuRenTool(names.liuRen),
     buildGuaTool(names.gua),
+    buildCalendarTool(names.calendarEvent),
   ]
 
   // 每个工具独立注册：同名让位（warn 后跳过），注册失败降级（error 后继续），

@@ -1,7 +1,7 @@
 # dsh-almanac 的组件挂载声明。
 # 两行独立开关：插件页可分别启停（工具能力 / 技能引导互不绑定）。
 - insert:
-    # 工具行：注册 almanac_today / almanac_pick_day / bazi_chart / fortune_draw 四个模型工具。
+    # 工具行：注册 almanac_today / almanac_pick_day / bazi_chart / fortune_draw 等八个模型工具（0.19.0 起含 calendar_event）。
     - id: almanac
       name: 'dsh-almanac'
       config:
@@ -14,6 +14,7 @@
           range: almanac_range
           liuRen: xiaoliuren
           gua: gua_divine
+          calendarEvent: calendar_event
         # 程序员视角（0.5.0）：开启后 almanac_today 输出多一个 devHints 字段，
         # 把宜忌词条翻译成开发动作（宜嫁娶→合并长分支）。默认 false，不影响既有输出。
         developerView: false

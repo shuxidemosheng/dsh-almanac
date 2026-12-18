@@ -22,6 +22,8 @@ export interface AlmanacConfig {
     liuRen?: string
     /** 梅花易数/六爻起卦工具名（0.6.0） */
     gua?: string
+    /** 本地日程工具名（0.19.0） */
+    calendarEvent?: string
   }
   /**
    * 程序员视角（0.5.0）：开启后 almanac_today 的输出多一个 devHints 字段，

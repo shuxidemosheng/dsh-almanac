@@ -44,9 +44,9 @@ import { buildMonthGrid, shiftMonth } from './calendar-month.js'
 import { dailyFortune } from './fortune-daily.js'
 import { applyCheckIn, checkInsInMonth, effectiveStreak, loadCheckIn, milestoneFor, totalCheckIns, yearSummary } from './checkin-core.js'
 import {
-  eventsOnDate, lunarMonthDayOf, nextOccurrence, ymdOfLocalDate,
+  eventsOnDate, lunarMonthDayOf, nextOccurrence, repeatLabel, ymdOfLocalDate,
   CALENDAR_REPEATS, REMIND_PRESETS,
-  type CalendarEvent, type CalendarEventInput, type CalendarRepeat,
+  type CalendarEvent, type CalendarEventInput, type CalendarEventPatch, type CalendarRepeat,
 } from './calendar-core.js'
 import type { CheckInState } from './checkin-core.js'
 import { dailyQuote } from './quotes.js'
@@ -346,13 +346,19 @@ const calendarStore = (() => {
 
   async function refresh(): Promise<void> {
     const rpc = calendarRpc()
-    if (rpc === null) { update({ available: false, loaded: true }); return }
+    if (rpc === null) {
+      if (state.available || !state.loaded) update({ available: false, loaded: true })
+      return
+    }
     try {
       const res = await rpc.call('/almanac-calendar', 'list', {})
       if (res.ok === true) {
         const value = res.value as { events?: unknown } | undefined
         const events = Array.isArray(value?.events) ? value.events as CalendarEvent[] : []
-        update({ available: true, loaded: true, events, error: null })
+        // 15s 轮询会反复调用：内容没变就不 emit，避免面板每 15s 无意义重渲染
+        const unchanged = state.available && state.loaded && state.error === null
+          && JSON.stringify(events) === JSON.stringify(state.events)
+        if (!unchanged) update({ available: true, loaded: true, events, error: null })
       } else {
         update({ available: true, loaded: true, error: res.error?.message ?? '读取日程失败' })
       }
@@ -369,6 +375,22 @@ const calendarStore = (() => {
       if (res.ok === true) {
         await refresh()
         // 新建后立刻检查一次：若时间就是当前时刻，不必等下一轮 15s 轮询
+        checkCalendarReminders()
+        return null
+      }
+      return res.error?.message ?? '保存日程失败'
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+  }
+
+  async function updateEvent(id: string, patch: CalendarEventPatch): Promise<string | null> {
+    const rpc = calendarRpc()
+    if (rpc === null) return '当前宿主版本不支持本地日程'
+    try {
+      const res = await rpc.call('/almanac-calendar', 'update', { id, patch })
+      if (res.ok === true) {
+        await refresh()
         checkCalendarReminders()
         return null
       }
@@ -395,6 +417,7 @@ const calendarStore = (() => {
     subscribe(listener: () => void): () => void { listeners.add(listener); return () => { listeners.delete(listener) } },
     refresh,
     add,
+    update: updateEvent,
     remove,
   }
 })()
@@ -412,7 +435,44 @@ const reminderBannerStore = (() => {
 })()
 
 const REMINDER_GRACE_MS = 10 * 60 * 1000
+/** 补提醒最多回看多久（应用被关/后台挂起后恢复时，24 小时内的错过提醒补一次）。 */
+const REMINDER_LOOKBACK_MS = 24 * 60 * 60 * 1000
 const NOTIFIED_KEY = 'dsh-almanac-calendar-notified'
+const LAST_CHECK_KEY = 'dsh-almanac-calendar-lastcheck'
+
+function readLastCheck(): number | null {
+  try {
+    const raw = window.localStorage.getItem(LAST_CHECK_KEY)
+    if (raw === null) return null
+    const value = Number(raw)
+    return Number.isFinite(value) && value > 0 ? value : null
+  } catch { return null }
+}
+
+function writeLastCheck(ms: number): void {
+  try { window.localStorage.setItem(LAST_CHECK_KEY, String(ms)) } catch { /* 忽略 */ }
+}
+
+/**
+ * 找 [since, now] 内最晚一次"提醒时刻已到"的发生（0.19.0）。
+ * - 覆盖提前提醒：发生时刻可以晚于 now（最多晚 remindBefore 分钟）
+ * - 逐次推进游标，避免应用长时间挂起后漏掉最近一次（如每日/跨天）
+ */
+function latestDueOccurrence(event: CalendarEvent, since: Date, now: Date): Date | null {
+  const nowMs = now.getTime()
+  const remindBeforeMs = event.remindBefore * 60_000
+  const occurrenceLimit = nowMs + remindBeforeMs
+  let cursor = since
+  let due: Date | null = null
+  for (let i = 0; i < 10; i++) {
+    const occurrence = nextOccurrence(event, cursor)
+    if (occurrence === null || occurrence.getTime() > occurrenceLimit) break
+    const remindAt = occurrence.getTime() - remindBeforeMs
+    if (remindAt <= nowMs && remindAt >= since.getTime() - 1000) due = occurrence
+    cursor = new Date(occurrence.getTime() + 1000)
+  }
+  return due
+}
 
 function readNotified(): Record<string, boolean> {
   try {
@@ -463,34 +523,43 @@ function formatRemindBefore(minutes: number): string {
 /** 轮询检查到点的日程提醒（应用运行时生效；窗口在后台可能被宿主节流）。 */
 function checkCalendarReminders(): void {
   const snapshot = calendarStore.getSnapshot()
-  if (!snapshot.available || snapshot.events.length === 0) return
   const now = new Date()
-  const searchFrom = new Date(now.getTime() - REMINDER_GRACE_MS)
-  const notified = readNotified()
-  let changed = false
-  for (const event of snapshot.events) {
-    const occurrence = nextOccurrence(event, searchFrom)
-    if (occurrence === null) continue
-    const remindAt = occurrence.getTime() - event.remindBefore * 60_000
-    if (remindAt > now.getTime() || now.getTime() > remindAt + REMINDER_GRACE_MS) continue
-    const key = `${event.id}|${ymdOfLocalDate(occurrence)}|${event.time ?? 'allday'}`
-    if (notified[key] === true) continue
-    notified[key] = true
-    changed = true
-    const when = event.time ?? '全天'
-    showReminder(`${ymdOfLocalDate(occurrence)} ${when} · ${event.title}${event.remindBefore > 0 ? `（${formatRemindBefore(event.remindBefore)}提醒）` : ''}`)
-  }
-  if (changed) {
-    // 只保留最近 120 条通知记录，避免无限增长
-    const keys = Object.keys(notified)
-    if (keys.length > 120) {
-      const trimmed: Record<string, boolean> = {}
-      for (const key of keys.slice(-120)) trimmed[key] = true
-      writeNotified(trimmed)
-    } else {
-      writeNotified(notified)
+  const nowMs = now.getTime()
+  const lastCheck = readLastCheck()
+  // 覆盖窗口 = 最近 10 分钟宽限 ∪ 上次检查以来；最多回看 24 小时
+  let sinceMs = nowMs - REMINDER_GRACE_MS
+  if (lastCheck !== null) sinceMs = Math.min(sinceMs, lastCheck)
+  sinceMs = Math.max(sinceMs, nowMs - REMINDER_LOOKBACK_MS)
+  const since = new Date(sinceMs)
+  if (snapshot.available && snapshot.events.length > 0) {
+    const notified = readNotified()
+    let changed = false
+    for (const event of snapshot.events) {
+      const occurrence = latestDueOccurrence(event, since, now)
+      if (occurrence === null) continue
+      const remindAt = occurrence.getTime() - event.remindBefore * 60_000
+      const key = `${event.id}|${ymdOfLocalDate(occurrence)}|${event.time ?? 'allday'}`
+      if (notified[key] === true) continue
+      notified[key] = true
+      changed = true
+      // 比宽限窗更晚才弹出（应用被挂起/关过）时标「补提醒」，让用户知道不是准点提醒
+      const late = nowMs - remindAt > REMINDER_GRACE_MS
+      const when = event.time ?? '全天'
+      showReminder(`${late ? '补提醒 · ' : ''}${ymdOfLocalDate(occurrence)} ${when} · ${event.title}${event.remindBefore > 0 ? `（${formatRemindBefore(event.remindBefore)}提醒）` : ''}`)
+    }
+    if (changed) {
+      // 只保留最近 120 条通知记录，避免无限增长
+      const keys = Object.keys(notified)
+      if (keys.length > 120) {
+        const trimmed: Record<string, boolean> = {}
+        for (const key of keys.slice(-120)) trimmed[key] = true
+        writeNotified(trimmed)
+      } else {
+        writeNotified(notified)
+      }
     }
   }
+  writeLastCheck(nowMs)
 }
 
 // —— 会话界面活跃标记（todo-plus 模式：dock 桥卸载 = 离开会话视图，浮窗隐藏） ——
@@ -1609,11 +1678,6 @@ function MonthView({ cursor, onShift, onPick, onOpenYear, onOpenEvents, palette,
 
 // —— 日程管理视图（0.18.0） ——
 
-/** 重复方式的中文短标签。 */
-function repeatLabel(repeat: CalendarRepeat): string {
-  return repeat === 'yearly-solar' ? '每年公历' : repeat === 'yearly-lunar' ? '每年农历' : '不重复'
-}
-
 /** 日程表单输入框样式（纸本配色）。 */
 const eventFieldStyle: CSSProperties = {
   width: '100%',
@@ -1649,14 +1713,55 @@ function EventsView({ palette, snapshot, onBack }: {
   const [note, setNote] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // 正在编辑的事件 id（0.19.0）：null = 新建模式
+  const [editingId, setEditingId] = useState<string | null>(null)
   // 仅用于「测试提醒」后刷新系统通知权限文案
   const [, setPermTick] = useState(0)
   const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
+
+  const resetForm = (): void => {
+    setEditingId(null)
+    setTitle('')
+    setDate(todayYmd())
+    setTime('')
+    setRepeat('none')
+    setRemindBefore(0)
+    setNote('')
+    setError(null)
+  }
+
+  const startEdit = (event: CalendarEvent): void => {
+    setEditingId(event.id)
+    setTitle(event.title)
+    setDate(event.date)
+    setTime(event.time ?? '')
+    setRepeat(event.repeat)
+    setRemindBefore(event.remindBefore)
+    setNote(event.note ?? '')
+    setError(null)
+  }
 
   const submit = (): void => {
     if (busy) return
     setBusy(true)
     setError(null)
+    if (editingId !== null) {
+      // 编辑模式：整份提交，time/note 传空串表示清除（变成全天 / 无备注）
+      const patch: CalendarEventPatch = {
+        title,
+        date,
+        time,
+        repeat,
+        remindBefore,
+        note,
+      }
+      void calendarStore.update(editingId, patch).then(message => {
+        setBusy(false)
+        if (message !== null) { setError(message); return }
+        resetForm()
+      })
+      return
+    }
     const input: CalendarEventInput = {
       title,
       date,
@@ -1763,8 +1868,24 @@ function EventsView({ palette, snapshot, onBack }: {
                 fontSize: 11,
                 cursor: busy ? 'default' : 'pointer',
               }}
-            >{busy ? '保存中…' : '添加日程'}</button>
-            <span style={{ color: secondary, fontSize: 10 }}>时间留空 = 全天（按 09:00 提醒）</span>
+            >{busy ? '保存中…' : editingId !== null ? '保存修改' : '添加日程'}</button>
+            {editingId !== null && (
+              <button
+                onClick={resetForm}
+                style={{
+                  border: `1px solid ${palette.revealBorder}`,
+                  background: 'transparent',
+                  color: secondary,
+                  borderRadius: 6,
+                  padding: '3px 8px',
+                  fontSize: 11,
+                  cursor: 'pointer',
+                }}
+              >取消编辑</button>
+            )}
+            <span style={{ color: secondary, fontSize: 10 }}>
+              {editingId !== null ? '修改中：清空时间 = 改回全天' : '时间留空 = 全天（按 09:00 提醒）'}
+            </span>
           </div>
           {error !== null && <div style={{ marginTop: 4, color: palette.ji, fontSize: 10 }}>{error}</div>}
           <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6, fontSize: 10, color: secondary, flexWrap: 'wrap' }}>
@@ -1784,7 +1905,7 @@ function EventsView({ palette, snapshot, onBack }: {
             {snapshot.events.length === 0
               ? <div style={{ color: secondary, fontSize: 10 }}>还没有日程。添加后会在月历格子里显示 • 标记，到点在应用内提醒。</div>
               : sorted.map(({ event, next }) => (
-                <div key={event.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 6, padding: '3px 0', borderTop: `1px solid color-mix(in srgb, ${palette.revealBorder} 60%, transparent)` }}>
+                <div key={event.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 6, padding: '3px 0', borderTop: `1px solid color-mix(in srgb, ${palette.revealBorder} 60%, transparent)`, background: editingId === event.id ? `color-mix(in srgb, ${palette.gold} 10%, transparent)` : 'transparent' }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ color: palette.ink }}>
                       <span style={{ color: palette.seal }}>{event.time ?? '全天'}</span> {event.title}
@@ -1799,6 +1920,11 @@ function EventsView({ palette, snapshot, onBack }: {
                     </div>
                   </div>
                   <button
+                    onClick={() => startEdit(event)}
+                    title="编辑这条日程"
+                    style={{ border: 'none', background: 'transparent', color: palette.seal, cursor: 'pointer', fontSize: 11, padding: 0 }}
+                  >编辑</button>
+                  <button
                     onClick={() => remove(event.id)}
                     title="删除这条日程"
                     style={{ border: 'none', background: 'transparent', color: secondary, cursor: 'pointer', fontSize: 11, padding: 0 }}
@@ -1809,9 +1935,10 @@ function EventsView({ palette, snapshot, onBack }: {
         </>
       )}
       <div style={{ marginTop: 8, color: secondary, fontSize: 10, lineHeight: 1.6 }}>
-        到点提醒：卡片顶部必定显示提醒横幅（卡片收起/隐藏时会自动展开），同时尝试弹系统通知。
-        仅应用运行时生效（窗口在后台可能有延迟）；关闭应用不会提醒。
-        农历周年按农历月/日匹配，闰月按本月计。日程保存在本机，不联网。
+        到点提醒：卡片顶部必定显示提醒横幅（卡片收起/隐藏时会自动展开），同时尝试弹系统通知；
+        应用被挂起或后台错过的提醒，恢复后 24 小时内会标「补提醒」补一次。
+        仅应用运行时生效；关闭应用不会提醒。农历周年按农历月/日匹配，闰月按本月计。
+        日程保存在本机，不联网；也可在对话里让助手用 calendar_event 添加/修改/删除日程。
       </div>
       <div style={{ marginTop: 6 }}>
         <button
@@ -3629,7 +3756,10 @@ function applyInner(ctx: ClientCtx): void {
   clientCtx = ctx
   void calendarStore.refresh().then(() => { checkCalendarReminders() })
   if (win.__dshAlmanacCalendarTimer !== undefined) window.clearInterval(win.__dshAlmanacCalendarTimer)
-  win.__dshAlmanacCalendarTimer = window.setInterval(() => { checkCalendarReminders() }, 15_000)
+  win.__dshAlmanacCalendarTimer = window.setInterval(() => {
+    // 每 15s 顺带刷新列表（模型工具/其他窗口可能改过日程；内容没变不会触发重渲染）
+    void calendarStore.refresh().then(() => { checkCalendarReminders() })
+  }, 15_000)
   const onCalendarVisible = (): void => {
     if (document.visibilityState === 'hidden') return
     void calendarStore.refresh().then(() => { checkCalendarReminders() })

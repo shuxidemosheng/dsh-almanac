@@ -44,6 +44,15 @@ export type ValidationResult = {
     ok: false;
     message: string;
 };
+/** 修改已有事件时传入的补丁（0.19.0）：未出现的字段保持原值；time/note 传空串或 null 表示清除。 */
+export interface CalendarEventPatch {
+    title?: string;
+    date?: string;
+    time?: string | null;
+    repeat?: CalendarRepeat;
+    remindBefore?: number;
+    note?: string | null;
+}
 /** 农历月日（闰月折算为同月，month 1-12）。 */
 export interface LunarMonthDay {
     month: number;
@@ -59,6 +68,17 @@ export declare function isValidHm(text: string): boolean;
 export declare function normalizeEventInput(raw: unknown): ValidationResult;
 /** 把磁盘上的记录规范化成 CalendarEvent；损坏/缺字段的记录返回 null（跳过，不拖垮列表）。 */
 export declare function normalizeStoredEvent(raw: unknown): CalendarEvent | null;
+/**
+ * 把补丁合并到已有事件上并校验（0.19.0）。
+ * - 补丁里没有出现的字段保持原值
+ * - time / note 传 null 或空串表示清除该字段（变成全天 / 无备注）
+ * - 至少要出现一个可改字段，否则报错
+ */
+export declare function applyEventPatch(existing: CalendarEvent, patch: unknown): ValidationResult;
+/** 重复方式的中文短标签。 */
+export declare function repeatLabel(repeat: CalendarRepeat): string;
+/** 一条事件的中文摘要（工具消息与 render 共用）。 */
+export declare function describeCalendarEvent(event: CalendarEvent): string;
 /** 公历日期 → 农历月日（闰月折算为同月）。 */
 export declare function lunarMonthDayOf(date: string): LunarMonthDay;
 /** 把 Date 的本地日期转成 YYYY-MM-DD。 */

@@ -6,6 +6,7 @@
  * 不匹配时宁可输出兜底文案也不能抛。
  */
 import type { AlmanacDay, BaziChart, FortuneResult, GuaResult, MeihuaResult, LiuyaoResult, PickResult, RangeResult, XiaoLiuRenResult } from './types.js';
+import { type CalendarEvent } from './calendar-core.js';
 /**
  * 客户端"复制摘要"用的紧凑纯文本（0.5.0）。
  *
@@ -31,3 +32,12 @@ export declare function renderGua(value: GuaResult): string;
 export declare function renderPick(value: PickResult): string;
 /** fortune_draw 的 markdown 渲染。 */
 export declare function renderFortune(value: FortuneResult): string;
+/** calendar_event 工具返回值的结构（render 用，纯函数不抛错）。 */
+export interface CalendarToolOutputLike {
+    action: string;
+    ok: boolean;
+    message: string;
+    event?: CalendarEvent;
+    events?: CalendarEvent[];
+}
+export declare function renderCalendarEvent(value: CalendarToolOutputLike): string;

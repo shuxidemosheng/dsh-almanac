@@ -1,13 +1,13 @@
 ---
 name: chinese-almanac
-description: "Use when the user asks about 黄历/宜忌/农历/干支/节气, 八字/生辰/四柱排盘, 择吉日/黄道吉日 (choosing auspicious days for 搬家/结婚/开业/签约 etc.), or 抽签/运势/观音灵签. Route the request to the dsh-almanac tools and collect missing birth info before calling bazi_chart."
-when_to_use: 黄历宜忌、农历日期、八字排盘、择吉日、抽签占卜类请求
+description: "Use when the user asks about 黄历/宜忌/农历/干支/节气, 八字/生辰/四柱排盘, 择吉日/黄道吉日 (choosing auspicious days for 搬家/结婚/开业/签约 etc.), 抽签/运势/观音灵签, or 记日程/提醒我某天/农历生日纪念日 (local calendar events with reminders). Route the request to the dsh-almanac tools and collect missing birth info before calling bazi_chart."
+when_to_use: 黄历宜忌、农历日期、八字排盘、择吉日、抽签占卜、日程与纪念日提醒类请求
 user-invocable: true
 ---
 
 # 黄历与八字工具箱（dsh-almanac）
 
-本技能配套七个已注册的模型工具，全部离线计算。按下面的路由使用，不要心算农历或干支——
+本技能配套八个已注册的模型工具，全部离线计算。按下面的路由使用，不要心算农历或干支——
 任何历法换算都必须走工具，保证与用户看到的黄历一致。
 
 用户也可以直接敲斜杠命令 `/huangli` `/bazi` `/zeji` `/lingqian` `/liuren` `/gua` `/liuyao`（插件直接计算展示，不经过你）；
@@ -31,6 +31,7 @@ user-invocable: true
 | 梅花易数 / 时间起卦 | `gua_divine` | `method: meihua` + `date`/`hour`（可加 `longitude` 真太阳时校正）。给本卦/互卦/变卦与体用五行关系，**断语要靠你自己组织，但别断言吉凶** |
 | 六爻 / 摇卦 | `gua_divine` | `method: liuyao`，可传 6 个 6/7/8/9（初爻起），不传则程序摇。**完整装卦**：八宫、纳甲、六亲、世应、六神，变卦同样装卦；`trace` 给出可手算复核的推导链（0.14.0）。`longitude` 校正起卦时刻，日干据此起六神 |
 | 紫微斗数 / 紫微盘 | `bazi_chart` | `ziwei: true`。给命身宫、五行局、十二宫、十四主星、四化、六吉羊陀、火铃空劫天马、命主身主。**没有庙旺、大限流年、格局**。闰月口径可用 `ziweiLeapMonth` 切换（0.14.0：默认 `split` 折中法；`current` 全按本月；`next` 全按下月） |
+| 记日程 / 提醒我某天… / 农历生日纪念日 | `calendar_event` | 0.19.0。`action: add / list / update / remove`；日期传公历 `YYYY-MM-DD`，可选 `time` `HH:mm`（留空 = 全天，全天按 09:00 提醒）；`repeat`: `none` / `yearly-solar` / `yearly-lunar`（农历周年直接传基准公历日期，按农历月日匹配，闰月按本月）；`remindBefore` 分钟（0 = 准时）；`update` 时 `time`/`note` 传空串表示清除；改/删前先 `list` 拿 id。与桌面卡片「日程」页共用本机文件，提醒仅在桌面应用运行时生效 |
 
 ## 八字：先把信息问齐再调用
 
@@ -182,18 +183,21 @@ user-invocable: true
 - 说明：截图类黄历里的"五行 炉中火"指**日纳音五行**（`naYin.day`），不是八字日主五行，
   别混为一谈。
 
-## 0.18.0 新增：桌面端本地日程（工具读不到）
+## 0.18.0 / 0.19.0：本地日程与 calendar_event 工具
 
-- 桌面端黄历卡片新增「日程」页（月历底部「日程 ›」入口）：可手动添加/删除日程，支持
-  不重复 / 每年公历 / 每年农历、提前提醒；月历格子标 •，日卡显示「今日日程/当日日程」，
-  到点在卡片顶部必定显示提醒横幅（卡片收起/隐藏时自动展开）并尝试弹系统通知；日程页有
-  「测试提醒」按钮。日程存在用户本机 JSON 文件里。
-- **模型工具读不到这些日程**（插件未注册对应工具，零网络、无状态）。用户问"我有哪些日程 /
-  帮我记一下某天…"时：说明日程需在桌面黄历卡片的月历底部「日程 ›」里手动添加/查看，
-  不要编造日程内容；若用户想要"到点让 Agent 做某件事"，应使用宿主自带的定时任务工具
-  （schedule_create 等）或自动化任务页，那是宿主能力，不是本插件日程。
-- 提醒仅在应用运行时生效（窗口最小化/后台可能延迟），关闭应用不会提醒；农历周年按
-  农历月/日匹配，闰月按本月计。
+- 桌面端黄历卡片有「日程」页（月历底部「日程 ›」入口），可手动添加/编辑/删除日程；
+  模型用 `calendar_event` 工具（`action: add / list / update / remove`）操作**同一份**
+  本机文件（`$DSH_HOME/almanac-calendar.json`），改/删前先 `list` 拿 `id`。
+- 字段口径：`date` 是公历 `YYYY-MM-DD`；`time` 可选 `HH:mm`（缺省 = 全天，全天按当天
+  09:00 提醒）；`repeat` = `none` / `yearly-solar` / `yearly-lunar`（农历周年传基准公历
+  日期，按农历月/日匹配，闰月按本月计）；`remindBefore` 为提前分钟数（0 = 准时）。
+  `update` 时 `time`/`note` 传空串表示清除（改回全天 / 无备注）。
+- 用户说"记一下某天…""提醒我农历生日…"用 `calendar_event`；用户要"到点让 Agent 做某件事 /
+  定时任务"仍用宿主自带的 `schedule_create` 等工具或自动化任务页，两者不要混用。
+- 回答"我有哪些日程"先 `list` 再答，不要编造；日程保存在用户本机、不联网。
+- 提醒：到点卡片顶部必定显示横幅（卡片收起/隐藏时自动展开）并尝试系统通知；应用被挂起或
+  后台错过的提醒，恢复后 24 小时内会标「补提醒」补一次；**仅应用运行时生效**，关闭应用
+  不会提醒——不要向用户承诺应用关闭后还会提醒。
 
 ## 边界与免责
 

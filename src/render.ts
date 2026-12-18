@@ -7,6 +7,7 @@
  */
 import type { AlmanacDay, BaziChart, FortuneResult, GuaResult, MeihuaResult, LiuyaoResult, PickResult, RangeResult, XiaoLiuRenResult } from './types.js'
 import { drawLines } from './gua.js'
+import { describeCalendarEvent, type CalendarEvent } from './calendar-core.js'
 
 /** 把免责声明折叠成一行引用块。 */
 function disclaimerLine(disclaimer: string): string {
@@ -470,5 +471,33 @@ export function renderFortune(value: FortuneResult): string {
   }
   lines.push('')
   lines.push(disclaimerLine(`第${sign.number}签·${sign.title}。${value.disclaimer}`))
+  return lines.join('\n')
+}
+
+// —— 日程工具渲染（0.19.0） ——
+
+/** calendar_event 工具返回值的结构（render 用，纯函数不抛错）。 */
+export interface CalendarToolOutputLike {
+  action: string
+  ok: boolean
+  message: string
+  event?: CalendarEvent
+  events?: CalendarEvent[]
+}
+
+export function renderCalendarEvent(value: CalendarToolOutputLike): string {
+  const lines: string[] = [value.message]
+  if (value.event !== undefined) {
+    lines.push(`日程：${describeCalendarEvent(value.event)}（id: ${value.event.id}）`)
+  }
+  if (Array.isArray(value.events)) {
+    if (value.events.length === 0) {
+      lines.push('（当前没有日程）')
+    } else {
+      for (const event of value.events) {
+        lines.push(`- [${event.id}] ${describeCalendarEvent(event)}`)
+      }
+    }
+  }
   return lines.join('\n')
 }

@@ -31,10 +31,10 @@ import { dailyFortune } from '../lib/fortune-daily.js'
 import { applyCheckIn, checkInsInMonth, effectiveStreak, loadCheckIn, milestoneFor, totalCheckIns, yearSummary } from '../lib/checkin-core.js'
 import { dailyQuote, QUOTE_COUNT, QUOTE_LIST } from '../lib/quotes.js'
 import { parseBaziArgs, parseLiurenArgs, parsePickArgs } from '../lib/commands.js'
-import { renderAlmanac, renderBazi, renderMeihua, renderPick, renderXiaoLiuRen, digestOf } from '../lib/render.js'
+import { renderAlmanac, renderBazi, renderCalendarEvent, renderMeihua, renderPick, renderXiaoLiuRen, digestOf } from '../lib/render.js'
 import { holidayOf, announcedYears } from '../lib/festival-data.js'
 import { buildMonthGrid, shiftMonth } from '../lib/calendar-month.js'
-import { eventsOnDate, eventOccursOn, lunarMonthDayOf, nextOccurrence, normalizeEventInput, ymdOfLocalDate } from '../lib/calendar-core.js'
+import { applyEventPatch, describeCalendarEvent, eventsOnDate, eventOccursOn, lunarMonthDayOf, nextOccurrence, normalizeEventInput, repeatLabel, ymdOfLocalDate } from '../lib/calendar-core.js'
 import { createCalendarRpcHandler, loadCalendarEvents } from '../lib/calendar-store.js'
 
 // —— 今日黄历 ——
@@ -1591,6 +1591,19 @@ test('calendar RPC：add/list/remove 持久化到 JSON 文件，非法输入与�
     assert.equal(listed.ok, true)
     assert.equal(listed.value.events.length, 1)
     assert.equal(listed.value.events[0].title, '体检')
+    // 修改（0.19.0）：改标题 + 清空时间
+    const updated = await rpc2('update', { id: added.value.event.id, patch: { title: '复查', time: '', note: '带报告' } })
+    assert.equal(updated.ok, true)
+    assert.equal(updated.value.event.title, '复查')
+    assert.equal(updated.value.event.time, undefined)
+    assert.equal(updated.value.event.note, '带报告')
+    assert.equal(updated.value.event.date, '2026-12-20')
+    const badPatch = await rpc2('update', { id: added.value.event.id, patch: {} })
+    assert.equal(badPatch.ok, false)
+    assert.equal(badPatch.error.code, 'calendar/invalid')
+    const unknownUpdate = await rpc2('update', { id: 'ev-00000000', patch: { title: 'x' } })
+    assert.equal(unknownUpdate.ok, false)
+    assert.equal(unknownUpdate.error.code, 'calendar/not-found')
     // 删除
     const removed = await rpc2('remove', { id: added.value.event.id })
     assert.deepEqual(removed, { ok: true, value: { removed: added.value.event.id } })
@@ -1614,6 +1627,109 @@ test('calendar RPC：add/list/remove 持久化到 JSON 文件，非法输入与�
     assert.equal(mixed.length, 1)
     assert.equal(mixed[0].id, 'ok-1')
   } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// —— 0.19.0：日程增强（编辑补丁 + calendar_event 工具） ——
+
+test('calendar 修改补丁（0.19.0）：保留未改字段、清空 time/note、拒绝空补丁', () => {
+  const base = { id: 'e1', title: '体检', date: '2026-12-20', time: '09:30', repeat: 'none', remindBefore: 10, note: '空腹', createdAt: '' }
+  const r1 = applyEventPatch(base, { title: '复查' })
+  assert.equal(r1.ok, true)
+  assert.deepEqual(r1.value, { title: '复查', date: '2026-12-20', time: '09:30', repeat: 'none', remindBefore: 10, note: '空腹' })
+  const r2 = applyEventPatch(base, { time: '', note: '' })
+  assert.equal(r2.ok, true)
+  assert.equal(r2.value.time, undefined)
+  assert.equal(r2.value.note, undefined)
+  assert.equal(r2.value.title, '体检')
+  const r3 = applyEventPatch(base, {})
+  assert.equal(r3.ok, false)
+  assert.match(r3.message, /没有需要修改/)
+  const r4 = applyEventPatch(base, { date: '2026-02-30' })
+  assert.equal(r4.ok, false)
+  assert.equal(applyEventPatch(base, null).ok, false)
+  assert.equal(repeatLabel('yearly-lunar'), '每年农历')
+  assert.equal(repeatLabel('yearly-solar'), '每年公历')
+  assert.equal(repeatLabel('none'), '不重复')
+  // describeCalendarEvent：农历摘要 + 提醒说明
+  const lunarEvent = { id: 'e2', title: '生日', date: '2026-12-18', repeat: 'yearly-lunar', remindBefore: 1440, createdAt: '' }
+  const desc = describeCalendarEvent(lunarEvent)
+  assert.ok(desc.includes('每年农历（农历冬月初十）'))
+  assert.ok(desc.includes('提前 1440 分钟提醒'))
+})
+
+test('calendar_event 工具（0.19.0）：add/list/update/remove 与卡片共用同一份本地文件', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'almanac-tool-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    const mod = await import('../lib/index.js')
+    const tools = new Map()
+    const logger = { info() {}, warn() {}, error() {}, debug() {} }
+    const connection = { rpc: { handle: () => () => {} } }
+    mod.apply({
+      tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
+      logger,
+      get: () => undefined,
+      inject: (_deps, cb) => cb({ get: name => (name === 'connection' ? connection : undefined) }),
+    }, undefined)
+    const tool = tools.get('calendar_event')
+    assert.ok(tool !== undefined, 'calendar_event 应已注册')
+    // 空列表
+    const empty = await tool.execute({ action: 'list' })
+    assert.equal(empty.ok, true)
+    assert.deepEqual(empty.events, [])
+    // 新增农历周年事件
+    const added = await tool.execute({ action: 'add', title: '妈妈生日', date: '2026-12-18', repeat: 'yearly-lunar', remindBefore: 1440 })
+    assert.equal(added.ok, true)
+    assert.equal(added.action, 'add')
+    assert.match(added.event.id, /^ev-[0-9a-f]{8}$/)
+    assert.equal(added.event.repeat, 'yearly-lunar')
+    assert.ok(added.message.includes('每年农历'))
+    // 非法新增
+    const bad = await tool.execute({ action: 'add', title: '', date: '2026-12-18' })
+    assert.equal(bad.ok, false)
+    assert.equal(bad.event, undefined)
+    // 列表
+    const listed = await tool.execute({ action: 'list' })
+    assert.equal(listed.events.length, 1)
+    assert.equal(listed.events[0].title, '妈妈生日')
+    // 修改：补时间与备注
+    const updated = await tool.execute({ action: 'update', id: added.event.id, title: '妈妈农历生日', time: '08:00', note: '提前订蛋糕' })
+    assert.equal(updated.ok, true)
+    assert.equal(updated.event.title, '妈妈农历生日')
+    assert.equal(updated.event.time, '08:00')
+    assert.equal(updated.event.note, '提前订蛋糕')
+    assert.equal(updated.event.date, '2026-12-18')
+    assert.equal(updated.event.repeat, 'yearly-lunar')
+    // 修改：清空时间与备注
+    const cleared = await tool.execute({ action: 'update', id: added.event.id, time: '', note: '' })
+    assert.equal(cleared.ok, true)
+    assert.equal(cleared.event.time, undefined)
+    assert.equal(cleared.event.note, undefined)
+    // 缺少 id / 不存在的 id
+    assert.equal((await tool.execute({ action: 'update', title: 'x' })).ok, false)
+    assert.equal((await tool.execute({ action: 'update', id: 'ev-00000000', title: 'x' })).ok, false)
+    assert.equal((await tool.execute({ action: 'remove' })).ok, false)
+    // render 带 id 与摘要
+    const text = renderCalendarEvent({ action: 'list', ok: true, message: '共 1 条日程', events: [cleared.event] })
+    assert.ok(text.includes(`[${added.event.id}]`))
+    assert.ok(text.includes('妈妈农历生日'))
+    // 删除
+    const removed = await tool.execute({ action: 'remove', id: added.event.id })
+    assert.equal(removed.ok, true)
+    assert.equal((await tool.execute({ action: 'list' })).events.length, 0)
+    // 工具与 RPC 共用文件：通过 RPC 能看到工具写入的数据（同一 DSH_HOME）
+    await tool.execute({ action: 'add', title: '交房租', date: '2026-12-31' })
+    const rpc = createCalendarRpcHandler(join(dir, 'almanac-calendar.json'))
+    const viaRpc = await rpc('list', {})
+    assert.equal(viaRpc.ok, true)
+    assert.equal(viaRpc.value.events.length, 1)
+    assert.equal(viaRpc.value.events[0].title, '交房租')
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
     rmSync(dir, { recursive: true, force: true })
   }
 })

@@ -58,6 +58,16 @@ export type ValidationResult =
   | { ok: true; value: CalendarEventInputNormalized }
   | { ok: false; message: string }
 
+/** 修改已有事件时传入的补丁（0.19.0）：未出现的字段保持原值；time/note 传空串或 null 表示清除。 */
+export interface CalendarEventPatch {
+  title?: string
+  date?: string
+  time?: string | null
+  repeat?: CalendarRepeat
+  remindBefore?: number
+  note?: string | null
+}
+
 /** 农历月日（闰月折算为同月，month 1-12）。 */
 export interface LunarMonthDay {
   month: number
@@ -148,6 +158,62 @@ export function normalizeStoredEvent(raw: unknown): CalendarEvent | null {
     ...parsed.value,
     createdAt: typeof record.createdAt === 'string' && record.createdAt !== '' ? record.createdAt : new Date(0).toISOString(),
   }
+}
+
+/**
+ * 把补丁合并到已有事件上并校验（0.19.0）。
+ * - 补丁里没有出现的字段保持原值
+ * - time / note 传 null 或空串表示清除该字段（变成全天 / 无备注）
+ * - 至少要出现一个可改字段，否则报错
+ */
+export function applyEventPatch(existing: CalendarEvent, patch: unknown): ValidationResult {
+  if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) {
+    return { ok: false, message: '修改内容格式不正确' }
+  }
+  const record = patch as Record<string, unknown>
+  const keys = ['title', 'date', 'time', 'repeat', 'remindBefore', 'note'] as const
+  if (!keys.some(key => record[key] !== undefined)) {
+    return { ok: false, message: '没有需要修改的字段（可改 title/date/time/repeat/remindBefore/note）' }
+  }
+  const merged: Record<string, unknown> = {
+    title: record.title !== undefined ? record.title : existing.title,
+    date: record.date !== undefined ? record.date : existing.date,
+    repeat: record.repeat !== undefined ? record.repeat : existing.repeat,
+    remindBefore: record.remindBefore !== undefined ? record.remindBefore : existing.remindBefore,
+  }
+  if (record.time !== undefined) {
+    if (record.time !== null && record.time !== '') merged.time = record.time
+  } else if (existing.time !== undefined) {
+    merged.time = existing.time
+  }
+  if (record.note !== undefined) {
+    if (record.note !== null && record.note !== '') merged.note = record.note
+  } else if (existing.note !== undefined) {
+    merged.note = existing.note
+  }
+  return normalizeEventInput(merged)
+}
+
+/** 重复方式的中文短标签。 */
+export function repeatLabel(repeat: CalendarRepeat): string {
+  return repeat === 'yearly-solar' ? '每年公历' : repeat === 'yearly-lunar' ? '每年农历' : '不重复'
+}
+
+/** 一条事件的中文摘要（工具消息与 render 共用）。 */
+export function describeCalendarEvent(event: CalendarEvent): string {
+  const when = event.time !== undefined ? `${event.date} ${event.time}` : `${event.date} 全天`
+  const parts = [when, event.title]
+  if (event.repeat !== 'none') {
+    let repeatText = repeatLabel(event.repeat)
+    if (event.repeat === 'yearly-lunar') {
+      const md = lunarMonthDayOf(event.date)
+      repeatText += `（农历${md.monthText}月${md.dayText}）`
+    }
+    parts.push(repeatText)
+  }
+  parts.push(event.remindBefore > 0 ? `提前 ${event.remindBefore} 分钟提醒` : '准时提醒')
+  if (event.note !== undefined) parts.push(`备注：${event.note}`)
+  return parts.join(' · ')
 }
 
 // 农历月日缓存：提醒轮询（每 30s）会对未来 400 天逐日换算，缓存后只算一次；
