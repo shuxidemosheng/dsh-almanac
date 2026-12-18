@@ -16,7 +16,8 @@
  * - 断语为民间流传文本，用字随抄本有出入，此处照通行本收录，不擅自改写，
  *   也不把它解释成对未来的断言。
  */
-import { resolveSolar } from './lunar-core.js'
+import { castSolar } from './lunar-core.js'
+import type { SolarCorrectionOptions } from './solar-time.js'
 import type { XiaoLiuRenResult, XlrPosition } from './types.js'
 
 /** 六神顺序（顺数方向），数组下标即掌位序号减一。 */
@@ -98,17 +99,15 @@ export function hourBranchName(hour: number): string {
  * 起课。date 缺省为今天，hour 缺省为当前小时（0-23）。
  *
  * 农历月日取自 lunar-javascript；闰月返回负数（如闰二月 = -2），取绝对值按本月计。
+ * 0.14.0 起可传 options（真太阳时/夏令时校正）：给了经度按校正后的时刻起课，跨日跨时辰跟着变。
  */
-export function buildXiaoLiuRen(date?: string, hour?: number): XiaoLiuRenResult {
-  const solar = resolveSolar(date, 'date')
+export function buildXiaoLiuRen(date?: string, hour?: number, options?: SolarCorrectionOptions): XiaoLiuRenResult {
+  const { solar, clock } = castSolar(date, hour, options)
   const lunar = solar.getLunar()
   const lunarMonth = Math.abs(lunar.getMonth() as number)
   const lunarDay = lunar.getDay() as number
 
-  const h = hour ?? new Date().getHours()
-  if (!Number.isInteger(h) || h < 0 || h > 23) {
-    throw new Error(`hour must be an integer 0-23, got ${String(hour)}`)
-  }
+  const h = clock.hour
 
   // 三步顺数：每步都以"当前落宫"为起点，数到目标（含起点本身算第 1 位）。
   const monthIdx = (lunarMonth - 1) % 6
@@ -151,6 +150,7 @@ export function buildXiaoLiuRen(date?: string, hour?: number): XiaoLiuRenResult 
       },
     ],
     result: DEITIES[hourIdx],
+    ...(clock.adjustment === undefined ? {} : { solarTime: clock.adjustment }),
     disclaimer: XLR_DISCLAIMER,
   }
 }

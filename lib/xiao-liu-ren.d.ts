@@ -1,3 +1,4 @@
+import type { SolarCorrectionOptions } from './solar-time.js';
 import type { XiaoLiuRenResult } from './types.js';
 /** 十二时辰地支（下标 0 = 子时）。 */
 export declare const HOUR_BRANCHES: readonly ["子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"];
@@ -15,5 +16,6 @@ export declare function hourBranchName(hour: number): string;
  * 起课。date 缺省为今天，hour 缺省为当前小时（0-23）。
  *
  * 农历月日取自 lunar-javascript；闰月返回负数（如闰二月 = -2），取绝对值按本月计。
+ * 0.14.0 起可传 options（真太阳时/夏令时校正）：给了经度按校正后的时刻起课，跨日跨时辰跟着变。
  */
-export declare function buildXiaoLiuRen(date?: string, hour?: number): XiaoLiuRenResult;
+export declare function buildXiaoLiuRen(date?: string, hour?: number, options?: SolarCorrectionOptions): XiaoLiuRenResult;

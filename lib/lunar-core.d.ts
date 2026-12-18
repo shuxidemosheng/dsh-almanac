@@ -1,3 +1,5 @@
+import type { ZiweiLeapMonthRule } from './ziwei.js';
+import type { SolarCorrectionOptions } from './solar-time.js';
 /** 所有工具输出统一携带的免责声明。 */
 export declare const DISCLAIMER = "\u4F20\u7EDF\u5386\u6CD5\u4E0E\u547D\u7406\u5185\u5BB9\u4EC5\u4F9B\u53C2\u8003\u4E0E\u5A31\u4E50\uFF0C\u4E0D\u6784\u6210\u4EFB\u4F55\u4E13\u4E1A\u5EFA\u8BAE\u3002\u5B9C\u5FCC\u6570\u636E\u7531\u5F00\u6E90\u4E07\u5E74\u5386\u5E93\u6574\u7406\uFF0C\u53EF\u80FD\u4E0E\u5176\u4ED6\u9EC4\u5386\u7248\u672C\u5B58\u5728\u51FA\u5165\u3002";
 /** 择日扫描的日期上限：黄历词条是按天的，超过两个月的扫描对模型没有意义。 */
@@ -20,6 +22,29 @@ export declare function daysBetween(from: string, to: string): number;
  * 把可选的 date 参数变成 Solar 对象。
  * 未提供 → 今天；提供 → 校验后构造（Solar.fromYmd 对 2 月 30 日这类日期会抛错）。
  */
+/** 起卦/起课用的「标准时刻」（0.14.0）：钟表日期 + 小时经真太阳时/夏令时校正后的结果。 */
+export interface CastClock {
+    year: number;
+    month: number;
+    day: number;
+    hour: number;
+    minute: number;
+    /** 真的发生了校正（经度不为 120°、触发夏令时回拨或启用均时差）时才存在 */
+    adjustment?: import('./types.js').SolarTimeAdjustment;
+}
+/**
+ * 起卦/起课时刻校正（0.14.0）：把「钟表日期 + 小时」换算成排盘用的标准时刻。
+ *
+ * 与 buildBazi 同一口径：先还原夏令时（1986–1991 夏季默认回拨 60 分钟，与 bazi_chart 一致），
+ * 再按经度修正，可选叠加均时差。不给 options 时只有夏令时回拨会生效——跨日时日期一起退。
+ * 未指定 hour 且按「此刻」起卦时，带上当前分钟，避免经度校正后落在时辰边界却判错。
+ */
+export declare function castClockOf(date: string | undefined, hour: number | undefined, options?: SolarCorrectionOptions): CastClock;
+/** 起卦时刻 → Solar 对象（0.14.0，梅花易数 / 小六壬用）。 */
+export declare function castSolar(date: string | undefined, hour: number | undefined, options?: SolarCorrectionOptions): {
+    solar: any;
+    clock: CastClock;
+};
 /**
  * 取起卦时的日干（0.7.0，六爻起六神用）。
  *
@@ -29,8 +54,9 @@ export declare function daysBetween(from: string, to: string): number;
  *
  * @param date 公历 YYYY-MM-DD，缺省今天
  * @param hour 小时 0-23，缺省当前小时（仅缺省日期时有意义）
+ * @param options 真太阳时/夏令时校正（0.14.0）：给了经度按校正后的时刻取日干
  */
-export declare function dayGanOf(date?: string, hour?: number): string;
+export declare function dayGanOf(date?: string, hour?: number, options?: SolarCorrectionOptions): string;
 export declare function resolveSolar(date: string | undefined, label: string): any;
 /** buildAlmanac 的可选行为开关（0.5.0）。 */
 export interface BuildAlmanacOptions {
@@ -142,6 +168,11 @@ export interface BaziInput {
     };
     /** 附紫微斗数排盘（0.6.0）：只排命身宫/五行局/十二宫/主星/四化，不含大限流年。 */
     ziwei?: boolean;
+    /**
+     * 紫微闰月口径（0.14.0）：split 折中法（默认）| current 全按本月 | next 全按下月。
+     * 仅 ziwei: true 且生月为闰月时生效；不传与 0.13.0 行为一致。
+     */
+    ziweiLeapMonth?: ZiweiLeapMonthRule;
 }
 /** 排八字。历法/日期/时辰校验失败抛友好错误；性别给定时附起运与大运。 */
 export declare function buildBazi(input: BaziInput): import('./types.js').BaziChart;
@@ -162,6 +193,8 @@ export declare function buildZiweiAtClock(input: {
     minute?: number;
     longitude?: number;
     dst?: 'auto' | 'off';
+    /** 闰月口径（0.14.0）：split 折中法（默认）| current 全按本月 | next 全按下月 */
+    leapMonthRule?: ZiweiLeapMonthRule;
 }): import('./types.js').ZiweiChart;
 /** 生肖的合法取值（fortune_draw 的 zodiac 参数用）。 */
 export declare const ZODIAC_LIST: readonly string[];

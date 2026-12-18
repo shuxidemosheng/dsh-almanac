@@ -13,6 +13,12 @@ function disclaimerLine(disclaimer: string): string {
   return `> ${disclaimer}`
 }
 
+/** 真太阳时/夏令时校正说明（0.14.0）：有校正时返回一行文本，否则空串（旧数据/未校正）。 */
+function solarTimeLine(adjustment: import('./types.js').SolarTimeAdjustment | undefined): string {
+  if (adjustment === undefined || !Array.isArray(adjustment.notes) || adjustment.notes.length === 0) return ''
+  return `**真太阳时校正**：${adjustment.notes.join('；')}`
+}
+
 /**
  * 客户端"复制摘要"用的紧凑纯文本（0.5.0）。
  *
@@ -218,6 +224,11 @@ export function renderBazi(value: BaziChart): string {
     for (const note of value.notes) lines.push(`> Note: ${note}`)
     lines.push('> Ask for missing info first, then call again for an accurate chart.')
   }
+  // 排盘句柄（0.14.0，可选）：旧回放数据没有 handle 时不渲染
+  if (value.handle !== undefined && value.handle !== '') {
+    lines.push('')
+    lines.push(`> 排盘句柄 \`${value.handle}\`：追问同一人时传 handle 即可沿用本次生辰，不必重报（仅本进程有效）。`)
+  }
   lines.push('')
   lines.push(disclaimerLine(value.disclaimer))
   return lines.join('\n')
@@ -268,6 +279,11 @@ export function renderXiaoLiuRen(value: XiaoLiuRenResult): string {
   lines.push(value.result.summary)
   lines.push('')
   lines.push(`> ${value.result.verse}`)
+  const xlrSolarTime = solarTimeLine(value.solarTime)
+  if (xlrSolarTime !== '') {
+    lines.push('')
+    lines.push(xlrSolarTime)
+  }
   lines.push('')
   lines.push(disclaimerLine(value.disclaimer))
   return lines.join('\n')
@@ -297,6 +313,11 @@ export function renderMeihua(value: MeihuaResult): string {
   lines.push(`**互卦**：${value.mutual.name} ${value.mutual.symbol}`)
   lines.push(`**变卦**：${value.changed.name} ${value.changed.symbol}`)
   lines.push(`**体用**：体 ${value.ti}（${value.tiWuXing}） · 用 ${value.yong}（${value.yongWuXing}） —— ${value.relation}`)
+  const meihuaSolarTime = solarTimeLine(value.solarTime)
+  if (meihuaSolarTime !== '') {
+    lines.push('')
+    lines.push(meihuaSolarTime)
+  }
   lines.push('')
   lines.push(disclaimerLine(value.note))
   return lines.join('\n')
@@ -329,6 +350,19 @@ export function renderLiuyao(value: LiuyaoResult): string {
     lines.push(`**变卦**：${value.changed.name} ${value.changed.symbol}（${value.changedPalace ?? '?'}宫）`)
   } else {
     lines.push('**六爻皆静**：无动爻，不变卦')
+  }
+  // 推导链（0.14.0）：可选字段，旧回放数据没有 trace 时不渲染
+  if (Array.isArray(value.trace) && value.trace.length > 0) {
+    lines.push('')
+    lines.push('**推导**')
+    value.trace.forEach((step, index) => {
+      lines.push(`${index + 1}. **${step.label}**：${step.detail}`)
+    })
+  }
+  const liuyaoSolarTime = solarTimeLine(value.solarTime)
+  if (liuyaoSolarTime !== '') {
+    lines.push('')
+    lines.push(liuyaoSolarTime)
   }
   lines.push('')
   lines.push(disclaimerLine(value.note))

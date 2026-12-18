@@ -10,10 +10,13 @@
  *
  * **仍不做的**：断卦（用神、旺衰、应期）。那属于解读，没有唯一答案，
  * 本工具只把盘面摊开，不下结论。
+ *
+ * 0.14.0 起附 `trace` 推导链：八宫 → 世应 → 纳甲 → 六亲 → 六神（→ 变卦），
+ * 与小六壬的 steps 同构，每一步都能手算复核。
  */
 import { applyMovingLines, makeHexagram, toBrief, trigramByLines } from './gua.js'
-import { palaceOf, sixGods, zhuangGua } from './najia.js'
-import type { LiuyaoLine, LiuyaoResult } from './types.js'
+import { LINE_ORDINALS, palaceOf, sixGods, zhuangGua, zhuangGuaTrace } from './najia.js'
+import type { LiuyaoLine, LiuyaoResult, LiuyaoStep, SolarTimeAdjustment } from './types.js'
 
 /** 数值 → 传统名称。 */
 const LINE_NAMES: Readonly<Record<number, string>> = {
@@ -45,8 +48,9 @@ function tossLine(): number {
  *
  * @param values 六爻数值（6-9），自初爻至上爻；省略则由程序摇卦
  * @param dayGan 日干，用于起六神（甲乙青龙、丙丁朱雀、戊勾陈、己螣蛇、庚辛白虎、壬癸玄武）
+ * @param solarTime 真太阳时/夏令时校正摘要（0.14.0）：调用方按校正后的日辰取 dayGan 时一并传入，仅用于展示
  */
-export function buildLiuyao(values?: readonly number[], dayGan = '甲'): LiuyaoResult {
+export function buildLiuyao(values?: readonly number[], dayGan = '甲', solarTime?: SolarTimeAdjustment): LiuyaoResult {
   const random = values === undefined
   const raw: number[] = random ? Array.from({ length: 6 }, () => tossLine()) : [...values]
 
@@ -92,21 +96,28 @@ export function buildLiuyao(values?: readonly number[], dayGan = '甲'): LiuyaoR
   )
 
   const movingLines = lines.filter(line => line.moving).map(line => line.position)
+  const trace: LiuyaoStep[] = zhuangGuaTrace(mark, dayGan)
 
   // 变卦：动爻取反后重新装卦，六亲按变卦自身的宫算。
   let changedPart: Pick<LiuyaoResult, 'changed' | 'changedPalace' | 'changedLines'> = {}
   if (movingLines.length > 0) {
     const changedHex = applyMovingLines(original, movingLines)
     const changedMark = changedHex.lines.join('')
+    const changedInfo = palaceOf(changedMark)
     changedPart = {
       changed: toBrief(changedHex),
-      changedPalace: palaceOf(changedMark).palace,
+      changedPalace: changedInfo.palace,
       changedLines: zhuangGua(changedMark).map(detail => ({
         ganZhi: detail.ganZhi,
         wuXing: detail.wuXing,
         liuQin: detail.liuQin,
       })),
     }
+    const movingNames = movingLines.map(position => LINE_ORDINALS[position - 1]).join('、')
+    trace.push({
+      label: '变卦',
+      detail: `动爻 ${movingNames} 阴阳取反 → 变卦「${changedHex.name}」，属${changedInfo.palace}宫（${changedInfo.palaceWuXing}）；变卦六亲改以变卦自身宫「${changedInfo.palaceWuXing}」为我重排。`,
+    })
   }
 
   return {
@@ -121,6 +132,8 @@ export function buildLiuyao(values?: readonly number[], dayGan = '甲'): LiuyaoR
     shi: info.shi,
     ying: info.ying,
     dayGan,
+    trace,
+    ...(solarTime === undefined ? {} : { solarTime }),
     note: LIUYAO_NOTE,
   }
 }

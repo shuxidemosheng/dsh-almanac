@@ -11,6 +11,8 @@
  *
  * 约定：爻序自下而上（下标 0 = 初爻），与《周易》画卦顺序一致。
  */
+import { makeHexagram, trigramByLines } from './gua.js'
+import type { LiuyaoStep } from './types.js'
 
 /** 八卦的三爻（自下而上），1 阳 0 阴。 */
 const TRIGRAM_LINES: Readonly<Record<string, string>> = {
@@ -71,6 +73,9 @@ const GOD_START: Readonly<Record<string, string>> = {
 
 /** 宫位名（京房八变）。 */
 const POSITION_NAMES = ['本宫卦', '一世卦', '二世卦', '三世卦', '四世卦', '五世卦', '游魂卦', '归魂卦'] as const
+
+/** 爻位名（初爻…上爻），下标 0-5。 */
+export const LINE_ORDINALS = ['初爻', '二爻', '三爻', '四爻', '五爻', '上爻'] as const
 
 /** 某卦在八宫中的位置信息。 */
 export interface PalaceInfo {
@@ -173,17 +178,32 @@ export function palaceOf(mark: string): PalaceInfo {
   return found
 }
 
-/** 五行关系 → 六亲（以卦宫为"我"）。 */
-function liuQinOf(palaceWuXing: string, lineWuXing: string): string {
-  if (palaceWuXing === lineWuXing) return '兄弟'
+/** 五行生克 → 六亲及一句推导说明（以卦宫五行为"我"）。 */
+function liuQinDerivation(palaceWuXing: string, lineWuXing: string): { liuQin: string; rule: string } {
+  if (palaceWuXing === lineWuXing) {
+    return { liuQin: '兄弟', rule: `与宫五行「${palaceWuXing}」比和（同我者兄弟）` }
+  }
   // 生我者父母、我生者子孙、克我者官鬼、我克者妻财
   const SHENG: Record<string, string> = { 木: '火', 火: '土', 土: '金', 金: '水', 水: '木' }
   const KE: Record<string, string> = { 木: '土', 土: '水', 水: '火', 火: '金', 金: '木' }
-  if (SHENG[lineWuXing] === palaceWuXing) return '父母'   // 他生我
-  if (SHENG[palaceWuXing] === lineWuXing) return '子孙'   // 我生他
-  if (KE[lineWuXing] === palaceWuXing) return '官鬼'      // 他克我
-  if (KE[palaceWuXing] === lineWuXing) return '妻财'      // 我克他
+  if (SHENG[lineWuXing] === palaceWuXing) {
+    return { liuQin: '父母', rule: `${lineWuXing}生宫五行「${palaceWuXing}」（生我者父母）` }   // 他生我
+  }
+  if (SHENG[palaceWuXing] === lineWuXing) {
+    return { liuQin: '子孙', rule: `宫五行「${palaceWuXing}」生${lineWuXing}（我生者子孙）` }   // 我生他
+  }
+  if (KE[lineWuXing] === palaceWuXing) {
+    return { liuQin: '官鬼', rule: `${lineWuXing}克宫五行「${palaceWuXing}」（克我者官鬼）` }   // 他克我
+  }
+  if (KE[palaceWuXing] === lineWuXing) {
+    return { liuQin: '妻财', rule: `宫五行「${palaceWuXing}」克${lineWuXing}（我克者妻财）` }   // 我克他
+  }
   throw new Error(`cannot derive liuQin: ${palaceWuXing} vs ${lineWuXing}`)
+}
+
+/** 五行关系 → 六亲名。 */
+function liuQinOf(palaceWuXing: string, lineWuXing: string): string {
+  return liuQinDerivation(palaceWuXing, lineWuXing).liuQin
 }
 
 /**
@@ -223,4 +243,60 @@ export function sixGods(dayGan: string): string[] {
   if (start === undefined) throw new Error(`unknown day stem: ${dayGan}`)
   const offset = SIX_GODS.indexOf(start as (typeof SIX_GODS)[number])
   return Array.from({ length: 6 }, (_, index) => SIX_GODS[(offset + index) % 6])
+}
+
+/** 卦码 → 卦名（如 "110010" → "水泽节"）。 */
+function hexNameOf(mark: string): string {
+  const toLines = (bits: string): number[] => bits.split('').map(bit => (bit === '1' ? 1 : 0))
+  return makeHexagram(trigramByLines(toLines(mark.slice(3, 6))), trigramByLines(toLines(mark.slice(0, 3)))).name
+}
+
+/** 京房八变：由本宫卦走到本卦的变爻步骤（position 0-7）。 */
+function palacePath(position: number): string {
+  if (position === 0) return '六爻不变'
+  if (position === 1) return '变初爻'
+  if (position <= 5) return `自初爻起逐爻变至${LINE_ORDINALS[position - 1]}`
+  if (position === 6) return '变初至五爻后再变四爻（游魂）'
+  return '在游魂卦基础上内三爻变回（归魂）'
+}
+
+/**
+ * 装卦推导链（0.14.0）：把本卦的八宫归属、世应、纳甲、六亲、六神怎么装出来的
+ * 摊成可手算复核的步骤（与小六壬的 steps 同构）。变卦那一步由 liuyao.ts 追加
+ * ——只有它知道动爻与变卦。
+ */
+export function zhuangGuaTrace(mark: string, dayGan: string): LiuyaoStep[] {
+  const info = palaceOf(mark)
+  const details = zhuangGua(mark)
+  const gods = sixGods(dayGan)
+  const lower = trigramOf(mark.slice(0, 3))
+  const upper = trigramOf(mark.slice(3, 6))
+  const pureName = hexNameOf(PURE_MARKS[info.palace])
+  const name = hexNameOf(mark)
+
+  const palace = info.position === 0
+    ? `下${lower}上${upper} → ${name}。属${info.palace}宫（${info.palaceWuXing}），即本宫卦「${pureName}」（六爻不变）。`
+    : `下${lower}上${upper} → ${name}。属${info.palace}宫（${info.palaceWuXing}）：由本宫卦「${pureName}」${palacePath(info.position)}而得，为${info.positionName}。`
+
+  const shiYing = `${info.positionName}定世应：世在${LINE_ORDINALS[info.shi - 1]}、应在${LINE_ORDINALS[info.ying - 1]}（世应相隔三位）。`
+
+  const inner = NAJIA[lower].inner
+  const outer = NAJIA[upper].outer
+  const naJia = `下卦${lower}（内卦）纳${inner[0].slice(0, 1)}：${inner.join('、')}；上卦${upper}（外卦）纳${outer[0].slice(0, 1)}：${outer.join('、')}。`
+
+  const liuQin = `以宫五行「${info.palaceWuXing}」为我：` + details.map((detail, index) => {
+    const branch = detail.ganZhi.slice(1, 2)
+    const { rule } = liuQinDerivation(info.palaceWuXing, detail.wuXing)
+    return `${LINE_ORDINALS[index]} ${detail.ganZhi}（${branch}${detail.wuXing}）${rule} → ${detail.liuQin}`
+  }).join('；') + '。'
+
+  const sixGod = `${dayGan}日从初爻起${gods[0]}，自下而上顺排：${gods.join('、')}。`
+
+  return [
+    { label: '八宫', detail: palace },
+    { label: '世应', detail: shiYing },
+    { label: '纳甲', detail: naJia },
+    { label: '六亲', detail: liuQin },
+    { label: '六神', detail: sixGod },
+  ]
 }

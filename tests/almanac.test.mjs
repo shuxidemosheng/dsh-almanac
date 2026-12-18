@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildAlmanac, buildBazi, buildRange, daysBetween, pickDays, resolveEvent, ZODIAC_LIST } from '../lib/lunar-core.js'
+import { buildAlmanac, buildBazi, buildRange, buildZiweiAtClock, castClockOf, daysBetween, pickDays, resolveEvent, ZODIAC_LIST } from '../lib/lunar-core.js'
 import { buildXiaoLiuRen, hourBranchName } from '../lib/xiao-liu-ren.js'
 import { buildMeihua } from '../lib/meihua.js'
 import { buildLiuyao } from '../lib/liuyao.js'
@@ -23,12 +23,13 @@ import { readFileSync } from 'node:fs'
  */
 const LIUYAO_FIXTURE = JSON.parse(readFileSync(new URL('./fixtures/liuyao-64.json', import.meta.url), 'utf8'))
 import { TRIGRAMS, makeHexagram } from '../lib/gua.js'
+import { buildZiwei } from '../lib/ziwei.js'
 import { fortuneDraw } from '../lib/fortune.js'
 import { dailyFortune } from '../lib/fortune-daily.js'
 import { applyCheckIn, effectiveStreak, loadCheckIn, milestoneFor } from '../lib/checkin-core.js'
 import { dailyQuote, QUOTE_COUNT, QUOTE_LIST } from '../lib/quotes.js'
 import { parseBaziArgs, parseLiurenArgs, parsePickArgs } from '../lib/commands.js'
-import { renderAlmanac, renderBazi, renderPick, renderXiaoLiuRen, digestOf } from '../lib/render.js'
+import { renderAlmanac, renderBazi, renderMeihua, renderPick, renderXiaoLiuRen, digestOf } from '../lib/render.js'
 import { holidayOf, announcedYears } from '../lib/festival-data.js'
 import { buildMonthGrid, shiftMonth } from '../lib/calendar-month.js'
 
@@ -665,6 +666,54 @@ test('renderBazi：有流年时出流年段，无流年时不出现', () => {
   assert.ok(!without.includes('**流年**'))
 })
 
+// —— 0.14.0：排盘句柄 handle ——
+
+/** 用最小 ctx 挂载插件，取回 bazi_chart 工具（handle 逻辑在 index.ts 的工具层）。 */
+async function mountBaziTool() {
+  const mod = await import('../lib/index.js')
+  const tools = new Map()
+  const logger = { info() {}, warn() {}, error() {}, debug() {} }
+  mod.apply({
+    tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
+    logger,
+    get: () => undefined,
+  }, undefined)
+  return tools.get('bazi_chart')
+}
+
+test('排盘句柄：同生辰同句柄；凭 handle 复算结果一致，渲染里带句柄提示', async () => {
+  const tool = await mountBaziTool()
+  const first = await tool.execute({ year: 1998, month: 8, day: 23, hour: 14, minute: 0, gender: 'male' })
+  assert.match(first.handle, /^bz-[0-9a-f]{8}$/)
+  const again = await tool.execute({ year: 1998, month: 8, day: 23, hour: 14, gender: 'male' })
+  assert.equal(again.handle, first.handle)
+  const byHandle = await tool.execute({ handle: first.handle })
+  assert.deepEqual(byHandle.pillars, first.pillars)
+  assert.equal(byHandle.handle, first.handle)
+  assert.ok(tool.output.render({}, first)[0].text.includes(`排盘句柄 \`${first.handle}\``))
+})
+
+test('排盘句柄：凭 handle 叠加紫微/流年，显式字段覆盖句柄（补性别）', async () => {
+  const tool = await mountBaziTool()
+  const base = await tool.execute({ year: 1998, month: 8, day: 23, hour: 14 })
+  assert.equal(base.yun, undefined)
+  const ziwei = await tool.execute({ handle: base.handle, ziwei: true })
+  assert.equal(ziwei.ziwei.wuXingJu, '金四局')
+  const withGender = await tool.execute({ handle: base.handle, gender: 'male' })
+  assert.ok(withGender.yun !== undefined)
+  const liu = await tool.execute({ handle: base.handle, gender: 'male', liuNian: true, liuNianCount: 2 })
+  assert.deepEqual(liu.liuNian.map(item => item.ganZhi), ['丙午', '丁未'])
+})
+
+test('排盘句柄：输出开关不从句柄继承；失效句柄与缺参给出明确报错', async () => {
+  const tool = await mountBaziTool()
+  const withZiwei = await tool.execute({ year: 1998, month: 8, day: 23, hour: 14, ziwei: true })
+  const plain = await tool.execute({ handle: withZiwei.handle })
+  assert.equal(plain.ziwei, undefined)
+  await assert.rejects(() => tool.execute({ handle: 'bz-00000000' }), /已失效/)
+  await assert.rejects(() => tool.execute({ year: 1998, month: 8 }), /需要 year、month、day/)
+})
+
 // —— 0.6.0：小六壬 ——
 
 test('小六壬：2026-11-30 午时落大安，三步轨迹可手算复核', () => {
@@ -907,6 +956,65 @@ test('六爻：六神在十个日干下各自起对', () => {
   }
 })
 
+// —— 0.14.0：六爻推导链 trace ——
+
+test('六爻 trace：水泽节（坎宫一世）五步齐全，有动爻时追加变卦一步', () => {
+  const liuyao = buildLiuyao([9, 7, 8, 6, 7, 8], '戊')
+  assert.ok(Array.isArray(liuyao.trace))
+  assert.deepEqual(liuyao.trace.map(step => step.label), ['八宫', '世应', '纳甲', '六亲', '六神', '变卦'])
+  const byLabel = Object.fromEntries(liuyao.trace.map(step => [step.label, step.detail]))
+  // 八宫：下兑上坎 → 水泽节；坎宫属水，由本宫卦「坎为水」变初爻而得（一世卦）
+  assert.ok(byLabel['八宫'].includes('下兑上坎 → 水泽节'))
+  assert.ok(byLabel['八宫'].includes('属坎宫（水）'))
+  assert.ok(byLabel['八宫'].includes('「坎为水」变初爻而得'))
+  assert.ok(byLabel['八宫'].includes('一世卦'))
+  // 世应：一世卦世在初爻、应在四爻
+  assert.ok(byLabel['世应'].includes('世在初爻、应在四爻'))
+  // 纳甲：下卦兑纳丁、上卦坎纳戊
+  assert.ok(byLabel['纳甲'].includes('下卦兑（内卦）纳丁：丁巳、丁卯、丁丑'))
+  assert.ok(byLabel['纳甲'].includes('上卦坎（外卦）纳戊：戊申、戊戌、戊子'))
+  // 六亲：初爻丁巳，巳火被宫水所克 → 妻财
+  assert.ok(byLabel['六亲'].includes('初爻 丁巳（巳火）宫五行「水」克火（我克者妻财） → 妻财'))
+  // 六神：戊日从初爻起勾陈
+  assert.ok(byLabel['六神'].includes('戊日从初爻起勾陈'))
+  // 变卦：动爻 初、四 取反 → 泽水困（兑宫金）
+  assert.ok(byLabel['变卦'].includes('动爻 初爻、四爻 阴阳取反 → 变卦「泽水困」'))
+  assert.ok(byLabel['变卦'].includes('属兑宫（金）'))
+})
+
+test('六爻 trace：六爻皆静只有五步（无变卦步）', () => {
+  const still = buildLiuyao([7, 7, 8, 8, 7, 8], '甲')
+  assert.deepEqual(still.trace.map(step => step.label), ['八宫', '世应', '纳甲', '六亲', '六神'])
+})
+
+test('六爻 trace：八宫路径覆盖本宫/一世至五世/游魂/归魂八种', () => {
+  const seen = new Map()
+  for (let i = 0; i < 64; i += 1) {
+    const mark = Array.from({ length: 6 }, (_, k) => ((i >> k) & 1 ? '1' : '0')).join('')
+    const values = mark.split('').map(bit => (bit === '1' ? 7 : 8))
+    const info = palaceOf(mark)
+    if (!seen.has(info.position)) seen.set(info.position, buildLiuyao(values, '甲').trace[0].detail)
+  }
+  assert.equal(seen.size, 8)
+  assert.ok(seen.get(0).includes('六爻不变'))
+  assert.ok(seen.get(1).includes('变初爻'))
+  assert.ok(seen.get(5).includes('逐爻变至五爻'))
+  assert.ok(seen.get(6).includes('游魂'))
+  assert.ok(seen.get(7).includes('归魂'))
+})
+
+test('六爻渲染：有 trace 时输出推导段；旧回放数据没有 trace 也不报错', () => {
+  const liuyao = buildLiuyao([9, 7, 8, 6, 7, 8], '戊')
+  const text = renderLiuyao(liuyao)
+  assert.ok(text.includes('**推导**'))
+  assert.ok(text.includes('1. **八宫**：'))
+  assert.ok(text.includes('6. **变卦**：'))
+  const legacy = { ...liuyao }
+  delete legacy.trace
+  const legacyText = renderLiuyao(legacy)
+  assert.ok(!legacyText.includes('**推导**'))
+})
+
 // —— 0.6.0：紫微斗数 ——
 
 test('紫微：1998-08-23 未时 → 金四局，命宫乙丑，紫微天相在辰', () => {
@@ -954,6 +1062,50 @@ test('紫微：闰月折中法——前半月的闰月按本月（2014 闰九月
   const ziwei = buildBazi({ year: 2014, month: 10, day: 28, hour: 10, ziwei: true }).ziwei
   assert.equal(ziwei.mingGong, '巳')
   assert.equal(ziwei.wuXingJu, '木三局')
+})
+
+// —— 0.14.0：紫微闰月口径可切换 ——
+
+test('紫微闰月口径：可切换全按本月/全按下月（2020 闰四月廿九）', () => {
+  const split = buildBazi({ year: 2020, month: 6, day: 20, hour: 8, ziwei: true }).ziwei
+  const current = buildBazi({ year: 2020, month: 6, day: 20, hour: 8, ziwei: true, ziweiLeapMonth: 'current' }).ziwei
+  const next = buildBazi({ year: 2020, month: 6, day: 20, hour: 8, ziwei: true, ziweiLeapMonth: 'next' }).ziwei
+  assert.equal(split.mingGong, '寅')
+  assert.equal(split.wuXingJu, '土五局')
+  assert.equal(current.mingGong, '丑')
+  assert.equal(current.wuXingJu, '火六局')
+  assert.equal(next.mingGong, '寅')
+  assert.equal(next.wuXingJu, '土五局')
+  assert.ok(split.notes.some(note => note.includes('折中法')))
+  assert.ok(current.notes.some(note => note.includes('全按本月')))
+  assert.ok(next.notes.some(note => note.includes('全按下月')))
+})
+
+test('紫微闰月口径：全按下月把前半月也推到下月（2014 闰九月初五）；非闰月不受口径影响', () => {
+  const split = buildBazi({ year: 2014, month: 10, day: 28, hour: 10, ziwei: true }).ziwei
+  const current = buildBazi({ year: 2014, month: 10, day: 28, hour: 10, ziwei: true, ziweiLeapMonth: 'current' }).ziwei
+  const next = buildBazi({ year: 2014, month: 10, day: 28, hour: 10, ziwei: true, ziweiLeapMonth: 'next' }).ziwei
+  assert.equal(split.mingGong, '巳')
+  assert.equal(current.mingGong, '巳')
+  assert.equal(next.mingGong, '午')
+  assert.equal(next.wuXingJu, '土五局')
+  // 非闰月：口径不生效，与默认完全一致
+  const plain = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, ziwei: true }).ziwei
+  const withRule = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, ziwei: true, ziweiLeapMonth: 'next' }).ziwei
+  assert.equal(withRule.mingGong, plain.mingGong)
+  assert.equal(withRule.wuXingJu, plain.wuXingJu)
+})
+
+test('紫微闰月口径：闰腊月无下月仍按十二月；非法口径抛错；面板入口透传口径', () => {
+  const base = { yearGanZhi: '庚子', lunarMonth: 12, lunarDay: 20, hourOrdinal: 1, isLeapMonth: true }
+  const next = buildZiwei({ ...base, leapMonthRule: 'next' })
+  const current = buildZiwei({ ...base, leapMonthRule: 'current' })
+  assert.equal(next.mingGong, current.mingGong)
+  assert.ok(next.notes.some(note => note.includes('闰腊月')))
+  assert.throws(() => buildZiwei({ ...base, leapMonthRule: 'bogus' }), /split\/current\/next/)
+  // 面板同源：buildZiweiAtClock 透传 leapMonthRule（2020-06-20 08 时为闰四月廿九）
+  assert.equal(buildZiweiAtClock({ year: 2020, month: 6, day: 20, hour: 8 }).mingGong, '寅')
+  assert.equal(buildZiweiAtClock({ year: 2020, month: 6, day: 20, hour: 8, leapMonthRule: 'current' }).mingGong, '丑')
 })
 
 test('紫微：年干支按农历年（2017 春节当天属丁酉，非八字的丙申）', () => {
@@ -1013,4 +1165,95 @@ test('真太阳时：经度越界报错', () => {
     () => buildBazi({ year: 2026, month: 6, day: 15, hour: 12, longitude: 200 }),
     /longitude must be between/,
   )
+})
+
+// —— 0.14.0：经度校正接入梅花 / 小六壬 / 六爻 ——
+
+test('梅花易数经度校正：乌鲁木齐 87.6° 把 12 时退回巳时，卦象随之改变', () => {
+  const plain = buildMeihua('2026-06-15', 12)
+  const corrected = buildMeihua('2026-06-15', 12, { longitude: 87.6 })
+  assert.equal(plain.shiChen, '午时')
+  assert.equal(plain.original.name, '风雷益')
+  assert.equal(plain.solarTime, undefined)
+  assert.equal(corrected.shiChen, '巳时')
+  assert.equal(corrected.hour, 9)
+  assert.equal(corrected.numbers.hour, 6)
+  assert.equal(corrected.original.name, '风火家人')
+  assert.ok(corrected.solarTime.notes.some(note => note.includes('东经 87.6°')))
+  assert.equal(corrected.solarTime.dstApplied, false)
+  assert.ok(renderMeihua(corrected).includes('**真太阳时校正**'))
+  assert.ok(!renderMeihua(plain).includes('真太阳时'))
+})
+
+test('梅花易数经度校正：跨日回拨时农历日一起退一天（2026-06-15 00 时 → 6-14 亥时）', () => {
+  const corrected = buildMeihua('2026-06-15', 0, { longitude: 87.6 })
+  assert.equal(corrected.solarText, '2026-06-14')
+  assert.equal(corrected.shiChen, '亥时')
+  assert.equal(corrected.lunarDay, 29)
+  assert.equal(corrected.original.name, '地雷复')
+})
+
+test('小六壬经度校正：乌鲁木齐 87.6° 午时退巳时，落宫从小吉变赤口；未传经度时不带 solarTime', () => {
+  const plain = buildXiaoLiuRen('2026-06-15', 12)
+  const corrected = buildXiaoLiuRen('2026-06-15', 12, { longitude: 87.6 })
+  assert.equal(plain.result.name, '小吉')
+  assert.equal(plain.solarTime, undefined)
+  assert.equal(corrected.shiChen, '巳时')
+  assert.equal(corrected.result.name, '赤口')
+  assert.equal(Math.round(corrected.solarTime.deltaMinutes), -130)
+  assert.ok(renderXiaoLiuRen(corrected).includes('**真太阳时校正**'))
+})
+
+test('夏令时回拨：1988-07-01 11 时（无经度）回拨到巳时，dst: off 则保持午时', () => {
+  const auto = buildMeihua('1988-07-01', 11)
+  const off = buildMeihua('1988-07-01', 11, { dst: 'off' })
+  assert.equal(auto.hour, 10)
+  assert.equal(auto.shiChen, '巳时')
+  assert.equal(auto.solarTime.dstApplied, true)
+  assert.equal(off.hour, 11)
+  assert.equal(off.shiChen, '午时')
+  assert.equal(off.solarTime, undefined)
+})
+
+test('六爻日干经度校正：跨日回拨时按校正后的日辰起六神（2026-06-15 00 时 → 14 日己日）', () => {
+  assert.equal(dayGanOf('2026-06-15', 0), '庚')
+  assert.equal(dayGanOf('2026-06-15', 0, { longitude: 87.6 }), '己')
+  const clock = castClockOf('2026-06-15', 0, { longitude: 87.6 })
+  const liuyao = buildLiuyao([7, 7, 7, 7, 7, 7], '己', clock.adjustment)
+  assert.ok(liuyao.solarTime.notes.some(note => note.includes('东经 87.6°')))
+  // 己日初爻起螣蛇
+  assert.equal(liuyao.lines[0].liuShen, '螣蛇')
+  assert.ok(renderLiuyao(liuyao).includes('**真太阳时校正**'))
+})
+
+test('经度越界报错（梅花 / 小六壬 / 六爻日干）', () => {
+  assert.throws(() => buildMeihua('2026-06-15', 12, { longitude: 200 }), /longitude must be between/)
+  assert.throws(() => buildXiaoLiuRen('2026-06-15', 12, { longitude: 200 }), /longitude must be between/)
+  assert.throws(() => dayGanOf('2026-06-15', 12, { longitude: -200 }), /longitude must be between/)
+})
+
+test('工具经度参数：xiaoliuren / gua_divine 透传 longitude 并返回 solarTime；不传时输出不变', async () => {
+  const mod = await import('../lib/index.js')
+  const tools = new Map()
+  const logger = { info() {}, warn() {}, error() {}, debug() {} }
+  mod.apply({
+    tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
+    logger,
+    get: () => undefined,
+  }, undefined)
+  const xlr = tools.get('xiaoliuren')
+  const plain = await xlr.execute({ date: '2026-06-15', hour: 12 })
+  const corrected = await xlr.execute({ date: '2026-06-15', hour: 12, longitude: 87.6 })
+  assert.equal(plain.result.name, '小吉')
+  assert.equal(plain.solarTime, undefined)
+  assert.equal(corrected.result.name, '赤口')
+  assert.ok(corrected.solarTime !== undefined)
+  const gua = tools.get('gua_divine')
+  const meihua = await gua.execute({ method: 'meihua', date: '2026-06-15', hour: 12, longitude: 87.6 })
+  assert.equal(meihua.meihua.original.name, '风火家人')
+  assert.ok(meihua.meihua.solarTime !== undefined)
+  const liuyao = await gua.execute({ method: 'liuyao', lines: [7, 7, 7, 7, 7, 7], longitude: 87.6 })
+  assert.ok(liuyao.liuyao.solarTime !== undefined)
+  assert.ok(Math.round(liuyao.liuyao.solarTime.deltaMinutes) < -120)
+  assert.ok(gua.output.render({}, liuyao)[0].text.includes('**真太阳时校正**'))
 })

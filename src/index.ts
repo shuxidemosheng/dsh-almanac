@@ -23,11 +23,13 @@ import { buildAlmanac, buildBazi, buildRange, pickDays, ZODIAC_LIST } from './lu
 import { buildXiaoLiuRen, hourBranchName } from './xiao-liu-ren.js'
 import { buildMeihua } from './meihua.js'
 import { buildLiuyao } from './liuyao.js'
-import { dayGanOf } from './lunar-core.js'
+import { castClockOf, dayGanOf } from './lunar-core.js'
+import type { SolarCorrectionOptions } from './solar-time.js'
 import { fortuneDraw } from './fortune.js'
 import { renderAlmanac, renderBazi, renderFortune, renderPick, renderRange, renderXiaoLiuRen, renderGua } from './render.js'
 import { registerCommands } from './commands.js'
 import type { AlmanacConfig } from './types.js'
+import type { BaziInput } from './lunar-core.js'
 
 export const name = 'almanac'
 
@@ -133,6 +135,9 @@ const DESCRIBE_BAZI = 'BaZi (八字/四柱) chart from a birth date (+ optional 
   + 'True solar time: pass `longitude` (east positive) to correct the hour by 4 min per degree from 120°E; '
   + 'China 1986–1991 summer DST is rewound 60 min automatically unless `dst: off`. '
   + 'Correction can move the date, and the day pillar follows the corrected date. '
+  + 'Every response carries a short `handle` (bz-…): pass it in follow-up calls INSTEAD of year/month/day '
+  + 'to reuse the same birth data (add liuNian/ziwei/boneWeight or supply gender/longitude without re-asking); '
+  + 'explicit fields override the stored ones. Handles live in the current plugin process only and expire on restart. '
   + 'Entertainment/reference only.'
 
 const DESCRIBE_XIAOLIUREN =
@@ -141,8 +146,10 @@ const DESCRIBE_XIAOLIUREN =
   + 'lands on) plus the final palace — 大安 / 留连 / 速喜 / 赤口 / 小吉 / 空亡 — with its traditional verse, '
   + 'element, direction and colour. The rules are fully deterministic, so the user can hand-check every step. '
   + 'Use it when the user asks 小六壬 / 马前课 / 掐指一算 / 按时辰起一卦; '
-  + 'for drawing a Guanyin lot use fortune_draw instead. Folk custom, entertainment only — '
-  + 'never turn the verse into a factual prediction.'
+  + 'for drawing a Guanyin lot use fortune_draw instead. '
+  + 'True solar time: pass `longitude` (east positive) to correct the casting moment by 4 min per degree from 120°E '
+  + '(China 1986–1991 summer DST rewinds 60 min unless `dst: off`); omitted = clock time. '
+  + 'Folk custom, entertainment only — never turn the verse into a factual prediction.'
 
 const DESCRIBE_GUA =
   'Cast a hexagram (起卦), two methods. '
@@ -150,9 +157,13 @@ const DESCRIBE_GUA =
   + 'it derives 上卦/下卦/动爻, then returns 本卦/互卦/变卦 with 体/用 and their WuXing relation. '
   + 'liuyao = 六爻 coin tossing: pass 6 line values (6=老阴, 7=少阳, 8=少阴, 9=老阳, bottom-up) '
   + 'or omit them to let the program toss; returns full 装卦 — 八宫归属, 纳甲, 六亲, 世应, 六神, '
-  + 'plus 变卦 装好（六亲按变卦自身宫）. '
+  + 'plus 变卦 装好（六亲按变卦自身宫）, and a `trace` chain (八宫→世应→纳甲→六亲→六神→变卦) '
+  + 'explaining how each piece is derived so the user can hand-check it. '
   + 'Only the chart is computed — no 用神/旺衰/应期 and no fortune verdict. '
   + 'Explain the structure and let the user read it; never claim the hexagram predicts an outcome. '
+  + 'True solar time: pass `longitude` (east positive) to correct the casting moment by 4 min per degree from 120°E '
+  + '(China 1986–1991 summer DST rewinds 60 min unless `dst: off`); omitted = clock time. '
+  + 'For liuyao the corrected moment decides the day stem that starts 六神. '
   + 'Folk custom, entertainment only.'
 
 const DESCRIBE_FORTUNE =
@@ -171,6 +182,31 @@ const CARD_TITLES = {
   liuRen: 'Xiao Liu Ren (小六壬)',
   gua: 'Gua divination (梅花/六爻)',
 } as const
+
+/** 真太阳时/夏令时校正摘要的 output schema（0.14.0，梅花/六爻/小六壬共用）。 */
+const SOLAR_TIME_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    notes: { type: 'array', required: true, items: { type: 'string' } },
+    deltaMinutes: { type: 'number', required: true },
+    dstApplied: { type: 'boolean', required: true },
+  },
+} as const
+
+/** 经度/夏令时/均时差入参 → 校正选项（都没传时返回 undefined，保持旧行为）。 */
+function solarCorrectionOf(args: {
+  longitude?: number
+  dst?: 'auto' | 'off'
+  equationOfTime?: boolean
+}): SolarCorrectionOptions | undefined {
+  if (args.longitude === undefined && args.dst === undefined && args.equationOfTime === undefined) return undefined
+  return {
+    ...(args.longitude === undefined ? {} : { longitude: args.longitude }),
+    ...(args.dst === undefined ? {} : { dst: args.dst }),
+    ...(args.equationOfTime === undefined ? {} : { equationOfTime: args.equationOfTime }),
+  }
+}
 
 // —— 工具定义 ——
 
@@ -567,15 +603,112 @@ function buildRangeTool(toolName: string) {
   })
 }
 
+// —— 排盘句柄（0.14.0） ——
+//
+// 追问场景（"那他的流年呢""再排个紫微看看"）不必重报生辰：bazi_chart 每次返回一个
+// 进程内短句柄，下次只传 handle + 想追加的开关即可。句柄由规范化的生辰核心字段哈希
+// 生成（同输入同句柄、幂等），只存在本进程内存里（上限 64 条，FIFO 淘汰）——
+// 插件重启或跨会话后失效，此时明确报错，让模型回退到重新收集生辰。
+
+/** 进入句柄的核心字段（输出模式开关 liuNian/ziwei/partner 等不入句柄，每次按入参决定）。 */
+const BAZI_CORE_KEYS = [
+  'year', 'month', 'day', 'hour', 'minute', 'calendar', 'gender', 'sect', 'longitude', 'dst', 'equationOfTime',
+] as const
+
+/** 输出模式开关：只按本次入参决定，不从句柄继承（否则上次开了 ziwei，这次会莫名带上）。 */
+const BAZI_FLAG_KEYS = ['liuNian', 'liuNianFrom', 'liuNianCount', 'boneWeight', 'partner', 'ziwei', 'ziweiLeapMonth'] as const
+
+const BAZI_HANDLE_LIMIT = 64
+const baziHandles = new Map<string, BaziInput>()
+
+type BaziToolArgs = Partial<BaziInput> & { handle?: string }
+
+/** FNV-1a 32 位哈希：只为生成稳定的短句柄，不用于安全用途。 */
+function fnv1a(text: string): string {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(16).padStart(8, '0')
+}
+
+function pickBaziKeys(source: BaziToolArgs, keys: readonly string[]): Record<string, unknown> {
+  const picked: Record<string, unknown> = {}
+  const record = source as unknown as Record<string, unknown>
+  for (const key of keys) {
+    const value = record[key]
+    if (value !== undefined) picked[key] = value
+  }
+  return picked
+}
+
+/** 句柄：由核心字段的规范序列哈希得到（字段顺序固定，缺省值先归一，同生辰同句柄）。 */
+function baziHandleOf(core: Record<string, unknown>): string {
+  const normalized: Record<string, unknown> = {
+    ...core,
+    minute: core.minute ?? 0,
+    calendar: core.calendar ?? 'solar',
+    sect: core.sect ?? 2,
+    dst: core.dst ?? 'auto',
+    equationOfTime: core.equationOfTime === true,
+  }
+  const canonical = BAZI_CORE_KEYS.map(key => `${key}=${String(normalized[key] ?? '')}`).join('|')
+  return `bz-${fnv1a(canonical)}`
+}
+
+/** 存入句柄表并返回句柄；同一句柄先删后插（刷新位置），超过上限按插入顺序淘汰最旧一条。 */
+function rememberBaziHandle(core: Record<string, unknown>): string {
+  const handle = baziHandleOf(core)
+  baziHandles.delete(handle)
+  baziHandles.set(handle, core as unknown as BaziInput)
+  while (baziHandles.size > BAZI_HANDLE_LIMIT) {
+    const oldest = baziHandles.keys().next().value
+    if (oldest === undefined) break
+    baziHandles.delete(oldest)
+  }
+  return handle
+}
+
+/**
+ * 工具入参 → buildBazi 输入。
+ * - 有 handle：以句柄里的核心字段为底，本次显式传的核心字段覆盖（补性别/经度等）；
+ * - 无 handle：year/month/day 必填（schema 已放宽为可选，这里补校验给友好报错）。
+ * 输出开关只取本次入参。
+ */
+function resolveBaziToolArgs(args: BaziToolArgs): BaziInput {
+  const overrides = pickBaziKeys(args, BAZI_CORE_KEYS)
+  const flags = pickBaziKeys(args, BAZI_FLAG_KEYS)
+  const handle = args.handle
+  if (handle !== undefined && handle !== '') {
+    const stored = baziHandles.get(handle)
+    if (stored === undefined) {
+      throw new Error(
+        `排盘句柄「${handle}」已失效（插件重启或句柄超过 ${BAZI_HANDLE_LIMIT} 条被淘汰）`
+        + ' — 请重新提供出生年月日时，或先不带 handle 排一次拿到新句柄',
+      )
+    }
+    return { ...stored, ...overrides, ...flags } as unknown as BaziInput
+  }
+  if (args.year === undefined || args.month === undefined || args.day === undefined) {
+    throw new Error('bazi_chart 需要 year、month、day；同一人追问时可改传之前返回的 handle 句柄')
+  }
+  return { ...overrides, ...flags } as unknown as BaziInput
+}
+
 /** bazi_chart：八字排盘。 */
 function buildBaziTool(toolName: string) {
   return defineTool({
     name: toolName,
     description: DESCRIBE_BAZI,
     parameters: {
-      year: { type: 'integer', required: true, description: 'Birth year, e.g. 1998.' },
-      month: { type: 'integer', required: true, description: 'Birth month 1-12; lunar leap months use NEGATIVE month (2023 leap 2nd month -> -2).' },
-      day: { type: 'integer', required: true, description: 'Birth day of month.' },
+      handle: {
+        type: 'string',
+        description: 'Chart handle returned by a previous bazi_chart call (e.g. "bz-3f9a2c1d"). Pass it INSTEAD of year/month/day to reuse the same birth data in a follow-up (add liuNian/ziwei/boneWeight, or supply gender/longitude without re-asking). Explicit fields override the stored ones; process-local, expires on restart.',
+      },
+      year: { type: 'integer', description: 'Birth year, e.g. 1998. Required unless `handle` is given.' },
+      month: { type: 'integer', description: 'Birth month 1-12; lunar leap months use NEGATIVE month (2023 leap 2nd month -> -2). Required unless `handle` is given.' },
+      day: { type: 'integer', description: 'Birth day of month. Required unless `handle` is given.' },
       hour: { type: 'integer', description: 'Birth hour 0-23 (24h clock). Omitting it makes the hour pillar a placeholder — ask first.' },
       minute: { type: 'integer', description: 'Birth minute 0-59, default 0.' },
       calendar: {
@@ -637,7 +770,12 @@ function buildBaziTool(toolName: string) {
       },
       ziwei: {
         type: 'boolean',
-        description: 'When true, add a 紫微斗数 chart: 命宫/身宫, 五行局, twelve palaces, fourteen major stars, 四化 and the 六吉/禄存/羊陀 subset. No 火星铃星/地空地劫/庙旺/大限流年.',
+        description: 'When true, add a 紫微斗数 chart: 命宫/身宫, 五行局, twelve palaces, fourteen major stars, 四化, 六吉/禄存/羊陀, 火星/铃星/地空/地劫/天马 and 命主/身主. No 庙旺/大限流年/格局.',
+      },
+      ziweiLeapMonth: {
+        type: 'string',
+        enum: ['split', 'current', 'next'],
+        description: 'Ziwei leap-month convention (only when `ziwei: true` and the lunar birth month is a leap month): split = default 折中法 (days 1-15 use the current month, 16-30 the next month), current = whole leap month uses the current month, next = whole leap month uses the next month.',
       },
     },
     output: {
@@ -879,13 +1017,19 @@ function buildBaziTool(toolName: string) {
             },
           },
           notes: { type: 'array', items: { type: 'string' } },
+          // 0.14.0 可选字段：排盘句柄（追问时传回 handle 即可沿用生辰）
+          handle: { type: 'string' },
           disclaimer: { type: 'string', required: true },
         },
       },
       render: (_args, value) => [{ type: 'text', text: renderBazi(value) }],
     },
     execute(args) {
-      return Promise.resolve(buildBazi(args))
+      const input = resolveBaziToolArgs(args as unknown as BaziToolArgs)
+      const chart = buildBazi(input)
+      // 排盘成功后才登记句柄：非法输入不污染句柄表
+      const handle = rememberBaziHandle(pickBaziKeys(input as unknown as BaziToolArgs, BAZI_CORE_KEYS))
+      return Promise.resolve({ ...chart, handle })
     },
     presentCall: () => ({ card: 'generic', title: CARD_TITLES.bazi, kind: 'other' }),
   })
@@ -999,6 +1143,19 @@ function buildXiaoLiuRenTool(toolName: string) {
         type: 'integer',
         description: 'Hour 0-23 of the moment to cast; omit for the current hour. 23:00 and 00:00 both belong to 子时.',
       },
+      longitude: {
+        type: 'number',
+        description: 'True-solar-time correction (0.14.0): local longitude, east positive / west negative. Each degree away from 120°E shifts 4 minutes; Urumqi 87.6 ≈ −130 min. Omit to use clock time.',
+      },
+      dst: {
+        type: 'string',
+        enum: ['auto', 'off'],
+        description: 'Daylight saving: auto (default) rewinds 60 min for the China 1986–1991 summer periods; off if the user already converted.',
+      },
+      equationOfTime: {
+        type: 'boolean',
+        description: 'Also apply the equation of time (±16 min) on top of the longitude correction. Off by default.',
+      },
     },
     output: {
       schema: {
@@ -1039,13 +1196,15 @@ function buildXiaoLiuRenTool(toolName: string) {
               verse: { type: 'string', required: true },
             },
           },
+          // 0.14.0 可选字段：真太阳时/夏令时校正摘要（给了经度或触发夏令时回拨时出现）
+          solarTime: SOLAR_TIME_SCHEMA,
           disclaimer: { type: 'string', required: true },
         },
       },
       render: (_args, value) => [{ type: 'text', text: renderXiaoLiuRen(value) }],
     },
     execute(args) {
-      return Promise.resolve(buildXiaoLiuRen(args.date, args.hour))
+      return Promise.resolve(buildXiaoLiuRen(args.date, args.hour, solarCorrectionOf(args)))
     },
     presentCall: () => ({ card: 'generic', title: CARD_TITLES.liuRen, kind: 'other' }),
   })
@@ -1103,6 +1262,19 @@ function buildGuaTool(toolName: string) {
         items: { type: 'integer' },
         description: 'liuyao only: 6 values 6/7/8/9 bottom-up (6 老阴、7 少阳、8 少阴、9 老阳). Omit to have the program toss.',
       },
+      longitude: {
+        type: 'number',
+        description: 'True-solar-time correction (0.14.0): local longitude, east positive / west negative. Each degree away from 120°E shifts 4 minutes (Urumqi 87.6 ≈ −130 min). Applies to the casting moment of both methods; for liuyao it decides the day stem used for 六神. Omit to use clock time.',
+      },
+      dst: {
+        type: 'string',
+        enum: ['auto', 'off'],
+        description: 'Daylight saving: auto (default) rewinds 60 min for the China 1986–1991 summer periods; off if the user already converted.',
+      },
+      equationOfTime: {
+        type: 'boolean',
+        description: 'Also apply the equation of time (±16 min) on top of the longitude correction. Off by default.',
+      },
     },
     output: {
       schema: {
@@ -1145,6 +1317,7 @@ function buildGuaTool(toolName: string) {
               tiWuXing: { type: 'string', required: true },
               yongWuXing: { type: 'string', required: true },
               relation: { type: 'string', required: true },
+              solarTime: SOLAR_TIME_SCHEMA,
               note: { type: 'string', required: true },
             },
           },
@@ -1195,6 +1368,19 @@ function buildGuaTool(toolName: string) {
                   },
                 },
               },
+              // 0.14.0 可选字段：装卦推导链（八宫/世应/纳甲/六亲/六神/变卦）
+              trace: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    label: { type: 'string', required: true },
+                    detail: { type: 'string', required: true },
+                  },
+                },
+              },
+              solarTime: SOLAR_TIME_SCHEMA,
               note: { type: 'string', required: true },
             },
           },
@@ -1203,10 +1389,13 @@ function buildGuaTool(toolName: string) {
       render: (_args, value) => [{ type: 'text', text: renderGua(value) }],
     },
     execute(args) {
+      const correction = solarCorrectionOf(args)
       if (args.method === 'liuyao') {
-        return Promise.resolve({ method: 'liuyao' as const, liuyao: buildLiuyao(args.lines, dayGanOf()) })
+        const clock = castClockOf(undefined, undefined, correction)
+        const dayGan = dayGanOf(undefined, undefined, correction)
+        return Promise.resolve({ method: 'liuyao' as const, liuyao: buildLiuyao(args.lines, dayGan, clock.adjustment) })
       }
-      return Promise.resolve({ method: 'meihua' as const, meihua: buildMeihua(args.date, args.hour) })
+      return Promise.resolve({ method: 'meihua' as const, meihua: buildMeihua(args.date, args.hour, correction) })
     },
     presentCall: () => ({ card: 'generic', title: CARD_TITLES.gua, kind: 'other' }),
   })

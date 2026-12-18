@@ -371,6 +371,8 @@ export interface MeihuaResult {
     yongWuXing: string;
     /** 体用五行关系（体为主体） */
     relation: string;
+    /** 真太阳时/夏令时校正摘要（0.14.0）：给了经度或触发夏令时回拨时出现 */
+    solarTime?: SolarTimeAdjustment;
     note: string;
 }
 /** 六爻一爻（0.7.0 起含纳甲六亲六神）。 */
@@ -394,7 +396,23 @@ export interface LiuyaoLine {
     /** 世爻或应爻标记 */
     shiYing?: '世' | '应';
 }
-/** 六爻摇卦结果（0.7.0 起为完整装卦）。 */
+/** 真太阳时/夏令时校正摘要（0.14.0）：仅在真的发生校正时附带。 */
+export interface SolarTimeAdjustment {
+    /** 校正说明（逐条中文），如 "东经 87.6°，相对北京时偏西 130 分钟" */
+    notes: string[];
+    /** 总校正分钟数（负数为往回拨） */
+    deltaMinutes: number;
+    /** 是否触发夏令时回拨 */
+    dstApplied: boolean;
+}
+/** 装卦推导链的一步（label + 可读说明），与小六壬的 steps 同构。 */
+export interface LiuyaoStep {
+    /** 步骤名：八宫 / 世应 / 纳甲 / 六亲 / 六神 / 变卦 */
+    label: string;
+    /** 人话推导，可手算复核 */
+    detail: string;
+}
+/** 六爻摇卦结果（0.7.0 起为完整装卦；0.14.0 起附推导链）。 */
 export interface LiuyaoResult {
     lines: LiuyaoLine[];
     original: HexagramBrief;
@@ -422,6 +440,10 @@ export interface LiuyaoResult {
         wuXing: string;
         liuQin: string;
     }[];
+    /** 装卦推导链（0.14.0）：八宫 → 世应 → 纳甲 → 六亲 → 六神（→ 变卦），可逐步手算复核 */
+    trace?: LiuyaoStep[];
+    /** 真太阳时/夏令时校正摘要（0.14.0）：日干按校正后的日辰起六神时出现 */
+    solarTime?: SolarTimeAdjustment;
     note: string;
 }
 /** gua_divine 的统一返回：按 method 二选一挂载。 */
@@ -471,6 +493,8 @@ export interface XiaoLiuRenResult {
     steps: XlrStep[];
     /** 最终落宫 */
     result: XlrPosition;
+    /** 真太阳时/夏令时校正摘要（0.14.0）：给了经度或触发夏令时回拨时出现 */
+    solarTime?: SolarTimeAdjustment;
     disclaimer: string;
 }
 export interface PickedDay {
@@ -624,6 +648,8 @@ export interface BaziChart {
     compatibility?: CompatibilityResult;
     /** 紫微盘（0.6.0）：请求 ziwei 时出现 */
     ziwei?: ZiweiChart;
+    /** 排盘句柄（0.14.0）：进程内短句柄，追问时传回 bazi_chart 的 handle 即可沿用本次生辰 */
+    handle?: string;
     notes?: string[];
     disclaimer: string;
 }

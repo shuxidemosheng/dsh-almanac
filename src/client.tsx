@@ -31,7 +31,7 @@
 import { useSyncExternalStore, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactElement, ReactNode, PointerEvent as ReactPointerEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { buildAlmanac, daysBetween, ZODIAC_LIST, dayGanOf, DISCLAIMER, buildZiweiAtClock } from './lunar-core.js'
+import { buildAlmanac, daysBetween, ZODIAC_LIST, dayGanOf, DISCLAIMER, buildZiweiAtClock, castClockOf } from './lunar-core.js'
 import { buildLiuyao } from './liuyao.js'
 import { buildMeihua } from './meihua.js'
 import { buildXiaoLiuRen } from './xiao-liu-ren.js'
@@ -48,6 +48,7 @@ import { dailyQuote } from './quotes.js'
 import { digestOf } from './render.js'
 import { announcedYears } from './festival-data.js'
 import type { AlmanacDay, FortuneSign, LiuyaoLine, LiuyaoResult, MeihuaResult, XiaoLiuRenResult, ZiweiChart, ZiweiPalace } from './types.js'
+import type { ZiweiLeapMonthRule } from './ziwei.js'
 
 // 注：createRoot 必须从 'react-dom/client' 引入。
 // 宿主 0.2.2 起升到 React 19，`react-dom` 主入口已不再导出 createRoot
@@ -1283,6 +1284,9 @@ function yaoName(line: LiuyaoLine): string {
 
 /** 六爻盘面：自上而下六行，动爻描色、世应标注。 */
 function LiuyaoBoard({ result }: { result: LiuyaoResult }): ReactElement {
+  const [showTrace, setShowTrace] = useState(false)
+  // trace 是 0.14.0 新增的可选字段：旧结果没有时按空数组处理
+  const trace = Array.isArray(result.trace) ? result.trace : []
   return (
     <div>
       <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 4 }}>
@@ -1291,6 +1295,11 @@ function LiuyaoBoard({ result }: { result: LiuyaoResult }): ReactElement {
       <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)', marginBottom: 14 }}>
         {result.palace}宫（{result.palaceWuXing}）· {result.positionName} · 世{result.shi} 应{result.ying} · {result.dayGan}日
       </div>
+      {result.solarTime !== undefined && result.solarTime.notes.length > 0 && (
+        <div style={{ fontSize: 11, marginBottom: 10, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+          真太阳时：{result.solarTime.notes.join('；')}（日干按校正后日辰起六神）
+        </div>
+      )}
 
       <div style={{
         border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
@@ -1328,6 +1337,30 @@ function LiuyaoBoard({ result }: { result: LiuyaoResult }): ReactElement {
           ? `动爻：第 ${result.movingLines.join('、')} 爻 · 变卦：${result.changed.name} ${result.changed.symbol}（${result.changedPalace ?? '?'}宫）`
           : '六爻皆静，无动爻'}
       </div>
+      {trace.length > 0 && (
+        <div style={{ marginTop: 8 }}>
+          <button
+            type="button"
+            onClick={() => { setShowTrace(value => !value) }}
+            style={{
+              padding: 0, border: 'none', background: 'none', cursor: 'pointer', fontSize: 11,
+              color: 'var(--dsw-alias-label-tertiary, #9ca3af)',
+            }}
+          >{showTrace ? '▾' : '▸'} 推导链（可手算复核）</button>
+          {showTrace && (
+            <ol style={{
+              margin: '6px 0 0', paddingLeft: 18, fontSize: 11, lineHeight: 1.9,
+              color: 'var(--dsw-alias-label-secondary, #6b7280)',
+            }}>
+              {trace.map((step, index) => (
+                <li key={`${step.label}-${String(index)}`}>
+                  <span style={{ fontWeight: 600 }}>{step.label}</span>：{step.detail}
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+      )}
       <div style={{ marginTop: 8, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
         六亲以本卦宫为准，变卦以其自身宫为准。断卦（用神、旺衰、应期）不做，只给盘面。
       </div>
@@ -1462,12 +1495,36 @@ function ExampleButton({ onClick }: { onClick: () => void }): ReactElement {
   )
 }
 
+/**
+ * 解析可选的经度输入（0.14.0）：空串 → 无值（按钟表时间）；非法 → 返回错误提示。
+ * 六爻/梅花/小六壬/紫微四个面板共用同一套校验与提示文案。
+ */
+function parseLongitude(raw: string): { value?: number; error?: string } {
+  const text = raw.trim()
+  if (text === '') return {}
+  const parsed = Number(text)
+  if (!Number.isFinite(parsed) || parsed < -180 || parsed > 180) {
+    return { error: '经度取 -180 到 180，东经为正（如北京 116.4、乌鲁木齐 87.6）' }
+  }
+  return { value: parsed }
+}
+
 function LiuyaoPanel(): ReactElement {
   const [result, setResult] = useState<LiuyaoResult | null>(null)
   const [tossing, setTossing] = useState(false)
   const [manual, setManual] = useState('')
+  const [longitude, setLongitude] = useState('')
   const [hint, setHint] = useState('')
   const { items: recent, remember, forget } = useRecent('liuyao')
+
+  /** 按当前（可选经度校正后的）起卦时刻取日干与校正摘要。 */
+  const clockOf = (lng: number | undefined): { dayGan: string; adjustment?: LiuyaoResult['solarTime'] } => {
+    const correction = lng === undefined ? undefined : { longitude: lng }
+    return {
+      dayGan: dayGanOf(undefined, undefined, correction),
+      adjustment: castClockOf(undefined, undefined, correction).adjustment,
+    }
+  }
 
   /**
    * 摇卦：900ms 的延迟不是装饰——一是给"掷六次"一个可感知的节奏，
@@ -1475,10 +1532,16 @@ function LiuyaoPanel(): ReactElement {
    */
   const startToss = (): void => {
     if (tossing) return
+    const lng = parseLongitude(longitude)
+    if (lng.error !== undefined) {
+      setHint(lng.error)
+      return
+    }
     setHint('')
     setTossing(true)
     window.setTimeout(() => {
-      setResult(buildLiuyao(undefined, dayGanOf()))
+      const { dayGan, adjustment } = clockOf(lng.value)
+      setResult(buildLiuyao(undefined, dayGan, adjustment))
       setTossing(false)
     }, 900)
   }
@@ -1491,20 +1554,28 @@ function LiuyaoPanel(): ReactElement {
    *   · 分隔：9 7 8 6 7 8 / 9,7,8,6,7,8 / 9、7、8、6、7、8
    * 先把分隔符全部去掉再校验六位，两种写法走同一条路径。
    */
-  const castManual = (raw?: string): void => {
+  const castManual = (raw?: string, lngRaw?: string): void => {
     const compact = (raw ?? manual).replace(/[\s,，、]+/g, '')
     if (!/^[6-9]{6}$/.test(compact)) {
       setHint('需要六个 6/7/8/9，可连写 978678，或空格分隔 9 7 8 6 7 8')
       return
     }
+    const lngText = (lngRaw ?? longitude).trim()
+    const lng = parseLongitude(lngText)
+    if (lng.error !== undefined) {
+      setHint(lng.error)
+      return
+    }
     setHint('')
-    const next = buildLiuyao([...compact].map(Number), dayGanOf())
+    const { dayGan, adjustment } = clockOf(lng.value)
+    const next = buildLiuyao([...compact].map(Number), dayGan, adjustment)
     setResult(next)
+    setLongitude(lngText)
     // 摇卦是随机的、没法回放；只有手输的六爻值可复现，才记入「最近」
     remember({
-      key: compact,
-      label: `${compact} · ${next.original.name}${next.changed !== undefined ? ` → ${next.changed.name}` : ''}`,
-      params: { manual: compact },
+      key: `${compact}|${lngText}`,
+      label: `${compact}${lngText === '' ? '' : ` · 经度 ${lngText}`} · ${next.original.name}${next.changed !== undefined ? ` → ${next.changed.name}` : ''}`,
+      params: { manual: compact, longitude: lngText },
     })
   }
 
@@ -1692,6 +1763,9 @@ function MeihuaBoard({ result }: { result: MeihuaResult }): ReactElement {
         <div>年 {result.numbers.year} · 月 {result.numbers.month} · 日 {result.numbers.day} · 时 {result.numbers.hour}</div>
         <div>上卦和 {result.numbers.upperSum}　总数 {result.numbers.totalSum}</div>
         <div>{result.solarText} · {result.lunarText} · {result.shiChen}</div>
+        {result.solarTime !== undefined && result.solarTime.notes.length > 0 && (
+          <div>真太阳时：{result.solarTime.notes.join('；')}</div>
+        )}
       </div>
 
       <div style={{ marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
@@ -1706,11 +1780,12 @@ function MeihuaPanel(): ReactElement {
   const [result, setResult] = useState<MeihuaResult | null>(null)
   const [date, setDate] = useState('')
   const [hour, setHour] = useState('')
+  const [longitude, setLongitude] = useState('')
   const [hint, setHint] = useState('')
   const { items: recent, remember, forget } = useRecent('meihua')
 
   // 起卦逻辑抽成带参函数：按钮、示例、点击「最近排过」三条路径共用
-  const runCast = (dayRaw: string, hourRaw: string): void => {
+  const runCast = (dayRaw: string, hourRaw: string, lngRaw?: string): void => {
     const day = dayRaw.trim()
     const hourText = hourRaw.trim()
     const hourNum = hourText === '' ? undefined : Number(hourText)
@@ -1718,23 +1793,34 @@ function MeihuaPanel(): ReactElement {
       setHint('时辰取 0–23 的整数，留空按当前时辰')
       return
     }
+    const lngText = (lngRaw ?? longitude).trim()
+    const lng = parseLongitude(lngText)
+    if (lng.error !== undefined) {
+      setHint(lng.error)
+      return
+    }
     try {
       setHint('')
-      const next = buildMeihua(day === '' ? undefined : day, hourNum)
+      const next = buildMeihua(
+        day === '' ? undefined : day,
+        hourNum,
+        lng.value === undefined ? undefined : { longitude: lng.value },
+      )
       setResult(next)
       setDate(day)
       setHour(hourText)
+      setLongitude(lngText)
       remember({
-        key: `${day}|${hourText}`,
-        label: `${day === '' ? '此刻' : day} ${hourText === '' ? '' : `${hourText}时`} · ${next.original.name}`,
-        params: { date: day, hour: hourText },
+        key: `${day}|${hourText}|${lngText}`,
+        label: `${day === '' ? '此刻' : day} ${hourText === '' ? '' : `${hourText}时`}${lngText === '' ? '' : ` · 经度 ${lngText}`} · ${next.original.name}`,
+        params: { date: day, hour: hourText, longitude: lngText },
       })
     } catch (error) {
       setHint(error instanceof Error ? error.message : '起卦失败')
     }
   }
 
-  const cast = (): void => { runCast(date, hour) }
+  const cast = (): void => { runCast(date, hour, longitude) }
 
   const FIELD: CSSProperties = {
     padding: '8px 10px', fontSize: 12, boxSizing: 'border-box', width: '100%',
@@ -1770,19 +1856,20 @@ function MeihuaPanel(): ReactElement {
         </div>
         <input value={date} onChange={event => { setDate(event.target.value) }} placeholder="日期 2026-12-11" style={FIELD} />
         <input value={hour} onChange={event => { setHour(event.target.value) }} placeholder="时辰 14（0–23）" style={FIELD} />
+        <input value={longitude} onChange={event => { setLongitude(event.target.value) }} placeholder="经度 116.4（可选）" style={FIELD} />
 
-        <ExampleButton onClick={() => { runCast('1998-08-23', '14') }} />
+        <ExampleButton onClick={() => { runCast('1998-08-23', '14', '') }} />
 
         {hint !== '' && <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-error, #dc2626)' }}>{hint}</div>}
 
         <RecentChips
           items={recent}
-          onPick={entry => { runCast(entry.params.date ?? '', entry.params.hour ?? '') }}
+          onPick={entry => { runCast(entry.params.date ?? '', entry.params.hour ?? '', entry.params.longitude ?? '') }}
           onClear={forget}
         />
 
         <div style={{ fontSize: 11, lineHeight: 1.7, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
-          年支序数 + 农历月 + 农历日 起上卦，加时辰数起下卦，总数取动爻。
+          年支序数 + 农历月 + 农历日 起上卦，加时辰数起下卦，总数取动爻。经度仅用于真太阳时校正，不填按钟表时间。
         </div>
       </div>
 
@@ -2043,6 +2130,9 @@ function XiaoLiuRenBoard({ result }: { result: XiaoLiuRenResult }): ReactElement
 
       <div style={{ marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
         {result.solarText} · {result.lunarText} · {result.shiChen}
+        {result.solarTime !== undefined && result.solarTime.notes.length > 0 && (
+          <div>真太阳时：{result.solarTime.notes.join('；')}</div>
+        )}
       </div>
     </div>
   )
@@ -2053,11 +2143,12 @@ function XiaoLiuRenPanel(): ReactElement {
   const [result, setResult] = useState<XiaoLiuRenResult | null>(null)
   const [date, setDate] = useState('')
   const [hour, setHour] = useState('')
+  const [longitude, setLongitude] = useState('')
   const [hint, setHint] = useState('')
   const { items: recent, remember, forget } = useRecent('xiaoliuren')
 
   // 起课逻辑抽成带参函数：按钮、示例、点击「最近排过」三条路径共用
-  const runCast = (dayRaw: string, hourRaw: string): void => {
+  const runCast = (dayRaw: string, hourRaw: string, lngRaw?: string): void => {
     const day = dayRaw.trim()
     const hourText = hourRaw.trim()
     const hourNum = hourText === '' ? undefined : Number(hourText)
@@ -2065,23 +2156,34 @@ function XiaoLiuRenPanel(): ReactElement {
       setHint('时辰取 0–23 的整数，留空按当前时辰')
       return
     }
+    const lngText = (lngRaw ?? longitude).trim()
+    const lng = parseLongitude(lngText)
+    if (lng.error !== undefined) {
+      setHint(lng.error)
+      return
+    }
     try {
       setHint('')
-      const next = buildXiaoLiuRen(day === '' ? undefined : day, hourNum)
+      const next = buildXiaoLiuRen(
+        day === '' ? undefined : day,
+        hourNum,
+        lng.value === undefined ? undefined : { longitude: lng.value },
+      )
       setResult(next)
       setDate(day)
       setHour(hourText)
+      setLongitude(lngText)
       remember({
-        key: `${day}|${hourText}`,
-        label: `${day === '' ? '此刻' : day} ${hourText === '' ? '' : `${hourText}时`} · ${next.result.name}`,
-        params: { date: day, hour: hourText },
+        key: `${day}|${hourText}|${lngText}`,
+        label: `${day === '' ? '此刻' : day} ${hourText === '' ? '' : `${hourText}时`}${lngText === '' ? '' : ` · 经度 ${lngText}`} · ${next.result.name}`,
+        params: { date: day, hour: hourText, longitude: lngText },
       })
     } catch (error) {
       setHint(error instanceof Error ? error.message : '起课失败')
     }
   }
 
-  const cast = (): void => { runCast(date, hour) }
+  const cast = (): void => { runCast(date, hour, longitude) }
 
   const FIELD: CSSProperties = {
     padding: '8px 10px', fontSize: 12, boxSizing: 'border-box', width: '100%',
@@ -2116,19 +2218,20 @@ function XiaoLiuRenPanel(): ReactElement {
         </div>
         <input value={date} onChange={event => { setDate(event.target.value) }} placeholder="日期 2026-12-11" style={FIELD} />
         <input value={hour} onChange={event => { setHour(event.target.value) }} placeholder="时辰 14（0–23）" style={FIELD} />
+        <input value={longitude} onChange={event => { setLongitude(event.target.value) }} placeholder="经度 116.4（可选）" style={FIELD} />
 
-        <ExampleButton onClick={() => { runCast('1998-08-23', '14') }} />
+        <ExampleButton onClick={() => { runCast('1998-08-23', '14', '') }} />
 
         {hint !== '' && <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-error, #dc2626)' }}>{hint}</div>}
 
         <RecentChips
           items={recent}
-          onPick={entry => { runCast(entry.params.date ?? '', entry.params.hour ?? '') }}
+          onPick={entry => { runCast(entry.params.date ?? '', entry.params.hour ?? '', entry.params.longitude ?? '') }}
           onClear={forget}
         />
 
         <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
-          正月起大安，月上起日、日上起时，三步顺数到落宫。闰月按本月计。
+          正月起大安，月上起日、日上起时，三步顺数到落宫。闰月按本月计。经度仅用于真太阳时校正，不填按钟表时间。
         </div>
       </div>
 
@@ -2157,7 +2260,7 @@ function XiaoLiuRenPanel(): ReactElement {
  * 因此不能复用八字排出的四柱；`buildZiweiAtClock` 内部已处理这个口径，
  * 并在构造农历之前完成经度/夏令时校正——校正跨日时农历日期也要跟着退。
  */
-function ziweiFromSolar(date: string, hour: number, longitude?: number): ZiweiChart {
+function ziweiFromSolar(date: string, hour: number, longitude?: number, leapRule?: ZiweiLeapMonthRule): ZiweiChart {
   const parts = date.split('-').map(Number)
   if (parts.length !== 3 || parts.some(value => !Number.isFinite(value))) {
     throw new Error('日期格式应为 1998-08-23')
@@ -2170,8 +2273,16 @@ function ziweiFromSolar(date: string, hour: number, longitude?: number): ZiweiCh
     hour,
     minute: 0,
     ...(longitude === undefined ? {} : { longitude }),
+    ...(leapRule === undefined ? {} : { leapMonthRule: leapRule }),
   })
 }
+
+/** 紫微闰月口径选项（0.14.0）：默认折中法，仅在生月为闰月时生效。 */
+const ZIWEI_LEAP_RULES: readonly { value: ZiweiLeapMonthRule; label: string; short: string; hint: string }[] = [
+  { value: 'split', label: '折中', short: '折中', hint: '折中法（默认）：初一至十五按本月，十六至三十按下月' },
+  { value: 'current', label: '本月', short: '全按本月', hint: '全按本月：整个闰月都按本月排宫' },
+  { value: 'next', label: '下月', short: '全按下月', hint: '全按下月：整个闰月都按下月排宫（闰腊月仍按十二月）' },
+]
 
 /**
  * 十二宫在地支上的固定位置（传统盘式）。
@@ -2374,11 +2485,12 @@ function ZiweiPanel(): ReactElement {
   const [date, setDate] = useState('')
   const [hour, setHour] = useState('')
   const [longitude, setLongitude] = useState('')
+  const [leapRule, setLeapRule] = useState<ZiweiLeapMonthRule>('split')
   const [hint, setHint] = useState('')
   const { items: recent, remember, forget } = useRecent('ziwei')
 
   // 排盘逻辑抽成带参函数：按钮、示例、点击「最近排过」三条路径共用
-  const runCast = (dayRaw: string, hourRaw: string, lngRaw: string): void => {
+  const runCast = (dayRaw: string, hourRaw: string, lngRaw: string, ruleRaw?: string): void => {
     const day = dayRaw.trim()
     if (day === '') {
       setHint('紫微需要出生日期，格式 1998-08-23')
@@ -2396,33 +2508,33 @@ function ZiweiPanel(): ReactElement {
     }
     // 经度可选：留空按钟表时间，填了就按真太阳时校正（东经正、西经负）
     const lngText = lngRaw.trim()
-    let lng: number | undefined
-    if (lngText !== '') {
-      const parsed = Number(lngText)
-      if (!Number.isFinite(parsed) || parsed < -180 || parsed > 180) {
-        setHint('经度取 -180 到 180，东经为正（如北京 116.4、乌鲁木齐 87.6）')
-        return
-      }
-      lng = parsed
+    const lng = parseLongitude(lngText)
+    if (lng.error !== undefined) {
+      setHint(lng.error)
+      return
     }
+    // 闰月口径：split 折中法（默认）/ current 全按本月 / next 全按下月
+    const rule: ZiweiLeapMonthRule = ruleRaw === 'current' || ruleRaw === 'next' ? ruleRaw : 'split'
+    const ruleShort = ZIWEI_LEAP_RULES.find(option => option.value === rule)?.short ?? '折中'
     try {
       setHint('')
-      const next = ziweiFromSolar(day, hourNum, lng)
+      const next = ziweiFromSolar(day, hourNum, lng.value, rule)
       setChart(next)
       setDate(day)
       setHour(hourText)
       setLongitude(lngText)
+      setLeapRule(rule)
       remember({
-        key: `${day}|${hourText}|${lngText}`,
-        label: `${day} ${hourText}时${lngText === '' ? '' : ` · 经度 ${lngText}`} · ${next.wuXingJu} 命宫${next.mingGong}`,
-        params: { date: day, hour: hourText, longitude: lngText },
+        key: `${day}|${hourText}|${lngText}|${rule}`,
+        label: `${day} ${hourText}时${lngText === '' ? '' : ` · 经度 ${lngText}`}${rule === 'split' ? '' : ` · 闰月${ruleShort}`} · ${next.wuXingJu} 命宫${next.mingGong}`,
+        params: { date: day, hour: hourText, longitude: lngText, leapRule: rule },
       })
     } catch (error) {
       setHint(error instanceof Error ? error.message : '排盘失败')
     }
   }
 
-  const cast = (): void => { runCast(date, hour, longitude) }
+  const cast = (): void => { runCast(date, hour, longitude, leapRule) }
 
   const FIELD: CSSProperties = {
     padding: '8px 10px', fontSize: 12, boxSizing: 'border-box', width: '100%',
@@ -2446,6 +2558,29 @@ function ZiweiPanel(): ReactElement {
         <input value={hour} onChange={event => { setHour(event.target.value) }} placeholder="出生时辰 14（0–23）" style={FIELD} />
         <input value={longitude} onChange={event => { setLongitude(event.target.value) }} placeholder="经度 116.4（可选）" style={FIELD} />
 
+        {/* 闰月口径（0.14.0）：三选一，仅生月为闰月时生效；默认折中法 */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+          <span style={{ flexShrink: 0 }}>闰月</span>
+          {ZIWEI_LEAP_RULES.map(option => {
+            const active = leapRule === option.value
+            return (
+              <button
+                key={option.value}
+                type="button"
+                title={option.hint}
+                onClick={() => { setLeapRule(option.value) }}
+                style={{
+                  flex: 1, padding: '4px 0', fontSize: 11, cursor: 'pointer',
+                  borderRadius: 'var(--dsw-radius-sm, 8px)',
+                  border: `1px solid ${active ? 'var(--dsw-alias-brand-primary, #b4291f)' : 'var(--dsw-alias-border-l2, rgba(128,128,128,0.32))'}`,
+                  background: active ? 'color-mix(in srgb, var(--dsw-alias-brand-primary, #b4291f) 10%, transparent)' : 'transparent',
+                  color: active ? 'var(--dsw-alias-brand-primary, #b4291f)' : 'var(--dsw-alias-label-secondary, #6b7280)',
+                }}
+              >{option.label}</button>
+            )
+          })}
+        </div>
+
         <button
           type="button"
           onClick={cast}
@@ -2459,18 +2594,18 @@ function ZiweiPanel(): ReactElement {
           }}
         >排盘</button>
 
-        <ExampleButton onClick={() => { runCast('1998-08-23', '14', '') }} />
+        <ExampleButton onClick={() => { runCast('1998-08-23', '14', '', 'split') }} />
 
         {hint !== '' && <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-error, #dc2626)' }}>{hint}</div>}
 
         <RecentChips
           items={recent}
-          onPick={entry => { runCast(entry.params.date ?? '', entry.params.hour ?? '', entry.params.longitude ?? '') }}
+          onPick={entry => { runCast(entry.params.date ?? '', entry.params.hour ?? '', entry.params.longitude ?? '', entry.params.leapRule ?? 'split') }}
           onClear={forget}
         />
 
         <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
-          公历日期按农历年干支起盘。时辰决定命宫与身宫，不能留空；经度仅用于真太阳时校正，不填按钟表时间。
+          公历日期按农历年干支起盘。时辰决定命宫与身宫，不能留空；经度仅用于真太阳时校正，不填按钟表时间。闰月口径默认折中法（初一至十五本月、十六至三十下月），可切换为全按本月/下月。
         </div>
       </div>
 

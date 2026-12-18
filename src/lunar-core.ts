@@ -13,8 +13,10 @@ import { folkFestivalsOf } from './folk-festivals.js'
 import { buildBoneWeight } from './bone-weight.js'
 import { compareCompatibility } from './compatibility.js'
 import { buildZiwei } from './ziwei.js'
+import type { ZiweiLeapMonthRule } from './ziwei.js'
 import { hourBranchOrdinal } from './ganzhi-utils.js'
 import { adjustToStandardTime } from './solar-time.js'
+import type { SolarCorrectionOptions } from './solar-time.js'
 // CJS default interop：取整体对象再解构（不依赖 Node 对 CJS 的具名导出探测）。
 const { Solar, Lunar } = lunarPkg as { Solar: any; Lunar: any }
 
@@ -92,6 +94,89 @@ function todaySolar(): any {
  * 把可选的 date 参数变成 Solar 对象。
  * 未提供 → 今天；提供 → 校验后构造（Solar.fromYmd 对 2 月 30 日这类日期会抛错）。
  */
+/** 起卦/起课用的「标准时刻」（0.14.0）：钟表日期 + 小时经真太阳时/夏令时校正后的结果。 */
+export interface CastClock {
+  year: number
+  month: number
+  day: number
+  hour: number
+  minute: number
+  /** 真的发生了校正（经度不为 120°、触发夏令时回拨或启用均时差）时才存在 */
+  adjustment?: import('./types.js').SolarTimeAdjustment
+}
+
+/**
+ * 起卦/起课时刻校正（0.14.0）：把「钟表日期 + 小时」换算成排盘用的标准时刻。
+ *
+ * 与 buildBazi 同一口径：先还原夏令时（1986–1991 夏季默认回拨 60 分钟，与 bazi_chart 一致），
+ * 再按经度修正，可选叠加均时差。不给 options 时只有夏令时回拨会生效——跨日时日期一起退。
+ * 未指定 hour 且按「此刻」起卦时，带上当前分钟，避免经度校正后落在时辰边界却判错。
+ */
+export function castClockOf(
+  date: string | undefined,
+  hour: number | undefined,
+  options?: SolarCorrectionOptions,
+): CastClock {
+  const now = new Date()
+  const useToday = date === undefined || date === ''
+  let year = now.getFullYear()
+  let month = now.getMonth() + 1
+  let day = now.getDate()
+  if (!useToday) {
+    const parsed = parseYmd(date, 'date')
+    year = parsed.year
+    month = parsed.month
+    day = parsed.day
+    // 先做公历存在性校验（2 月 30 日之类）
+    createSolar(year, month, day, 'date')
+  }
+  const h = hour ?? (useToday ? now.getHours() : 0)
+  if (!Number.isInteger(h) || h < 0 || h > 23) {
+    throw new Error(`hour must be an integer 0-23, got ${String(hour)}`)
+  }
+  const minute = hour === undefined && useToday ? now.getMinutes() : 0
+  const adjusted = adjustToStandardTime({
+    year,
+    month,
+    day,
+    hour: h,
+    minute,
+    ...(options?.longitude === undefined ? {} : { longitude: options.longitude }),
+    ...(options?.dst === undefined ? {} : { dst: options.dst }),
+    ...(options?.equationOfTime === undefined ? {} : { equationOfTime: options.equationOfTime }),
+  })
+  const changed = adjusted.deltaMinutes !== 0 || adjusted.dstApplied
+  return {
+    year: adjusted.year,
+    month: adjusted.month,
+    day: adjusted.day,
+    hour: adjusted.hour,
+    minute: adjusted.minute,
+    ...(changed
+      ? {
+          adjustment: {
+            notes: adjusted.notes,
+            deltaMinutes: adjusted.deltaMinutes,
+            dstApplied: adjusted.dstApplied,
+          },
+        }
+      : {}),
+  }
+}
+
+/** 起卦时刻 → Solar 对象（0.14.0，梅花易数 / 小六壬用）。 */
+export function castSolar(
+  date: string | undefined,
+  hour: number | undefined,
+  options?: SolarCorrectionOptions,
+): { solar: any; clock: CastClock } {
+  const clock = castClockOf(date, hour, options)
+  return {
+    solar: Solar.fromYmdHms(clock.year, clock.month, clock.day, clock.hour, clock.minute, 0),
+    clock,
+  }
+}
+
 /**
  * 取起卦时的日干（0.7.0，六爻起六神用）。
  *
@@ -101,23 +186,11 @@ function todaySolar(): any {
  *
  * @param date 公历 YYYY-MM-DD，缺省今天
  * @param hour 小时 0-23，缺省当前小时（仅缺省日期时有意义）
+ * @param options 真太阳时/夏令时校正（0.14.0）：给了经度按校正后的时刻取日干
  */
-export function dayGanOf(date?: string, hour?: number): string {
-  const now = new Date()
-  let year = now.getFullYear()
-  let month = now.getMonth() + 1
-  let day = now.getDate()
-  const useToday = date === undefined || date === ''
-  if (!useToday) {
-    const parsed = parseYmd(date, 'date')
-    year = parsed.year
-    month = parsed.month
-    day = parsed.day
-  }
-  // 先做公历存在性校验（2 月 30 日之类）
-  createSolar(year, month, day, 'date')
-  const h = hour ?? (useToday ? now.getHours() : 0)
-  return Solar.fromYmdHms(year, month, day, h, 0, 0).getLunar().getDayGanExact() as string
+export function dayGanOf(date?: string, hour?: number, options?: SolarCorrectionOptions): string {
+  const clock = castClockOf(date, hour, options)
+  return Solar.fromYmdHms(clock.year, clock.month, clock.day, clock.hour, clock.minute, 0).getLunar().getDayGanExact() as string
 }
 
 export function resolveSolar(date: string | undefined, label: string): any {
@@ -720,6 +793,11 @@ export interface BaziInput {
   }
   /** 附紫微斗数排盘（0.6.0）：只排命身宫/五行局/十二宫/主星/四化，不含大限流年。 */
   ziwei?: boolean
+  /**
+   * 紫微闰月口径（0.14.0）：split 折中法（默认）| current 全按本月 | next 全按下月。
+   * 仅 ziwei: true 且生月为闰月时生效；不传与 0.13.0 行为一致。
+   */
+  ziweiLeapMonth?: ZiweiLeapMonthRule
 }
 
 /** 地支生肖对照（schema enum 取后半部分）。 */
@@ -992,6 +1070,7 @@ export function buildBazi(input: BaziInput): import('./types.js').BaziChart {
       lunarDay: lunar.getDay() as number,
       hourOrdinal: hourBranchOrdinal(h),
       isLeapMonth: rawMonth < 0,
+      ...(input.ziweiLeapMonth === undefined ? {} : { leapMonthRule: input.ziweiLeapMonth }),
     })
   }
 
@@ -1016,6 +1095,8 @@ export function buildZiweiAtClock(input: {
   minute?: number
   longitude?: number
   dst?: 'auto' | 'off'
+  /** 闰月口径（0.14.0）：split 折中法（默认）| current 全按本月 | next 全按下月 */
+  leapMonthRule?: ZiweiLeapMonthRule
 }): import('./types.js').ZiweiChart {
   const adjusted = adjustToStandardTime({
     year: input.year,
@@ -1036,6 +1117,7 @@ export function buildZiweiAtClock(input: {
     lunarDay: lunar.getDay() as number,
     hourOrdinal: hourBranchOrdinal(adjusted.hour),
     isLeapMonth: rawMonth < 0,
+    ...(input.leapMonthRule === undefined ? {} : { leapMonthRule: input.leapMonthRule }),
   })
 }
 

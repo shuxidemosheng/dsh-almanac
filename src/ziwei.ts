@@ -173,6 +173,9 @@ function juOfGanZhi(ganZhi: string): number {
   return ju
 }
 
+/** 闰月口径（0.14.0）：split = 折中法（默认）；current = 全按本月；next = 全按下月。 */
+export type ZiweiLeapMonthRule = 'split' | 'current' | 'next'
+
 /** 排盘输入：由调用方（lunar-core）从农历与干支算好后传入，本模块不碰历法。 */
 export interface ZiweiInput {
   /**
@@ -192,12 +195,19 @@ export interface ZiweiInput {
   /**
    * 农历月是否为闰月。
    *
-   * 闰月归属是紫微的流派分歧点。本实现采用通行的"折中法"：
+   * 闰月归属是紫微的流派分歧点。默认采用通行的"折中法"：
    * 闰月**初一至十五按本月**排宫，**十六至三十按下月**排宫。
    * 这与 iztro 的 fixLeap=true 逐盘核对一致（2020 闰四月廿九 → 五月，
-   * 2014 闰九月初五 → 九月）。传 false 则整个闰月都按本月。
+   * 2014 闰九月初五 → 九月）。具体用哪种口径由 `leapMonthRule` 决定。
    */
   isLeapMonth?: boolean
+  /**
+   * 闰月口径（0.14.0，仅在 isLeapMonth 为 true 时生效）：
+   * - `split`（默认，折中法）：初一至十五按本月、十六至三十按下月
+   * - `current`：整个闰月都按本月
+   * - `next`：整个闰月都按下月（闰腊月无下月，仍按十二月）
+   */
+  leapMonthRule?: ZiweiLeapMonthRule
 }
 
 /**
@@ -218,10 +228,20 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
   }
 
   // 命宫：寅宫起正月顺数到生月，再自该宫起子时逆数到生时。
-  // 闰月折中法：初一至十五按本月，十六至三十按下月（闰腊月无下月，仍按十二月）。
-  const palaceMonth = input.isLeapMonth === true
-    ? (lunarDay <= 15 ? lunarMonth : Math.min(lunarMonth + 1, 12))
-    : lunarMonth
+  // 闰月口径（0.14.0）：split 折中法（初一至十五按本月、十六至三十按下月，闰腊月无下月仍按十二月）、
+  // current 全按本月、next 全按下月。非闰月时口径不生效。
+  const leapRule: ZiweiLeapMonthRule = input.leapMonthRule ?? 'split'
+  if (leapRule !== 'split' && leapRule !== 'current' && leapRule !== 'next') {
+    throw new Error(`leapMonthRule must be split/current/next, got ${String(leapRule)}`)
+  }
+  const nextMonth = Math.min(lunarMonth + 1, 12)
+  const palaceMonth = input.isLeapMonth !== true
+    ? lunarMonth
+    : leapRule === 'current'
+      ? lunarMonth
+      : leapRule === 'next'
+        ? nextMonth
+        : (lunarDay <= 15 ? lunarMonth : nextMonth)
   const monthIndex = ring(2 + palaceMonth - 1)
   const mingIndex = ring(monthIndex - (hourOrdinal - 1))
   // 身宫：同一月位起子时顺数。
@@ -322,9 +342,15 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
     }
   })
 
+  const leapNote = leapRule === 'current'
+    ? '闰月采用「全按本月」口径：整个闰月都按本月排宫。'
+    : leapRule === 'next'
+      ? '闰月采用「全按下月」口径：整个闰月都按下月排宫（闰腊月无下月，仍按十二月）。'
+      : '闰月采用折中法：初一至十五按本月、十六至三十按下月。'
+
   const notes: string[] = [
     '排盘含十四主星、四化、左辅右弼、文昌文曲、天魁天钺、禄存、擎羊、陀罗、火星、铃星、地空、地劫、天马。',
-    '闰月采用折中法：初一至十五按本月、十六至三十按下月。年干支按农历年（正月初一换年），与八字的立春换年不同。',
+    `${leapNote}年干支按农历年（正月初一换年），与八字的立春换年不同。`,
     '星曜庙旺利陷、大限流年、格局尚未实现。',
   ]
 

@@ -32,6 +32,15 @@
  *    本模块**不处理**，只覆盖 1986–1991 这六年。
  *  · 均时差用 NOAA 简化公式，误差约 ±30 秒，对时辰判定足够。
  */
+/** 可选校正开关（0.14.0）：经度/夏令时/均时差，起卦与起课共用。 */
+export interface SolarCorrectionOptions {
+    /** 当地经度：东经为正、西经为负。不给则不校正经度。 */
+    longitude?: number;
+    /** 夏令时：'auto'（默认）按表自动往回拨 1 小时；'off' 不处理（用户已自行换算过）。 */
+    dst?: 'auto' | 'off';
+    /** 是否叠加均时差（默认 false，与主流排盘口径一致）。 */
+    equationOfTime?: boolean;
+}
 /** 校正输入。 */
 export interface SolarTimeInput {
     year: number;

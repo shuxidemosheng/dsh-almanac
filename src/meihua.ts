@@ -10,7 +10,8 @@
  * 只输出卦象结构与体用五行关系，不写断语：梅花断卦（体用生克、旺衰、外应）
  * 全凭解卦人取舍，没有唯一答案；把结构摊开、让用户自己看，比编一段"结论"更负责。
  */
-import { resolveSolar } from './lunar-core.js'
+import { castSolar } from './lunar-core.js'
+import type { SolarCorrectionOptions } from './solar-time.js'
 import { EARTH_BRANCHES, hourBranchOrdinal } from './ganzhi-utils.js'
 import {
   changedHexagram,
@@ -29,9 +30,10 @@ const MEIHUA_NOTE = '梅花易数时间起卦，按通行本"年月日时四项�
  *
  * @param date 公历日期 YYYY-MM-DD，缺省今天
  * @param hour 小时 0-23，缺省当前
+ * @param options 真太阳时/夏令时校正（0.14.0）：给了经度按校正后的时刻起卦（跨日、跨时辰会跟着变）
  */
-export function buildMeihua(date?: string, hour?: number): MeihuaResult {
-  const solar = resolveSolar(date, 'date')
+export function buildMeihua(date?: string, hour?: number, options?: SolarCorrectionOptions): MeihuaResult {
+  const { solar, clock } = castSolar(date, hour, options)
   const lunar = solar.getLunar()
 
   const yearZhi = lunar.getYearZhi() as string
@@ -41,10 +43,7 @@ export function buildMeihua(date?: string, hour?: number): MeihuaResult {
   const lunarMonth = Math.abs(lunar.getMonth() as number)
   const lunarDay = lunar.getDay() as number
 
-  const h = hour ?? new Date().getHours()
-  if (!Number.isInteger(h) || h < 0 || h > 23) {
-    throw new Error(`hour must be an integer 0-23, got ${String(hour)}`)
-  }
+  const h = clock.hour
   const hourNum = hourBranchOrdinal(h)
 
   const upperSum = yearNum + lunarMonth + lunarDay
@@ -91,6 +90,7 @@ export function buildMeihua(date?: string, hour?: number): MeihuaResult {
     yongWuXing: yong.wuXing,
     /** 体为主体，看用对体的生克 */
     relation: wuXingRelation(ti.wuXing, yong.wuXing),
+    ...(clock.adjustment === undefined ? {} : { solarTime: clock.adjustment }),
     note: MEIHUA_NOTE,
   }
 }
