@@ -48,6 +48,7 @@ import {
   CALENDAR_REPEATS, REMIND_PRESETS,
   type CalendarEvent, type CalendarEventInput, type CalendarEventPatch, type CalendarRepeat,
 } from './calendar-core.js'
+import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from './ritual-core.js'
 import type { CheckInState } from './checkin-core.js'
 import { dailyQuote } from './quotes.js'
 import { digestOf } from './render.js'
@@ -116,8 +117,8 @@ interface UiState {
   revealCollapsedDate?: string
   /** 开发者视角（0.5.0）：卡片是否展示宜忌的开发语义翻译，默认关，记在本机。 */
   developerView: boolean
-  /** 视图（0.5.0 日/月；0.16.0 加年度回顾；0.18.0 加日程管理）：日卡 / 月历网格 / 年度回顾 / 日程。 */
-  view: 'day' | 'month' | 'year' | 'events'
+  /** 视图（0.5.0 日/月；0.16.0 加年度回顾；0.18.0 加日程；0.20.0 加月度小结/年度信）：日卡 / 月历 / 年度回顾 / 日程 / 月度小结 / 年度信。 */
+  view: 'day' | 'month' | 'year' | 'events' | 'summary' | 'letter'
 }
 
 const DEF_GEOM: Geom = { x: null, y: null, w: null, h: null }
@@ -132,7 +133,12 @@ function loadState(): UiState {
         hidden: parsed.hidden === true,
         minimized: parsed.minimized === true,
         developerView: parsed.developerView === true,
-        view: parsed.view === 'month' ? 'month' : parsed.view === 'year' ? 'year' : parsed.view === 'events' ? 'events' : 'day',
+        view: parsed.view === 'month' ? 'month'
+          : parsed.view === 'year' ? 'year'
+            : parsed.view === 'events' ? 'events'
+              : parsed.view === 'summary' ? 'summary'
+                : parsed.view === 'letter' ? 'letter'
+                  : 'day',
         revealCollapsedDate: typeof parsed.revealCollapsedDate === 'string' && parsed.revealCollapsedDate !== ''
           ? parsed.revealCollapsedDate
           : undefined,
@@ -769,6 +775,34 @@ const devChipStyle: CSSProperties = {
 }
 
 /** 卡片正文（展开态）。 */
+/** 通用「复制文本」按钮（0.20.0）：成功显示「已复制 ✓」1.6s；无 clipboard 时静默。 */
+function CopyTextButton({ text, label }: { text: string; label: string }): ReactElement {
+  const [copied, setCopied] = useState(false)
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        if (navigator.clipboard === undefined) return
+        navigator.clipboard.writeText(text).then(() => {
+          setCopied(true)
+          window.setTimeout(() => setCopied(false), 1600)
+        }).catch(() => { /* 权限被拒/用户拒绝：静默，按钮文案不变 */ })
+      }}
+      style={{
+        border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))',
+        background: 'transparent',
+        color: 'var(--dsw-alias-label-primary, #e6e6e6)',
+        borderRadius: 6,
+        padding: '1px 6px',
+        fontSize: 10,
+        lineHeight: 1.4,
+        cursor: 'pointer',
+        flexShrink: 0,
+      }}
+    >{copied ? '已复制 ✓' : label}</button>
+  )
+}
+
 function AlmanacCardBody({ almanac, palette, showDev, events }: {
   almanac: AlmanacDay
   palette: Palette
@@ -778,6 +812,8 @@ function AlmanacCardBody({ almanac, palette, showDev, events }: {
 }): ReactNode {
   const countdown = jieQiCountdown(almanac)
   const coverageHint = holidayCoverageHint(almanac.date)
+  // 节气/节日问候卡（0.20.0）：普通日子为 null，不硬造仪式感
+  const greeting = greetingCardOf(almanac)
   // 复制反馈：1.6s 后自动恢复，避免按钮永久停在"已复制"。
   const [copied, setCopied] = useState(false)
   // 详细黄历折叠区（0.17.0）：默认收起，避免 372px 卡片被撑爆。
@@ -809,6 +845,21 @@ function AlmanacCardBody({ almanac, palette, showDev, events }: {
         <strong style={{ fontSize: 13 }}>{almanac.date} {almanac.weekday}</strong>
         <span style={{ color: 'var(--dsw-alias-label-secondary, #c9c5bd)' }}>{almanac.lunarText}</span>
       </div>
+      {/* 节气/节日问候卡（0.20.0）：仅节气、节日、民俗节日当天出现 */}
+      {greeting !== null && (
+        <div style={{
+          marginTop: 4, padding: '5px 8px', borderRadius: 8,
+          border: `1px dashed ${palette.revealBorder}`,
+          background: `color-mix(in srgb, ${palette.gold} 8%, transparent)`,
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11 }}>
+            <span style={{ color: palette.gold, fontWeight: 600 }}>{greeting.heading}</span>
+            <span style={{ flex: 1 }} />
+            <CopyTextButton text={greeting.shareText} label="复制问候" />
+          </div>
+          <div style={{ fontSize: 11, lineHeight: 1.65, color: palette.ink, marginTop: 1 }}>{greeting.body}</div>
+        </div>
+      )}
       <div style={{ color: 'var(--dsw-alias-label-secondary, #b5b1a9)' }}>
         {almanac.ganzhi.year}年 {almanac.ganzhi.month}月 {almanac.ganzhi.day}日 · {almanac.tianShenType}（{almanac.tianShen}，{almanac.tianShenLuck}）· 值{almanac.zhiXing}日
         {almanac.jieQi !== '' ? ` · ${almanac.jieQi}` : ''}
@@ -1188,13 +1239,17 @@ function AlmanacPanel(): ReactElement {
         <span style={titleStyle}>
           {view === 'events'
             ? '🧧 黄历 · 日程'
-            : view === 'year'
-              ? `🧧 黄历 · ${yearCursor}年 回顾`
-              : view === 'month'
-                ? `🧧 黄历 · ${monthCursor.year}年${monthCursor.month}月`
-                : snap.viewingToday
-                  ? `🧧 今日黄历 · ${snap.data.lunarText.replace(/^[^(]*\(/, '').replace(/\)/, '')}`
-                  : `🧧 黄历 · ${snap.dateText.slice(5)} 回看`}
+            : view === 'summary'
+              ? `🧧 黄历 · ${monthCursor.year}年${monthCursor.month}月 小结`
+              : view === 'letter'
+                ? `🧧 黄历 · ${yearCursor}年 年度信`
+                : view === 'year'
+                  ? `🧧 黄历 · ${yearCursor}年 回顾`
+                  : view === 'month'
+                    ? `🧧 黄历 · ${monthCursor.year}年${monthCursor.month}月`
+                    : snap.viewingToday
+                      ? `🧧 今日黄历 · ${snap.data.lunarText.replace(/^[^(]*\(/, '').replace(/\)/, '')}`
+                      : `🧧 黄历 · ${snap.dateText.slice(5)} 回看`}
         </span>
         <span style={{ flex: 1 }} />
         {/* 回看历史日期时才出现"今"按钮，平时不占位 */}
@@ -1210,7 +1265,7 @@ function AlmanacPanel(): ReactElement {
         )}
         <button
           style={iconBtnStyle}
-          title={view === 'month' ? '回到今日' : (view === 'year' || view === 'events') ? '返回月历' : '查看月历'}
+          title={view === 'month' ? '回到今日' : (view === 'year' || view === 'events' || view === 'summary' || view === 'letter') ? '返回月历' : '查看月历'}
           onClick={(event) => {
             event.stopPropagation()
             uiStore.set({ view: view === 'month' ? 'day' : 'month' }, { persist: true })
@@ -1266,45 +1321,66 @@ function AlmanacPanel(): ReactElement {
                 onBack={() => uiStore.set({ view: 'month' }, { persist: false })}
               />
             )
-            : view === 'year'
+            : view === 'summary'
               ? (
-                <YearReviewView
-                  year={yearCursor}
+                <MonthSummaryView
+                  cursor={monthCursor}
                   history={checkinState.history ?? []}
                   palette={palette}
-                  onShiftYear={(delta) => setYearCursor(prev => prev + delta)}
+                  onShiftMonth={(delta) => setMonthCursor(prev => shiftMonth(prev.year, prev.month, delta))}
                   onBack={() => uiStore.set({ view: 'month' }, { persist: false })}
                 />
               )
-              : view === 'month'
+              : view === 'letter'
                 ? (
-                  <MonthView
-                    cursor={monthCursor}
-                    onShift={(delta) => setMonthCursor(prev => shiftMonth(prev.year, prev.month, delta))}
-                    onPick={(date) => {
-                      almanacStore.select(date)
-                      // 选中即切回日视图；view 不落盘，下次打开仍默认今日
-                      uiStore.set({ view: 'day' }, { persist: false })
-                    }}
-                    onOpenYear={() => {
-                      setYearCursor(new Date().getFullYear())
-                      uiStore.set({ view: 'year' }, { persist: false })
-                    }}
-                    onOpenEvents={() => uiStore.set({ view: 'events' }, { persist: false })}
+                  <YearLetterView
+                    year={yearCursor}
+                    history={checkinState.history ?? []}
                     palette={palette}
-                    today={todayYmd()}
-                    checkinDates={checkinDates}
-                    events={calendarState.events}
+                    onBack={() => uiStore.set({ view: 'year' }, { persist: false })}
                   />
                 )
-                : (
-                  <AlmanacCardBody
-                    almanac={snap.data}
-                    palette={palette}
-                    showDev={state.developerView}
-                    events={eventsOnDate(calendarState.events, snap.data.date)}
-                  />
-                )}
+                : view === 'year'
+                  ? (
+                    <YearReviewView
+                      year={yearCursor}
+                      history={checkinState.history ?? []}
+                      palette={palette}
+                      onShiftYear={(delta) => setYearCursor(prev => prev + delta)}
+                      onOpenLetter={() => uiStore.set({ view: 'letter' }, { persist: false })}
+                      onBack={() => uiStore.set({ view: 'month' }, { persist: false })}
+                    />
+                  )
+                  : view === 'month'
+                    ? (
+                      <MonthView
+                        cursor={monthCursor}
+                        onShift={(delta) => setMonthCursor(prev => shiftMonth(prev.year, prev.month, delta))}
+                        onPick={(date) => {
+                          almanacStore.select(date)
+                          // 选中即切回日视图；view 不落盘，下次打开仍默认今日
+                          uiStore.set({ view: 'day' }, { persist: false })
+                        }}
+                        onOpenYear={() => {
+                          setYearCursor(new Date().getFullYear())
+                          uiStore.set({ view: 'year' }, { persist: false })
+                        }}
+                        onOpenSummary={() => uiStore.set({ view: 'summary' }, { persist: false })}
+                        onOpenEvents={() => uiStore.set({ view: 'events' }, { persist: false })}
+                        palette={palette}
+                        today={todayYmd()}
+                        checkinDates={checkinDates}
+                        events={calendarState.events}
+                      />
+                    )
+                    : (
+                      <AlmanacCardBody
+                        almanac={snap.data}
+                        palette={palette}
+                        showDev={state.developerView}
+                        events={eventsOnDate(calendarState.events, snap.data.date)}
+                      />
+                    )}
         </div>
       )}
       {/* 打卡区只在"今天"出现：打卡/今日运势只对当天成立，回看历史日期时藏起来，
@@ -1505,7 +1581,7 @@ const monthNavBtnStyle: CSSProperties = {
  *
  * 0.6.0 起可点选：点任意格 → 切回日视图并展示该日完整黄历（由 almanacStore.select 驱动）。
  */
-function MonthView({ cursor, onShift, onPick, onOpenYear, onOpenEvents, palette, today, checkinDates, events }: {
+function MonthView({ cursor, onShift, onPick, onOpenYear, onOpenEvents, onOpenSummary, palette, today, checkinDates, events }: {
   cursor: { year: number; month: number }
   onShift: (delta: number) => void
   /** 点选某日（YYYY-MM-DD） */
@@ -1514,6 +1590,8 @@ function MonthView({ cursor, onShift, onPick, onOpenYear, onOpenEvents, palette,
   onOpenYear: () => void
   /** 打开日程管理（0.18.0） */
   onOpenEvents: () => void
+  /** 打开本月小结（0.20.0） */
+  onOpenSummary: () => void
   palette: Palette
   today: string
   /** 已打卡日期集合（0.15.0）：格内右下角标 ✓，图例说明 */
@@ -1639,7 +1717,22 @@ function MonthView({ cursor, onShift, onPick, onOpenYear, onOpenEvents, palette,
           休 = 法定放假 · 班 = 调休上班 · 朱框 = 今天 · ✓ = 已打卡 · • = 有日程
           {monthCheckIns > 0 && <span style={{ color: palette.seal }}>（本月已打卡 {monthCheckIns} 天）</span>}
         </div>
-        <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+        <div style={{ display: 'flex', gap: 4, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          {/* 月度小结入口（0.20.0） */}
+          <button
+            onClick={onOpenSummary}
+            title="查看本月打卡小结"
+            style={{
+              border: `1px solid ${palette.revealBorder}`,
+              background: 'transparent',
+              color: palette.ink,
+              borderRadius: 6,
+              padding: '2px 7px',
+              fontSize: 10,
+              lineHeight: 1.4,
+              cursor: 'pointer',
+            }}
+          >月度小结 ›</button>
           {/* 日程入口（0.18.0） */}
           <button
             onClick={onOpenEvents}
@@ -1953,11 +2046,13 @@ function EventsView({ palette, snapshot, onBack }: {
 // —— 年度回顾（0.16.0） ——
 
 /** 年度回顾：只基于本机打卡历史做统计与节令相遇回顾，不做年度运势/预测。 */
-function YearReviewView({ year, history, palette, onShiftYear, onBack }: {
+function YearReviewView({ year, history, palette, onShiftYear, onOpenLetter, onBack }: {
   year: number
   history: readonly string[]
   palette: Palette
   onShiftYear: (delta: number) => void
+  /** 打开年度信（0.20.0） */
+  onOpenLetter: () => void
   onBack: () => void
 }): ReactElement {
   const summary = useMemo(() => yearSummary(history, year), [history, year])
@@ -2032,6 +2127,16 @@ function YearReviewView({ year, history, palette, onShiftYear, onBack }: {
           {/* 年度一句：取自当年最后一天的古语，标注出处，不做伪个性化总结 */}
           <div style={{ marginTop: 8, fontSize: 11, color: palette.ink }}>「{yearQuote.text}」—— {yearQuote.source}</div>
           <div style={{ color: secondary, fontSize: 10 }}>取自当年最后一天的古语 · 仅供记录与回味</div>
+          <div style={{ marginTop: 6 }}>
+            <button
+              onClick={onOpenLetter}
+              title="查看写给这一年的年度信"
+              style={{
+                border: `1px solid ${palette.revealBorder}`, background: 'transparent', color: palette.ink,
+                borderRadius: 6, padding: '2px 8px', fontSize: 10, lineHeight: 1.4, cursor: 'pointer',
+              }}
+            >年度信 ›</button>
+          </div>
         </>
       )}
       <div style={{ marginTop: 8 }}>
@@ -2039,6 +2144,126 @@ function YearReviewView({ year, history, palette, onShiftYear, onBack }: {
           onClick={onBack}
           style={{ border: 'none', background: 'transparent', color: secondary, fontSize: 10, cursor: 'pointer', padding: 0 }}
         >‹ 返回月历</button>
+      </div>
+    </div>
+  )
+}
+
+// —— 月度小结（0.20.0） ——
+
+/** 月度小结视图：只基于本机打卡历史做统计与节令相遇，附可复制分享文本。 */
+function MonthSummaryView({ cursor, history, palette, onShiftMonth, onBack }: {
+  cursor: { year: number; month: number }
+  history: readonly string[]
+  palette: Palette
+  onShiftMonth: (delta: number) => void
+  onBack: () => void
+}): ReactElement {
+  const summary = useMemo(() => monthSummary(history, cursor.year, cursor.month), [history, cursor.year, cursor.month])
+  const shareText = useMemo(() => monthSummaryText(summary), [summary])
+  const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
+  const md = (date: string): string => date.slice(5).replace('-', '/')
+  return (
+    <div style={{ padding: '8px 12px 12px', fontSize: 11 }}>
+      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}>
+        <button style={monthNavBtnStyle} title="上个月" onClick={() => onShiftMonth(-1)}>‹</button>
+        <span style={{ flex: 1, textAlign: 'center', fontSize: 12, fontWeight: 600 }}>{cursor.year}年{cursor.month}月 · 月度小结</span>
+        <button style={monthNavBtnStyle} title="下个月" onClick={() => onShiftMonth(1)}>›</button>
+      </div>
+      {summary.total === 0 ? (
+        <div style={{ padding: '8px 0', color: secondary, lineHeight: 1.7 }}>
+          这个月还没有打卡记录（共 {summary.daysInMonth} 天）。
+          <br />下个月随时可以开始；本机只保留最近 400 天打卡历史。
+        </div>
+      ) : (
+        <>
+          <div style={{ lineHeight: 1.8 }}>
+            <span style={{ color: palette.gold }}>本月打卡 {summary.total} 天 / {summary.daysInMonth} 天（{summary.rate}%）</span>
+          </div>
+          {summary.longestRun !== null && summary.longestRun.days > 1 && (
+            <div style={{ color: secondary, fontSize: 10 }}>
+              最长连续 {summary.longestRun.days} 天（{md(summary.longestRun.start)}–{md(summary.longestRun.end)}）
+            </div>
+          )}
+          <div style={{ color: secondary, fontSize: 10 }}>
+            最早 {summary.first} · 最近 {summary.last} · 记录在本机
+          </div>
+          {(summary.jieQi.length > 0 || summary.festivals.length > 0) && (
+            <div style={{ marginTop: 6, lineHeight: 1.7 }}>
+              <div style={{ color: palette.gold, fontSize: 11 }}>与节令相遇</div>
+              {summary.jieQi.length > 0 && (
+                <div style={{ color: secondary, fontSize: 10 }}>
+                  节气打卡 {summary.jieQi.length} 天：
+                  <span style={{ color: 'var(--dsw-alias-label-primary, #e6e6e6)' }}>{summary.jieQi.map(item => `${item.name} ${md(item.date)}`).join('、')}</span>
+                </div>
+              )}
+              {summary.festivals.length > 0 && (
+                <div style={{ color: secondary, fontSize: 10 }}>
+                  节日打卡 {summary.festivals.length} 天：
+                  <span style={{ color: 'var(--dsw-alias-label-primary, #e6e6e6)' }}>{summary.festivals.map(item => `${item.name} ${md(item.date)}`).join('、')}</span>
+                </div>
+              )}
+            </div>
+          )}
+          <div style={{ marginTop: 6, color: palette.ink }}>
+            {summary.total >= 20
+              ? '这个月几乎天天都翻开了黄历，节奏很稳。'
+              : summary.total >= 10
+                ? '这个月你常来看看，挺好。'
+                : `这个月你留下了 ${summary.total} 个日子，都算数。`}
+          </div>
+          <div style={{ marginTop: 4, fontSize: 11, color: palette.ink }}>「{summary.quote.text}」—— {summary.quote.source}</div>
+          <div style={{ color: secondary, fontSize: 10 }}>取自本月最后一天（或最近打卡日）的古语 · 仅供记录与回味</div>
+        </>
+      )}
+      <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
+        <CopyTextButton text={shareText} label="复制小结" />
+      </div>
+      <div style={{ marginTop: 8 }}>
+        <button
+          onClick={onBack}
+          style={{ border: 'none', background: 'transparent', color: secondary, fontSize: 10, cursor: 'pointer', padding: 0 }}
+        >‹ 返回月历</button>
+      </div>
+    </div>
+  )
+}
+
+// —— 年度信（0.20.0） ——
+
+/** 年度信视图：基于本机打卡历史与当年最后一天古语确定性生成，可复制分享。 */
+function YearLetterView({ year, history, palette, onBack }: {
+  year: number
+  history: readonly string[]
+  palette: Palette
+  onBack: () => void
+}): ReactElement {
+  const letter = useMemo(() => yearLetter(history, year), [history, year])
+  const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
+  return (
+    <div style={{ padding: '8px 12px 12px', fontSize: 11 }}>
+      <div style={{ textAlign: 'center', fontSize: 12, fontWeight: 600, marginBottom: 6 }}>{year}年 · 年度信</div>
+      <div style={{
+        padding: '10px 12px', borderRadius: 8, lineHeight: 1.9, fontSize: 11,
+        border: `1px dashed ${palette.revealBorder}`,
+        background: `color-mix(in srgb, ${palette.gold} 6%, transparent)`,
+        color: palette.ink,
+      }}>
+        <div style={{ fontWeight: 600, marginBottom: 2 }}>{letter.salutation}</div>
+        {letter.paragraphs.map((paragraph, index) => (
+          <div key={index} style={{ textIndent: '2em' }}>{paragraph}</div>
+        ))}
+        <div style={{ marginTop: 6 }}>「{letter.quote.text}」—— {letter.quote.source}</div>
+        <div style={{ marginTop: 2, textAlign: 'right', color: secondary, fontSize: 10 }}>—— 来自 dsh-almanac 黄历 · 记录在本机</div>
+      </div>
+      <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
+        <CopyTextButton text={letter.text} label="复制年度信" />
+      </div>
+      <div style={{ marginTop: 8 }}>
+        <button
+          onClick={onBack}
+          style={{ border: 'none', background: 'transparent', color: secondary, fontSize: 10, cursor: 'pointer', padding: 0 }}
+        >‹ 返回年度回顾</button>
       </div>
     </div>
   )
@@ -2849,7 +3074,7 @@ function MeihuaPanel(): ReactElement {
 // ============ 观音灵签 ============
 
 /** 签文纸面：朱红标题、逐句签诗、分项断语。 */
-function LingqianBoard({ sign }: { sign: FortuneSign }): ReactElement {
+function LingqianBoard({ sign, question }: { sign: FortuneSign; question?: string }): ReactElement {
   return (
     <div style={{
       position: 'relative',
@@ -2898,6 +3123,12 @@ function LingqianBoard({ sign }: { sign: FortuneSign }): ReactElement {
           ))}
         </div>
       )}
+
+      {/* 分享文案（0.20.0）：签号/签题/签诗/象辞/浅释/所问 + 娱乐免责声明 */}
+      <div style={{ marginTop: 14, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <CopyTextButton text={lingqianShareText(sign, question)} label="复制分享文案" />
+        <span style={{ fontSize: 10, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>含签号、签诗、浅释与娱乐提示</span>
+      </div>
 
       {/* 朱红小印：落款的位置，纯装饰 */}
       <div
@@ -3018,7 +3249,7 @@ function LingqianPanel(): ReactElement {
               </div>
             </div>
           )
-          : <LingqianBoard sign={sign} />}
+          : <LingqianBoard sign={sign} question={question} />}
       </div>
     </div>
   )

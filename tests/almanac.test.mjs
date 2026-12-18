@@ -36,6 +36,7 @@ import { holidayOf, announcedYears } from '../lib/festival-data.js'
 import { buildMonthGrid, shiftMonth } from '../lib/calendar-month.js'
 import { applyEventPatch, describeCalendarEvent, eventsOnDate, eventOccursOn, lunarMonthDayOf, nextOccurrence, normalizeEventInput, repeatLabel, ymdOfLocalDate } from '../lib/calendar-core.js'
 import { createCalendarRpcHandler, loadCalendarEvents } from '../lib/calendar-store.js'
+import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from '../lib/ritual-core.js'
 
 // —— 今日黄历 ——
 
@@ -1732,4 +1733,103 @@ test('calendar_event 工具（0.19.0）：add/list/update/remove 与卡片共用
     else process.env.DSH_HOME = prevHome
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+// —— 0.20.0：仪式感内容（问候卡 / 月度小结 / 年度信 / 灵签分享） ——
+
+test('问候卡（0.20.0）：节气 / 节日 / 民俗节日三种来源，普通日子不硬造', () => {
+  const dongzhi = greetingCardOf(buildAlmanac('2026-12-22'))
+  assert.ok(dongzhi !== null)
+  assert.equal(dongzhi.kind, 'jieqi')
+  assert.equal(dongzhi.heading, '节气问候 · 冬至')
+  assert.ok(dongzhi.body.includes('饺子'))
+  assert.ok(dongzhi.shareText.includes('2026-12-22'))
+  assert.ok(dongzhi.shareText.includes('dsh-almanac'))
+
+  const chunjie = greetingCardOf(buildAlmanac('2026-02-17'))
+  assert.ok(chunjie !== null)
+  assert.equal(chunjie.kind, 'festival')
+  assert.equal(chunjie.heading, '节日问候 · 春节')
+  assert.ok(chunjie.body.includes('新春'))
+
+  const renri = greetingCardOf(buildAlmanac('2026-02-23'))
+  assert.ok(renri !== null)
+  assert.equal(renri.kind, 'folk')
+  assert.equal(renri.heading, '民俗小记 · 人日')
+  assert.ok(renri.body.includes('七宝羹'))
+
+  // 普通日子没有问候卡
+  assert.equal(greetingCardOf(buildAlmanac('2026-12-18')), null)
+})
+
+test('月度小结（0.20.0）：打卡天数/出勤率/最长连续/节令相遇/可复制文本', () => {
+  const history = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-07', '2026-12-22', '2026-12-31', '2026-11-30', '2026-12-01', 'bad-date']
+  const summary = monthSummary(history, 2026, 12)
+  assert.equal(summary.total, 6)
+  assert.equal(summary.daysInMonth, 31)
+  assert.equal(summary.rate, 19)
+  assert.equal(summary.longestRun.days, 3)
+  assert.equal(summary.longestRun.start, '2026-12-01')
+  assert.equal(summary.longestRun.end, '2026-12-03')
+  assert.equal(summary.first, '2026-12-01')
+  assert.equal(summary.last, '2026-12-31')
+  assert.deepEqual(summary.jieQi.map(item => item.name), ['大雪', '冬至'])
+  assert.ok(summary.quote.text.length > 0 && summary.quote.source.length > 0)
+  const text = monthSummaryText(summary)
+  assert.ok(text.includes('2026 年 12 月 · 月度小结'))
+  assert.ok(text.includes('本月打卡 6 天 / 31 天（19%）'))
+  assert.ok(text.includes('最长连续 3 天'))
+  assert.ok(text.includes('大雪 12/07'))
+  assert.ok(text.includes('冬至 12/22'))
+  assert.ok(text.includes(summary.quote.source))
+
+  // 空月份：不报错、给温和提示
+  const empty = monthSummary([], 2026, 2)
+  assert.equal(empty.total, 0)
+  assert.equal(empty.rate, 0)
+  assert.equal(empty.longestRun, null)
+  assert.ok(monthSummaryText(empty).includes('还没有打卡记录'))
+})
+
+test('年度信（0.20.0）：基于打卡历史与古语确定性生成，空年份也有短信', () => {
+  const history = ['2026-01-05', '2026-01-06', '2026-01-07', '2026-03-20', '2026-12-22']
+  const letter = yearLetter(history, 2026)
+  assert.equal(letter.salutation, '2026 年的你：')
+  const body = letter.paragraphs.join('\n')
+  assert.ok(body.includes('2026 年，你在黄历里留下了 5 天的足迹'))
+  assert.ok(body.includes('最长的一次，你连续 3 天翻开它（01/05–01/07）'))
+  assert.ok(body.includes('你来得最多的是 1 月，一共 3 天'))
+  assert.ok(body.includes('冬至'))
+  assert.ok(body.includes('第一次是 2026-01-05，最近一次是 2026-12-22'))
+  assert.ok(letter.quote.text.length > 0)
+  assert.ok(letter.text.includes(letter.salutation))
+  assert.ok(letter.text.includes(`「${letter.quote.text}」—— ${letter.quote.source}`))
+  // 确定性：同输入同输出
+  assert.deepEqual(yearLetter(history, 2026), letter)
+
+  const empty = yearLetter([], 2026)
+  assert.equal(empty.paragraphs.length, 3)
+  assert.ok(empty.paragraphs.join('').includes('还没有在黄历里留下打卡'))
+  assert.ok(empty.text.includes('没关系'))
+})
+
+test('灵签分享文案（0.20.0）：签号/等级/签题/签诗/象辞/浅释/所问与娱乐免责', () => {
+  const sign = {
+    number: 7, title: '宋太祖黄袍加身', level: '上上',
+    poem: ['云开月出正分明', '不须进退问前程'], gloss: '云开见月，前路渐明。', xiang: '云开月出之象。',
+    items: [{ key: '家宅', value: '安' }],
+  }
+  const text = lingqianShareText(sign, ' 这次面试 ')
+  assert.ok(text.includes('【观音灵签 · 第 7 签】 上上'))
+  assert.ok(text.includes('签题：宋太祖黄袍加身'))
+  assert.ok(text.includes('　云开月出正分明'))
+  assert.ok(text.includes('象曰：云开月出之象。'))
+  assert.ok(text.includes('浅释：云开见月，前路渐明。'))
+  assert.ok(text.includes('所问：这次面试'))
+  assert.ok(text.includes('仅供娱乐，不构成决策依据'))
+  // 无等级 / 无所问时不出现多余行
+  const bare = lingqianShareText({ number: 1, title: '签题', level: '', poem: ['一句'], gloss: '', xiang: '', items: [] })
+  assert.ok(bare.includes('【观音灵签 · 第 1 签】\n'))
+  assert.ok(!bare.includes('所问：'))
+  assert.ok(!bare.includes('浅释：'))
 })
