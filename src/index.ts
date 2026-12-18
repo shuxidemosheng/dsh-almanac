@@ -26,6 +26,7 @@ import { buildLiuyao } from './liuyao.js'
 import { castClockOf, dayGanOf } from './lunar-core.js'
 import type { SolarCorrectionOptions } from './solar-time.js'
 import { fortuneDraw } from './fortune.js'
+import { dailyQuote } from './quotes.js'
 import { renderAlmanac, renderBazi, renderFortune, renderPick, renderRange, renderXiaoLiuRen, renderGua } from './render.js'
 import { registerCommands } from './commands.js'
 import type { AlmanacConfig } from './types.js'
@@ -426,12 +427,23 @@ function buildTodayTool(toolName: string, developerView: boolean) {
             },
           },
           disclaimer: { type: 'string', required: true },
+          // 0.15.0 可选字段：今日一句古语（与卡片同日同句），供对话引用原文与出处。
+          quote: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              text: { type: 'string', required: true },
+              source: { type: 'string', required: true },
+            },
+          },
         },
       },
       render: (_args, value) => [{ type: 'text', text: renderAlmanac(value) }],
     },
     execute(args) {
-      return Promise.resolve(buildAlmanac(args.date, args.hour, args.event, { developerView }))
+      const day = buildAlmanac(args.date, args.hour, args.event, { developerView })
+      // 0.15.0：把当日古语随黄历一起给模型（AI 对话分工：插件给料，模型接话）。
+      return Promise.resolve({ ...day, quote: dailyQuote(day.date) })
     },
     presentCall: () => ({ card: 'generic', title: CARD_TITLES.today, kind: 'other' }),
   })
@@ -1115,6 +1127,15 @@ function buildFortuneTool(toolName: string) {
             },
           },
           question: { type: 'string' },
+          // 0.15.0 可选字段：daily 分支附今日一句古语（与 almanac_today / 卡片同日同句）。
+          quote: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              text: { type: 'string', required: true },
+              source: { type: 'string', required: true },
+            },
+          },
           disclaimer: { type: 'string', required: true },
         },
       },

@@ -42,7 +42,7 @@ import { pickSign, type SignRecord } from './fortune-core.js'
 import signData from '../data/guanyin-100.json' with { type: 'json' }
 import { buildMonthGrid, shiftMonth } from './calendar-month.js'
 import { dailyFortune } from './fortune-daily.js'
-import { applyCheckIn, effectiveStreak, loadCheckIn, milestoneFor } from './checkin-core.js'
+import { applyCheckIn, checkInsInMonth, effectiveStreak, loadCheckIn, milestoneFor, totalCheckIns } from './checkin-core.js'
 import type { CheckInState } from './checkin-core.js'
 import { dailyQuote } from './quotes.js'
 import { digestOf } from './render.js'
@@ -627,6 +627,9 @@ function clampPos(x: number, y: number, w: number, h: number): { x: number; y: n
 function AlmanacPanel(): ReactElement {
   const state = useSyncExternalStore(uiStore.subscribe, uiStore.getSnapshot)
   const snap = useSyncExternalStore(almanacStore.subscribe, almanacStore.getSnapshot)
+  // 打卡历史（0.15.0）：月视图标已打卡日、月历头显示本月打卡天数。
+  const checkinState = useSyncExternalStore(checkinStore.subscribe, checkinStore.getSnapshot)
+  const checkinDates = useMemo(() => new Set(checkinState.history ?? []), [checkinState.history])
   const panelRef = useRef<HTMLDivElement | null>(null)
   // 窗口尺寸变化时锚定位置会变，强制重算一次
   const [, resizeTick] = useState(0)
@@ -871,6 +874,7 @@ function AlmanacPanel(): ReactElement {
                 }}
                 palette={palette}
                 today={todayYmd()}
+                checkinDates={checkinDates}
               />
             )
             : <AlmanacCardBody almanac={snap.data} palette={palette} showDev={state.developerView} />}
@@ -948,6 +952,18 @@ function CheckInSection({ almanac, palette }: { almanac: AlmanacDay; palette: Pa
   const countdown = jieQiCountdown(almanac)
   // 设了生肖时 advice[0] 是冲煞/无冲提示行（fortune-daily 保证生成）。
   const clashLine = fortune !== null && state.zodiac !== undefined ? (fortune.advice[0] ?? '') : ''
+  // 打卡记录小结（0.15.0）：本月 / 累计天数，来自本地 history（旧状态回退兼容）。
+  const history = state.history ?? []
+  const dateParts = dateStr.split('-')
+  const monthCount = checkInsInMonth(history, Number(dateParts[0]), Number(dateParts[1]))
+  const totalCount = totalCheckIns(state)
+  // 节气 / 节日小提示（0.15.0）：当天恰逢节气或传统节日时在翻开面点一句，纯展示不解读。
+  const occasionParts: string[] = []
+  if (almanac.jieQi !== '') occasionParts.push(`节气 · ${almanac.jieQi}`)
+  const festivalNames = [...almanac.festivals, ...almanac.otherFestivals]
+  if (festivalNames.length > 0) occasionParts.push(festivalNames.join('、'))
+  else if ((almanac.folkFestivals ?? []).length > 0) occasionParts.push((almanac.folkFestivals ?? []).map(item => item.name).join('、'))
+  const occasion = occasionParts.join(' · ')
 
   const handleButtonClick = (): void => {
     if (!checked) {
@@ -967,8 +983,10 @@ function CheckInSection({ almanac, palette }: { almanac: AlmanacDay; palette: Pa
           onClick={handleButtonClick}
         >{checked ? (panelOpen ? '今日已打卡 ✓ ▾' : '今日已打卡 ✓ ▸') : '打 卡'}</button>
         <span style={{ flex: 1 }} />
-        {effectiveStreak(state, todayYmd()) > 0 && (
-          <span style={revealSecondaryStyle}>已连续 {effectiveStreak(state, todayYmd())} 天</span>
+        {totalCount > 0 && (
+          <span style={revealSecondaryStyle}>
+            {effectiveStreak(state, todayYmd()) > 0 ? `已连续 ${effectiveStreak(state, todayYmd())} 天 · ` : ''}累计 {totalCount} 天
+          </span>
         )}
       </div>
       {panelOpen && fortune !== null && (
@@ -994,6 +1012,9 @@ function CheckInSection({ almanac, palette }: { almanac: AlmanacDay; palette: Pa
               <span style={countdown.imminent ? { color: palette.gold } : undefined}> · {countdown.text}</span>
             )}
           </div>
+          {occasion !== '' && (
+            <div style={{ marginTop: 6, fontSize: 11, color: palette.gold }}>{occasion}</div>
+          )}
           {milestone !== undefined && (
             <div style={{ marginTop: 6, fontSize: 12, color: palette.gold }}>
               {milestone.label} ·「{milestone.quote}」（{milestone.source}）
@@ -1001,7 +1022,7 @@ function CheckInSection({ almanac, palette }: { almanac: AlmanacDay; palette: Pa
           )}
           <div style={{ marginTop: 6, fontSize: 11, color: palette.ink }}>「{quote.text}」—— {quote.source}</div>
           <div style={{ marginTop: 6, ...revealSecondaryStyle }}>
-            已连续打卡 {state.streak} 天（最长 {state.bestStreak} 天）· 记录在本机
+            已连续打卡 {state.streak} 天（最长 {state.bestStreak} 天）· 本月 {monthCount} 天 · 累计 {totalCount} 天 · 记录在本机
           </div>
           {state.zodiac !== undefined && !editingZodiac && (
             <div style={{ marginTop: 4 }}>
@@ -1053,19 +1074,29 @@ const monthNavBtnStyle: CSSProperties = {
  *
  * 0.6.0 起可点选：点任意格 → 切回日视图并展示该日完整黄历（由 almanacStore.select 驱动）。
  */
-function MonthView({ cursor, onShift, onPick, palette, today }: {
+function MonthView({ cursor, onShift, onPick, palette, today, checkinDates }: {
   cursor: { year: number; month: number }
   onShift: (delta: number) => void
   /** 点选某日（YYYY-MM-DD） */
   onPick: (date: string) => void
   palette: Palette
   today: string
+  /** 已打卡日期集合（0.15.0）：格内右下角标 ✓，图例说明 */
+  checkinDates: ReadonlySet<string>
 }): ReactElement {
   // 每次月份/今天变化才重算 42 格；否则拖动卡片时不必反复算农历。
   const grid = useMemo(
     () => buildMonthGrid(cursor.year, cursor.month, today),
     [cursor.year, cursor.month, today],
   )
+  const monthCheckIns = useMemo(() => {
+    const prefix = `${String(cursor.year).padStart(4, '0')}-${String(cursor.month).padStart(2, '0')}-`
+    let count = 0
+    for (const day of checkinDates) {
+      if (day.startsWith(prefix)) count++
+    }
+    return count
+  }, [checkinDates, cursor.year, cursor.month])
   const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
   // 翻到未收录年份时明确标注，避免用户误以为该年没有法定假日
   const covered = HOLIDAY_YEARS.includes(cursor.year)
@@ -1122,11 +1153,26 @@ function MonthView({ cursor, onShift, onPick, palette, today }: {
                 color: cell.holiday.status === '休' ? palette.seal : secondary,
               }}>{cell.holiday.status}</span>
             )}
+            {/* 打卡标记（0.15.0）：只在有打卡历史时出现，朱印色小勾 */}
+            {checkinDates.has(cell.date) && (
+              <span
+                aria-label="已打卡"
+                style={{
+                  position: 'absolute',
+                  bottom: 0,
+                  right: 3,
+                  fontSize: 8,
+                  lineHeight: 1,
+                  color: palette.seal,
+                }}
+              >✓</span>
+            )}
           </div>
         ))}
       </div>
       <div style={{ marginTop: 6, color: secondary, fontSize: 10 }}>
-        休 = 法定放假 · 班 = 调休上班 · 朱框 = 今天
+        休 = 法定放假 · 班 = 调休上班 · 朱框 = 今天 · ✓ = 已打卡
+        {monthCheckIns > 0 && <span style={{ color: palette.seal }}>（本月已打卡 {monthCheckIns} 天）</span>}
       </div>
     </div>
   )

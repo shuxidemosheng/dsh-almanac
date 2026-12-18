@@ -26,7 +26,7 @@ import { TRIGRAMS, makeHexagram } from '../lib/gua.js'
 import { buildZiwei } from '../lib/ziwei.js'
 import { fortuneDraw } from '../lib/fortune.js'
 import { dailyFortune } from '../lib/fortune-daily.js'
-import { applyCheckIn, effectiveStreak, loadCheckIn, milestoneFor } from '../lib/checkin-core.js'
+import { applyCheckIn, checkInsInMonth, effectiveStreak, loadCheckIn, milestoneFor, totalCheckIns } from '../lib/checkin-core.js'
 import { dailyQuote, QUOTE_COUNT, QUOTE_LIST } from '../lib/quotes.js'
 import { parseBaziArgs, parseLiurenArgs, parsePickArgs } from '../lib/commands.js'
 import { renderAlmanac, renderBazi, renderMeihua, renderPick, renderXiaoLiuRen, digestOf } from '../lib/render.js'
@@ -416,13 +416,57 @@ test('checkin effectiveStreak：昨天打过仍算连续中，更早则归零', 
 })
 
 test('checkin loadCheckIn：损坏数据回默认，合法字段恢复', () => {
-  assert.deepEqual(loadCheckIn(null), { lastCheckIn: null, streak: 0, bestStreak: 0 })
-  assert.deepEqual(loadCheckIn('not json{'), { lastCheckIn: null, streak: 0, bestStreak: 0 })
-  assert.deepEqual(loadCheckIn('{"streak":"x"}'), { lastCheckIn: null, streak: 0, bestStreak: 0 })
+  assert.deepEqual(loadCheckIn(null), { lastCheckIn: null, streak: 0, bestStreak: 0, history: [] })
+  assert.deepEqual(loadCheckIn('not json{'), { lastCheckIn: null, streak: 0, bestStreak: 0, history: [] })
+  assert.deepEqual(loadCheckIn('{"streak":"x"}'), { lastCheckIn: null, streak: 0, bestStreak: 0, history: [] })
   const s = loadCheckIn(JSON.stringify({ lastCheckIn: '2026-11-29', streak: 2.7, bestStreak: 9, zodiac: '马' }))
   assert.equal(s.streak, 2)
   assert.equal(s.bestStreak, 9)
   assert.equal(s.zodiac, '马')
+  // 旧存档没有 history：用 lastCheckIn 回填一条，月历才能标出最后一次打卡
+  assert.deepEqual(s.history, ['2026-11-29'])
+})
+
+test('checkin history：追加去重升序、截断 400 条、非法项丢弃', () => {
+  let s = applyCheckIn(loadCheckIn(null), '2026-11-27')
+  s = applyCheckIn(s, '2026-11-28')
+  s = applyCheckIn(s, '2026-11-29')
+  assert.deepEqual(s.history, ['2026-11-27', '2026-11-28', '2026-11-29'])
+  // 同日幂等：同一引用，不重复追加
+  assert.equal(applyCheckIn(s, '2026-11-29'), s)
+  // 旧状态（无 history）继续打卡：lastCheckIn 作为历史起点保留
+  const legacy = applyCheckIn({ lastCheckIn: '2026-11-29', streak: 3, bestStreak: 3, zodiac: '马' }, '2026-12-01')
+  assert.deepEqual(legacy.history, ['2026-11-29', '2026-12-01'])
+  assert.equal(legacy.streak, 1)
+  // 脏数据过滤 + 去重 + 升序
+  const dirty = loadCheckIn(JSON.stringify({
+    lastCheckIn: '2026-12-02',
+    history: ['2026-12-02', 'bad', '2026-12-01', '2026-12-02', '2026-13-40'],
+  }))
+  assert.deepEqual(dirty.history, ['2026-12-01', '2026-12-02'])
+  // 超过 400 条只保留最近 400 天
+  const many = []
+  for (let i = 0; i < 450; i++) {
+    const d = new Date(Date.UTC(2026, 0, 1 + i))
+    many.push(d.toISOString().slice(0, 10))
+  }
+  const capped = loadCheckIn(JSON.stringify({ lastCheckIn: many[many.length - 1], history: many }))
+  assert.equal(capped.history.length, 400)
+  assert.equal(capped.history[0], many[many.length - 400])
+  assert.equal(capped.history[capped.history.length - 1], many[many.length - 1])
+})
+
+test('checkin 月度统计与累计：checkInsInMonth / totalCheckIns', () => {
+  const history = ['2026-11-29', '2026-11-30', '2026-12-01', '2026-12-18']
+  assert.equal(checkInsInMonth(history, 2026, 11), 2)
+  assert.equal(checkInsInMonth(history, 2026, 12), 2)
+  assert.equal(checkInsInMonth(history, 2026, 1), 0)
+  assert.equal(checkInsInMonth(history, 2027, 12), 0)
+  const state = loadCheckIn(JSON.stringify({ lastCheckIn: '2026-12-18', streak: 2, bestStreak: 4, history }))
+  assert.equal(totalCheckIns(state), 4)
+  // 兼容无 history 的旧状态对象（运行中热更新残留）
+  assert.equal(totalCheckIns({ lastCheckIn: '2026-12-18', streak: 1, bestStreak: 1 }), 1)
+  assert.equal(totalCheckIns({ lastCheckIn: null, streak: 0, bestStreak: 0 }), 0)
 })
 
 test('checkin 里程碑：7/30/100 有真实引文彩蛋，其余天数无', () => {
@@ -451,6 +495,34 @@ test('dailyQuote：同日同句、池内取值、200 条且不重复', () => {
   for (const day of ['2026-01-01', '2026-06-15', '2027-03-08']) {
     assert.ok(dailyQuote(day).text.length > 0)
   }
+})
+
+test('今日一句 quote：almanac_today 与 fortune_draw(daily) 附带同日同句，draw 不带', async () => {
+  const mod = await import('../lib/index.js')
+  const tools = new Map()
+  const logger = { info() {}, warn() {}, error() {}, debug() {} }
+  mod.apply({
+    tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
+    logger,
+    get: () => undefined,
+  }, undefined)
+  const expected = dailyQuote('2026-12-18')
+
+  const today = tools.get('almanac_today')
+  const day = await today.execute({ date: '2026-12-18' })
+  assert.deepEqual(day.quote, expected)
+  assert.ok(today.output.render({}, day)[0].text.includes(`今日一句：「${expected.text}」`))
+  // 旧回放数据没有 quote 字段时渲染不抛错、不出现空行标题
+  const legacyDay = { ...day }
+  delete legacyDay.quote
+  assert.ok(!today.output.render({}, legacyDay)[0].text.includes('今日一句'))
+
+  const fortune = tools.get('fortune_draw')
+  const daily = await fortune.execute({ mode: 'daily', date: '2026-12-18', zodiac: '马' })
+  assert.deepEqual(daily.quote, expected)
+  assert.ok(fortune.output.render({}, daily)[0].text.includes(`今日一句：「${expected.text}」`))
+  const draw = await fortune.execute({ mode: 'draw', seed: 1 })
+  assert.equal(draw.quote, undefined)
 })
 
 test('fortune-daily 直连与 fortuneDraw daily 等价（重构不换行为），冲煞压 2 分', () => {

@@ -132,6 +132,12 @@ export function renderAlmanac(value: AlmanacDay): string {
       lines.push(`忌：${Array.isArray(detail.ji) ? detail.ji.join('、') : ''}`)
     }
   }
+  // 今日一句（0.15.0，可选字段）：防御式判断，旧回放数据无该字段不渲染。
+  if (value.quote !== undefined && typeof value.quote === 'object' && value.quote !== null
+    && typeof value.quote.text === 'string' && value.quote.text !== '') {
+    lines.push('')
+    lines.push(`今日一句：「${value.quote.text}」—— ${typeof value.quote.source === 'string' ? value.quote.source : ''}`)
+  }
   lines.push('')
   lines.push(disclaimerLine(value.disclaimer))
   return lines.join('\n')
@@ -425,6 +431,12 @@ export function renderFortune(value: FortuneResult): string {
     lines.push(value.summary)
     lines.push('')
     for (const advice of value.advice) lines.push(`- ${advice}`)
+    // 今日一句（0.15.0，可选字段）：旧回放数据无该字段不渲染。
+    if (value.quote !== undefined && typeof value.quote === 'object' && value.quote !== null
+      && typeof value.quote.text === 'string' && value.quote.text !== '') {
+      lines.push('')
+      lines.push(`今日一句：「${value.quote.text}」—— ${typeof value.quote.source === 'string' ? value.quote.source : ''}`)
+    }
     lines.push('')
     lines.push(disclaimerLine(value.disclaimer))
     return lines.join('\n')

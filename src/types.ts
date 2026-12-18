@@ -4,6 +4,7 @@
  * 纪律：输出接口必须与 index.ts 里 output.schema 一一对应（宿主对工具返回值做
  * 强制校验，多余/缺失字段直接 INVALID_TOOL_OUTPUT），改一边务必同步另一边。
  */
+import type { DailyQuote } from './quotes.js'
 
 // —— 插件配置（patch 行 config）——
 export interface AlmanacConfig {
@@ -176,6 +177,8 @@ export interface AlmanacDay {
   hourDetail?: HourDetail
   /** event 参数给出时的单事项判定 */
   eventVerdict?: EventVerdict
+  /** 今日一句古语（0.15.0）：仅 almanac_today 工具附加，供对话引用原文与出处 */
+  quote?: DailyQuote
   /** 免责声明 */
   disclaimer: string
 }
@@ -691,6 +694,8 @@ export type FortuneResult =
       advice: string[]
       basis: DailyBasis
       seed: number
+      /** 今日一句古语（0.15.0）：与卡片同日同句，供对话引用原文与出处 */
+      quote?: DailyQuote
       disclaimer: string
     }
   | {

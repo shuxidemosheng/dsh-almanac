@@ -10,6 +10,7 @@
  */
 import type { DailyBasis, DailyFortuneResult } from './types.js'
 import { DISCLAIMER, buildAlmanac, zodiacLabel } from './lunar-core.js'
+import { dailyQuote } from './quotes.js'
 
 /** FNV-1a 32 位字符串散列——把 (日期|生肖|问题) 压成种子。 */
 export function hashSeed(text: string): number {
@@ -106,6 +107,8 @@ export function dailyFortune(date: string | undefined, zodiac: string | undefine
     advice,
     basis,
     seed,
+    // 0.15.0：与打卡面同一句古语，供对话里引用原文与出处（不杜撰）。
+    quote: dailyQuote(dateStr),
     disclaimer: DISCLAIMER,
   }
 }
