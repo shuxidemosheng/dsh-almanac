@@ -38,6 +38,7 @@ import { applyEventPatch, describeCalendarEvent, eventsOnDate, eventOccursOn, lu
 import { createCalendarRpcHandler, loadCalendarEvents } from '../lib/calendar-store.js'
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from '../lib/ritual-core.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide } from '../lib/reading-guide.js'
+import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt } from '../lib/ask-prompt.js'
 
 // —— 今日黄历 ——
 
@@ -1911,4 +1912,66 @@ test('紫微「怎么读」（0.24.0）：十二宫/命身宫/四化落星/主�
   // 无四化时不报错
   const noHua = ziweiGuide({ ...chart, palaces: [{ name: '命宫', branch: '子', ganZhi: '丙子', stars: [{ name: '紫微', type: '主星' }] }] })
   assert.ok(noHua.map(s => s.text).join('\n').includes('未检出四化'))
+})
+
+// —— 0.25.0：占卜结果发给模型的提问文本 ——
+
+test('发给模型解读：六爻 prompt 含盘面事实与不判吉凶要求', () => {
+  const result = buildLiuyao([9, 7, 8, 6, 7, 8])
+  const text = liuyaoAskPrompt(result)
+  assert.ok(text.includes('六爻'))
+  assert.ok(text.includes(result.original.name))
+  assert.ok(text.includes(result.changed.name))
+  assert.ok(text.includes(`第 ${result.movingLines.join('、')} 爻`))
+  assert.ok(text.includes(`世在第 ${result.shi} 爻`))
+  assert.ok(text.includes('六神'))
+  assert.ok(text.includes('不要断言吉凶'))
+  // 静卦口径
+  const still = buildLiuyao([7, 7, 8, 8, 7, 8])
+  assert.ok(liuyaoAskPrompt(still).includes('六爻皆静'))
+})
+
+test('发给模型解读：梅花 / 小六壬 / 紫微 / 灵签 prompt 均含关键盘面与边界要求', () => {
+  const meihua = buildMeihua('2026-12-18', 14)
+  const m = meihuaAskPrompt(meihua)
+  assert.ok(m.includes('梅花易数'))
+  assert.ok(m.includes(meihua.original.name))
+  assert.ok(m.includes(meihua.mutual.name))
+  assert.ok(m.includes(meihua.changed.name))
+  assert.ok(m.includes(`体卦 ${meihua.ti}`))
+  assert.ok(m.includes(meihua.relation))
+  assert.ok(m.includes('不要断言吉凶'))
+
+  const xlr = buildXiaoLiuRen('2026-11-30', 12)
+  const x = xiaoliurenAskPrompt(xlr)
+  assert.ok(x.includes('小六壬'))
+  assert.ok(x.includes(xlr.result.name))
+  assert.ok(x.includes('推演轨迹'))
+  assert.ok(x.includes('不要断言吉凶'))
+
+  const chart = {
+    wuXingJu: '水二局', ju: 2, mingGong: '子', shenGong: '午', mingGanZhi: '丙子',
+    mingZhu: '贪狼', shenZhu: '火星', notes: [], disclaimer: '',
+    palaces: [
+      { name: '命宫', branch: '子', ganZhi: '丙子', stars: [{ name: '紫微', type: '主星', hua: '权' }] },
+      { name: '财帛', branch: '申', ganZhi: '甲申', stars: [] },
+    ],
+  }
+  const z = ziweiAskPrompt(chart)
+  assert.ok(z.includes('紫微斗数'))
+  assert.ok(z.includes('命宫：子（丙子）'))
+  assert.ok(z.includes('紫微化权'))
+  assert.ok(z.includes('（空宫）'))
+  assert.ok(z.includes('不含庙旺利陷'))
+  assert.ok(z.includes('不要断言吉凶'))
+
+  const sign = { number: 7, title: '宋太祖黄袍加身', level: '上上', poem: ['云开月出正分明'], gloss: '前路渐明。', xiang: '云开月出之象。', items: [{ key: '家宅', value: '安' }] }
+  const withQ = lingqianAskPrompt(sign, '这次面试')
+  assert.ok(withQ.includes('第 7 签 · 上上'))
+  assert.ok(withQ.includes('签题：宋太祖黄袍加身'))
+  assert.ok(withQ.includes('云开月出正分明'))
+  assert.ok(withQ.includes('所问：这次面试'))
+  assert.ok(withQ.includes('不要断言吉凶'))
+  const withoutQ = lingqianAskPrompt(sign)
+  assert.ok(!withoutQ.includes('所问：'))
 })

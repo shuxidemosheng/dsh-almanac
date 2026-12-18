@@ -51,6 +51,7 @@ import {
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from './ritual-core.js'
 import { ART_IMAGES } from './art-assets.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide, type GuideSection } from './reading-guide.js'
+import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt } from './ask-prompt.js'
 import type { CheckInState } from './checkin-core.js'
 import { dailyQuote } from './quotes.js'
 import { digestOf } from './render.js'
@@ -781,29 +782,165 @@ const devChipStyle: CSSProperties = {
 }
 
 /** 卡片正文（展开态）。 */
+// —— 发给模型解读（0.25.0）：宿主输入框桥 + 最近一次占卜摘要 ——
+//
+// 宿主在 conversation.input.right 槽位给组件传 inputActions（或 actions.input），
+// 带 setDraft / submit；拿到后即可把盘面摘要写进对话输入框并发送。
+// 与 dsh-metaphysics 的「命理问」同一套宿主接口，零网络、零额外权限。
+
+interface ComposerActions {
+  setDraft(text: string): void
+  submit(): void
+}
+
+let composerActions: ComposerActions | null = null
+
+/** 从槽位组件 props 里取输入框 actions（兼容 inputActions 与 actions.input 两种形态）。 */
+function readComposerActions(props: unknown): ComposerActions | null {
+  if (props === null || typeof props !== 'object') return null
+  const p = props as { inputActions?: unknown; actions?: { input?: unknown } }
+  for (const candidate of [p.inputActions, p.actions?.input]) {
+    if (candidate !== null && typeof candidate === 'object') {
+      const c = candidate as Partial<ComposerActions>
+      if (typeof c.setDraft === 'function' && typeof c.submit === 'function') return c as ComposerActions
+    }
+  }
+  return null
+}
+
+/** 把文本写进对话输入框并发送；输入框桥未就绪时返回 false（由调用方兜底复制）。 */
+function askModel(prompt: string): boolean {
+  if (composerActions === null) return false
+  try {
+    composerActions.setDraft(prompt)
+    composerActions.submit()
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 最近一次占卜结果对应的提问文本（供输入框旁的「占卜问」按钮使用）。 */
+let lastAskPrompt: string | null = null
+const lastAskListeners = new Set<() => void>()
+function setLastAskPrompt(prompt: string): void {
+  if (lastAskPrompt === prompt) return
+  lastAskPrompt = prompt
+  for (const listener of lastAskListeners) listener()
+}
+const lastAskStore = {
+  subscribe(listener: () => void): () => void {
+    lastAskListeners.add(listener)
+    return () => { lastAskListeners.delete(listener) }
+  },
+  getSnapshot(): string | null { return lastAskPrompt },
+}
+
+/** 输入框右侧的「占卜问」chip：把最近一次卦/盘/签的摘要发进对话窗。 */
+function AskChip(props: unknown): ReactElement | null {
+  const actions = readComposerActions(props)
+  useEffect(() => {
+    if (actions !== null) composerActions = actions
+    return () => { if (composerActions === actions) composerActions = null }
+  }, [actions])
+  const prompt = useSyncExternalStore(lastAskStore.subscribe, lastAskStore.getSnapshot)
+  const [sent, setSent] = useState(false)
+  if (prompt === null) return null
+  const active = actions ?? composerActions
+  return (
+    <button
+      type="button"
+      title={active !== null ? '把上一张卦/盘/签的摘要发进对话窗' : '输入框接口尚未就绪'}
+      disabled={active === null}
+      onClick={() => {
+        if (askModel(prompt)) {
+          setSent(true)
+          window.setTimeout(() => setSent(false), 1600)
+        }
+      }}
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 4,
+        padding: '4px 10px', fontSize: 12, lineHeight: 1.4, whiteSpace: 'nowrap',
+        borderRadius: 'var(--dsw-radius-sm, 8px)',
+        border: '1px solid color-mix(in srgb, #b08d3f 55%, transparent)',
+        background: 'color-mix(in srgb, #b08d3f 12%, transparent)',
+        color: 'var(--dsw-alias-label-primary, #1f2328)',
+        cursor: active === null ? 'default' : 'pointer',
+        opacity: active === null ? 0.6 : 1,
+      }}
+    >{sent ? '已发送 ✓' : '占卜问'}</button>
+  )
+}
+
+/** 盘面结果区的「发给模型解读」按钮：有输入框桥就直发，否则复制到剪贴板兜底。 */
+function AskModelButton({ prompt }: { prompt: string }): ReactElement {
+  const [state, setState] = useState<'idle' | 'sent' | 'copied' | 'failed'>('idle')
+  const label = state === 'sent'
+    ? '已发送 ✓'
+    : state === 'copied'
+      ? '已复制，粘贴到对话框'
+      : state === 'failed'
+        ? '发送失败'
+        : '发给模型解读'
+  return (
+    <button
+      type="button"
+      title="把这份结果摘要发进对话窗，让模型来解读"
+      onClick={() => {
+        if (askModel(prompt)) {
+          setState('sent')
+          window.setTimeout(() => setState('idle'), 1800)
+          return
+        }
+        if (navigator.clipboard !== undefined) {
+          navigator.clipboard.writeText(prompt).then(() => {
+            setState('copied')
+            window.setTimeout(() => setState('idle'), 2200)
+          }).catch(() => setState('failed'))
+        } else {
+          setState('failed')
+        }
+      }}
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 4,
+        padding: '3px 10px', fontSize: 12, lineHeight: 1.5,
+        borderRadius: 'var(--dsw-radius-sm, 8px)',
+        border: '1px solid color-mix(in srgb, #b08d3f 55%, transparent)',
+        background: 'color-mix(in srgb, #b08d3f 10%, transparent)',
+        color: 'var(--dsw-alias-label-primary, #1f2328)',
+        cursor: 'pointer',
+      }}
+    >{label}</button>
+  )
+}
+
 /**
  * 占卜盘面的「怎么读」折叠区（0.24.0）：默认收起，点击展开传统读法说明。
  * 只讲传统怎么看（体用生克/世应/六亲/十二宫/四化象意），不判吉凶。
+ * `extra` 用于在按钮同一行放「发给模型解读」按钮（0.25.0）。
  */
-function ReadingGuide({ sections }: { sections: readonly GuideSection[] }): ReactElement {
+function ReadingGuide({ sections, extra }: { sections: readonly GuideSection[]; extra?: ReactNode }): ReactElement {
   const [open, setOpen] = useState(false)
   return (
     <div style={{ marginTop: 14, maxWidth: 660 }}>
-      <button
-        type="button"
-        onClick={() => setOpen(value => !value)}
-        aria-expanded={open}
-        title={open ? '收起读法说明' : '展开传统读法说明（不判吉凶）'}
-        style={{
-          display: 'inline-flex', alignItems: 'center', gap: 4,
-          padding: '3px 10px', fontSize: 12, lineHeight: 1.5,
-          borderRadius: 'var(--dsw-radius-sm, 8px)',
-          border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))',
-          background: open ? 'color-mix(in srgb, #b08d3f 10%, transparent)' : 'transparent',
-          color: 'var(--dsw-alias-label-primary, #1f2328)',
-          cursor: 'pointer',
-        }}
-      >{open ? '▾' : '▸'} 怎么读（传统读法，不判吉凶）</button>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+        <button
+          type="button"
+          onClick={() => setOpen(value => !value)}
+          aria-expanded={open}
+          title={open ? '收起读法说明' : '展开传统读法说明（不判吉凶）'}
+          style={{
+            display: 'inline-flex', alignItems: 'center', gap: 4,
+            padding: '3px 10px', fontSize: 12, lineHeight: 1.5,
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))',
+            background: open ? 'color-mix(in srgb, #b08d3f 10%, transparent)' : 'transparent',
+            color: 'var(--dsw-alias-label-primary, #1f2328)',
+            cursor: 'pointer',
+          }}
+        >{open ? '▾' : '▸'} 怎么读（传统读法，不判吉凶）</button>
+        {extra}
+      </div>
       {open && (
         <div style={{
           marginTop: 8, padding: '10px 14px', borderRadius: 'var(--dsw-radius-sm, 8px)',
@@ -2615,6 +2752,9 @@ function LiuyaoBoard({ result }: { result: LiuyaoResult }): ReactElement {
   const [showTrace, setShowTrace] = useState(false)
   // trace 是 0.14.0 新增的可选字段：旧结果没有时按空数组处理
   const trace = Array.isArray(result.trace) ? result.trace : []
+  // 0.25.0：生成发给模型的提问文本，并登记为「占卜问」的最近一次结果
+  const askPrompt = liuyaoAskPrompt(result)
+  useEffect(() => { setLastAskPrompt(askPrompt) }, [askPrompt])
   return (
     <div>
       <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 4 }}>
@@ -2689,7 +2829,7 @@ function LiuyaoBoard({ result }: { result: LiuyaoResult }): ReactElement {
           )}
         </div>
       )}
-      <ReadingGuide sections={liuyaoGuide(result)} />
+      <ReadingGuide sections={liuyaoGuide(result)} extra={<AskModelButton prompt={askPrompt} />} />
       <div style={{ marginTop: 8, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
         六亲以本卦宫为准，变卦以其自身宫为准。断卦（用神、旺衰、应期）不做，只给盘面。
       </div>
@@ -3019,6 +3159,9 @@ function MeihuaBoard({ result }: { result: MeihuaResult }): ReactElement {
     { label: '互卦', hex: result.mutual },
     { label: '变卦', hex: result.changed },
   ]
+  // 0.25.0：生成发给模型的提问文本，并登记为「占卜问」的最近一次结果
+  const askPrompt = meihuaAskPrompt(result)
+  useEffect(() => { setLastAskPrompt(askPrompt) }, [askPrompt])
   return (
     <div>
       {/* 三卦卡片：本卦为主（放大、品牌底、左竖线），互卦/变卦为次（缩小、降透明度）
@@ -3097,7 +3240,7 @@ function MeihuaBoard({ result }: { result: MeihuaResult }): ReactElement {
         )}
       </div>
 
-      <ReadingGuide sections={meihuaGuide(result)} />
+      <ReadingGuide sections={meihuaGuide(result)} extra={<AskModelButton prompt={askPrompt} />} />
       <div style={{ marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
         体用只给五行关系，吉凶断语不做。
       </div>
@@ -3225,6 +3368,9 @@ function MeihuaPanel(): ReactElement {
 
 /** 签文纸面：朱红标题、逐句签诗、分项断语。 */
 function LingqianBoard({ sign, question }: { sign: FortuneSign; question?: string }): ReactElement {
+  // 0.25.0：生成发给模型的提问文本，并登记为「占卜问」的最近一次结果
+  const askPrompt = lingqianAskPrompt(sign, question)
+  useEffect(() => { setLastAskPrompt(askPrompt) }, [askPrompt])
   return (
     <div style={{
       position: 'relative',
@@ -3277,6 +3423,7 @@ function LingqianBoard({ sign, question }: { sign: FortuneSign; question?: strin
       {/* 分享文案（0.20.0）：签号/签题/签诗/象辞/浅释/所问 + 娱乐免责声明 */}
       <div style={{ marginTop: 14, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <CopyTextButton text={lingqianShareText(sign, question)} label="复制分享文案" />
+        <AskModelButton prompt={askPrompt} />
         <span style={{ fontSize: 10, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>含签号、签诗、浅释与娱乐提示</span>
       </div>
 
@@ -3425,6 +3572,9 @@ const XLR_DEITIES = ['大安', '留连', '速喜', '赤口', '小吉', '空亡']
 
 /** 小六壬盘面：六宫横排、落宫高亮，下附三步推演轨迹。 */
 function XiaoLiuRenBoard({ result }: { result: XiaoLiuRenResult }): ReactElement {
+  // 0.25.0：生成发给模型的提问文本，并登记为「占卜问」的最近一次结果
+  const askPrompt = xiaoliurenAskPrompt(result)
+  useEffect(() => { setLastAskPrompt(askPrompt) }, [askPrompt])
   return (
     <div>
       <div style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap' }}>
@@ -3476,7 +3626,7 @@ function XiaoLiuRenBoard({ result }: { result: XiaoLiuRenResult }): ReactElement
         ))}
       </div>
 
-      <ReadingGuide sections={xiaoliurenGuide(result)} />
+      <ReadingGuide sections={xiaoliurenGuide(result)} extra={<AskModelButton prompt={askPrompt} />} />
       <div style={{ marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
         {result.solarText} · {result.lunarText} · {result.shiChen}
         {result.solarTime !== undefined && result.solarTime.notes.length > 0 && (
@@ -3728,6 +3878,9 @@ function ZiweiCell({ palace }: { palace: ZiweiPalace }): ReactElement {
 /** 紫微盘面：4×4 宫格，中宫放五行局与命身主。 */
 function ZiweiBoard({ chart }: { chart: ZiweiChart }): ReactElement {
   const [showLegend, setShowLegend] = useState(false)
+  // 0.25.0：生成发给模型的提问文本，并登记为「占卜问」的最近一次结果
+  const askPrompt = ziweiAskPrompt(chart)
+  useEffect(() => { setLastAskPrompt(askPrompt) }, [askPrompt])
 
   // 「要点」摘要：把用户最常问的三件事直接写出来（命宫坐哪、主星是什么、身宫在哪），不做吉凶判断
   const mingPalace = chart.palaces.find(palace => palace.name === '命宫')
@@ -3807,7 +3960,7 @@ function ZiweiBoard({ chart }: { chart: ZiweiChart }): ReactElement {
         </div>
       </div>
 
-      <ReadingGuide sections={ziweiGuide(chart)} />
+      <ReadingGuide sections={ziweiGuide(chart)} extra={<AskModelButton prompt={askPrompt} />} />
 
       <div style={{ marginTop: 10 }}>
         <button
@@ -4194,6 +4347,15 @@ function applyInner(ctx: ClientCtx): void {
   ctx.slots.inject('conversation.input.dock', () => {
     ctx.slots.register({ name: 'conversation.input.dock', id: MARKER_ID, order: 45 }, DockMarker)
   })
+  // 0.25.0：输入框右侧「占卜问」chip（捕获宿主 inputActions，把最近一次占卜摘要发进对话）。
+  // 旧宿主若无此槽位，面板内「发给模型解读」仍会退化为复制到剪贴板，不影响其它功能。
+  try {
+    ctx.slots.inject('conversation.input.right', () => {
+      ctx.slots.register({ name: 'conversation.input.right', id: 'almanac-ask-chip', order: 42 }, AskChip)
+    })
+  } catch (error) {
+    ctx.logger.warn('[dsh-almanac] conversation.input.right slot unavailable:', error)
+  }
   ctx.slots.inject('conversation.session.header.actions', () => {
     ctx.slots.register({ name: 'conversation.session.header.actions', id: HEADER_ACTION_ID, order: 45 }, HeaderAction)
   })
