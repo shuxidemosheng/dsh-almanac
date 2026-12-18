@@ -16,11 +16,16 @@ export interface GuideSection {
     heading: string;
     text: string;
 }
+/** 问事类盘面的上下文（0.26.0）：所问之事与询问方向；不传时保持原有读法框架。 */
+export interface GuideContext {
+    question?: string;
+    direction?: string;
+}
 /** 六爻：本卦/变卦、动爻、世应、六亲取用、六神。 */
-export declare function liuyaoGuide(result: LiuyaoResult): GuideSection[];
+export declare function liuyaoGuide(result: LiuyaoResult, context?: GuideContext): GuideSection[];
 /** 梅花易数：本互变三卦、体用生克、动爻。 */
-export declare function meihuaGuide(result: MeihuaResult): GuideSection[];
+export declare function meihuaGuide(result: MeihuaResult, context?: GuideContext): GuideSection[];
 /** 小六壬：六神含义、三步顺数、断语口径。 */
-export declare function xiaoliurenGuide(result: XiaoLiuRenResult): GuideSection[];
+export declare function xiaoliurenGuide(result: XiaoLiuRenResult, context?: GuideContext): GuideSection[];
 /** 紫微斗数：十二宫、命身宫、四化、主星象意、三方四正。 */
 export declare function ziweiGuide(chart: ZiweiChart): GuideSection[];

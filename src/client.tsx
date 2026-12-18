@@ -51,7 +51,7 @@ import {
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from './ritual-core.js'
 import { ART_IMAGES } from './art-assets.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide, type GuideSection } from './reading-guide.js'
-import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt } from './ask-prompt.js'
+import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, DIVINATION_DIRECTIONS, type DivinationDirection } from './ask-prompt.js'
 import type { CheckInState } from './checkin-core.js'
 import { dailyQuote } from './quotes.js'
 import { digestOf } from './render.js'
@@ -795,6 +795,66 @@ interface ComposerActions {
 
 let composerActions: ComposerActions | null = null
 
+// —— 对话座位开关（0.26.0）：on 显示「占卜问」chip；quiet 不显示但仍可直发；off 不占槽位 ——
+type SeatsMode = 'on' | 'quiet' | 'off'
+const SEATS_KEY = 'dsh-almanac-conversation-seats'
+
+function parseSeatsMode(raw: string | null): SeatsMode {
+  const text = (raw ?? '').trim().toLowerCase()
+  if (['off', 'false', '0', 'no', 'none', 'hidden'].includes(text)) return 'off'
+  if (['quiet', 'silent', 'nobutton', 'no-button', 'buttonless'].includes(text)) return 'quiet'
+  return 'on'
+}
+function readSeatsMode(): SeatsMode {
+  try { return parseSeatsMode(window.localStorage.getItem(SEATS_KEY)) } catch { return 'on' }
+}
+let seatsMode: SeatsMode = readSeatsMode()
+const seatsListeners = new Set<() => void>()
+const seatsStore = {
+  subscribe(listener: () => void): () => void {
+    seatsListeners.add(listener)
+    return () => { seatsListeners.delete(listener) }
+  },
+  getSnapshot(): SeatsMode { return seatsMode },
+}
+let askSlotDispose: (() => void) | null = null
+
+/** 注册输入框右侧槽位（幂等）；宿主无此槽位时静默失败，面板按钮会退化为复制。 */
+function ensureAskSlot(): void {
+  if (askSlotDispose !== null || clientCtx === null) return
+  const ctx = clientCtx
+  try {
+    ctx.slots.inject('conversation.input.right', () => {
+      if (askSlotDispose !== null) return
+      try {
+        askSlotDispose = ctx.slots.register({ name: 'conversation.input.right', id: 'almanac-ask-chip', order: 42 }, AskChip)
+      } catch (error) {
+        ctx.logger.warn('[dsh-almanac] conversation.input.right register failed:', error)
+      }
+    })
+  } catch (error) {
+    ctx.logger.warn('[dsh-almanac] conversation.input.right slot unavailable:', error)
+  }
+}
+
+/** 释放输入框槽位（off 档用：不占位置、清掉已捕获的 actions）。 */
+function releaseAskSlot(): void {
+  if (askSlotDispose !== null) {
+    try { askSlotDispose() } catch { /* 释放失败不影响其它功能 */ }
+    askSlotDispose = null
+  }
+  composerActions = null
+}
+
+function setSeatsMode(mode: SeatsMode): void {
+  if (mode === seatsMode) return
+  seatsMode = mode
+  try { window.localStorage.setItem(SEATS_KEY, mode) } catch { /* 隐私模式等：仅本次生效 */ }
+  for (const listener of seatsListeners) listener()
+  if (mode === 'off') releaseAskSlot()
+  else ensureAskSlot()
+}
+
 /** 从槽位组件 props 里取输入框 actions（兼容 inputActions 与 actions.input 两种形态）。 */
 function readComposerActions(props: unknown): ComposerActions | null {
   if (props === null || typeof props !== 'object') return null
@@ -844,8 +904,10 @@ function AskChip(props: unknown): ReactElement | null {
     return () => { if (composerActions === actions) composerActions = null }
   }, [actions])
   const prompt = useSyncExternalStore(lastAskStore.subscribe, lastAskStore.getSnapshot)
+  const mode = useSyncExternalStore(seatsStore.subscribe, seatsStore.getSnapshot)
   const [sent, setSent] = useState(false)
-  if (prompt === null) return null
+  // quiet 档：槽位照占、actions 照收，但不画按钮（面板内「发给模型解读」仍可直发）
+  if (prompt === null || mode === 'quiet') return null
   const active = actions ?? composerActions
   return (
     <button
@@ -911,6 +973,56 @@ function AskModelButton({ prompt }: { prompt: string }): ReactElement {
         cursor: 'pointer',
       }}
     >{label}</button>
+  )
+}
+
+// —— 问事类面板的「所问之事 + 询问方向」（0.26.0） ——
+
+const askFieldStyle: CSSProperties = {
+  padding: '7px 9px', fontSize: 12, boxSizing: 'border-box', width: '100%',
+  borderRadius: 'var(--dsw-radius-sm, 8px)',
+  border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))',
+  background: 'transparent',
+  color: 'var(--dsw-alias-label-primary, #1f2328)',
+  fontFamily: 'inherit',
+}
+
+/** 把持久化/参数里的方向字符串归一到合法枚举（非法值回退「综合」）。 */
+function normalizeDirection(raw: string | undefined): DivinationDirection {
+  return (DIVINATION_DIRECTIONS as readonly string[]).includes(raw ?? '') ? (raw as DivinationDirection) : '综合'
+}
+
+/** 所问之事（可空）+ 询问方向下拉：六爻/梅花/小六壬/灵签左栏共用。 */
+function AskContextFields({ question, onQuestion, direction, onDirection, placeholder = '如：今年是否适合换工作？' }: {
+  question: string
+  onQuestion: (value: string) => void
+  direction: DivinationDirection
+  onDirection: (value: DivinationDirection) => void
+  placeholder?: string
+}): ReactElement {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)', textAlign: 'center' }}>
+        所问之事（可不填）
+      </div>
+      <textarea
+        value={question}
+        onChange={event => { onQuestion(event.target.value) }}
+        placeholder={placeholder}
+        rows={2}
+        style={{ ...askFieldStyle, resize: 'vertical', lineHeight: 1.5 }}
+      />
+      <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)', textAlign: 'center' }}>
+        询问方向
+      </div>
+      <select
+        value={direction}
+        onChange={event => { onDirection(normalizeDirection(event.target.value)) }}
+        style={askFieldStyle}
+      >
+        {DIVINATION_DIRECTIONS.map(item => <option key={item} value={item}>{item}</option>)}
+      </select>
+    </div>
   )
 }
 
@@ -2748,12 +2860,12 @@ function yaoName(line: LiuyaoLine): string {
 }
 
 /** 六爻盘面：自上而下六行，动爻描色、世应标注。 */
-function LiuyaoBoard({ result }: { result: LiuyaoResult }): ReactElement {
+function LiuyaoBoard({ result, question, direction }: { result: LiuyaoResult; question?: string; direction?: string }): ReactElement {
   const [showTrace, setShowTrace] = useState(false)
   // trace 是 0.14.0 新增的可选字段：旧结果没有时按空数组处理
   const trace = Array.isArray(result.trace) ? result.trace : []
-  // 0.25.0：生成发给模型的提问文本，并登记为「占卜问」的最近一次结果
-  const askPrompt = liuyaoAskPrompt(result)
+  // 0.25.0 / 0.26.0：生成发给模型的提问文本（含所问/方向），并登记为「占卜问」的最近一次结果
+  const askPrompt = liuyaoAskPrompt(result, { question, direction })
   useEffect(() => { setLastAskPrompt(askPrompt) }, [askPrompt])
   return (
     <div>
@@ -2829,7 +2941,7 @@ function LiuyaoBoard({ result }: { result: LiuyaoResult }): ReactElement {
           )}
         </div>
       )}
-      <ReadingGuide sections={liuyaoGuide(result)} extra={<AskModelButton prompt={askPrompt} />} />
+      <ReadingGuide sections={liuyaoGuide(result, { question, direction })} extra={<AskModelButton prompt={askPrompt} />} />
       <div style={{ marginTop: 8, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
         六亲以本卦宫为准，变卦以其自身宫为准。断卦（用神、旺衰、应期）不做，只给盘面。
       </div>
@@ -2983,6 +3095,9 @@ function LiuyaoPanel(): ReactElement {
   const [tossing, setTossing] = useState(false)
   const [manual, setManual] = useState('')
   const [longitude, setLongitude] = useState('')
+  // 0.26.0：所问之事 + 询问方向（改问题/方向不重摇卦，只影响解读与提问文本）
+  const [question, setQuestion] = useState('')
+  const [direction, setDirection] = useState<DivinationDirection>('综合')
   const [hint, setHint] = useState('')
   const { items: recent, remember, forget } = useRecent('liuyao')
 
@@ -3023,7 +3138,7 @@ function LiuyaoPanel(): ReactElement {
    *   · 分隔：9 7 8 6 7 8 / 9,7,8,6,7,8 / 9、7、8、6、7、8
    * 先把分隔符全部去掉再校验六位，两种写法走同一条路径。
    */
-  const castManual = (raw?: string, lngRaw?: string): void => {
+  const castManual = (raw?: string, lngRaw?: string, override?: { question?: string; direction?: DivinationDirection }): void => {
     const compact = (raw ?? manual).replace(/[\s,，、]+/g, '')
     if (!/^[6-9]{6}$/.test(compact)) {
       setHint('需要六个 6/7/8/9，可连写 978678，或空格分隔 9 7 8 6 7 8')
@@ -3041,10 +3156,12 @@ function LiuyaoPanel(): ReactElement {
     setResult(next)
     setLongitude(lngText)
     // 摇卦是随机的、没法回放；只有手输的六爻值可复现，才记入「最近」
+    const q = (override?.question ?? question).trim()
+    const dir = override?.direction ?? direction
     remember({
       key: `${compact}|${lngText}`,
       label: `${compact}${lngText === '' ? '' : ` · 经度 ${lngText}`} · ${next.original.name}${next.changed !== undefined ? ` → ${next.changed.name}` : ''}`,
-      params: { manual: compact, longitude: lngText },
+      params: { manual: compact, longitude: lngText, question: q, direction: dir },
     })
   }
 
@@ -3072,6 +3189,8 @@ function LiuyaoPanel(): ReactElement {
             >吉</div>
           ))}
         </div>
+
+        <AskContextFields question={question} onQuestion={setQuestion} direction={direction} onDirection={setDirection} />
 
         <button
           type="button"
@@ -3124,7 +3243,15 @@ function LiuyaoPanel(): ReactElement {
 
         <RecentChips
           items={recent}
-          onPick={entry => { const raw = entry.params.manual ?? ''; setManual(raw); castManual(raw) }}
+          onPick={entry => {
+            const raw = entry.params.manual ?? ''
+            const q = entry.params.question ?? ''
+            const dir = normalizeDirection(entry.params.direction)
+            setManual(raw)
+            setQuestion(q)
+            setDirection(dir)
+            castManual(raw, undefined, { question: q, direction: dir })
+          }}
           onClear={forget}
         />
 
@@ -3144,7 +3271,7 @@ function LiuyaoPanel(): ReactElement {
               </div>
             </div>
           )
-          : <LiuyaoBoard result={result} />}
+          : <LiuyaoBoard result={result} question={question} direction={direction} />}
       </div>
     </div>
   )
@@ -3153,14 +3280,14 @@ function LiuyaoPanel(): ReactElement {
 // ============ 梅花易数 ============
 
 /** 梅花盘面：本卦/互卦/变卦并列，附体用与起卦数。 */
-function MeihuaBoard({ result }: { result: MeihuaResult }): ReactElement {
+function MeihuaBoard({ result, question, direction }: { result: MeihuaResult; question?: string; direction?: string }): ReactElement {
   const hexes = [
     { label: '本卦', hex: result.original },
     { label: '互卦', hex: result.mutual },
     { label: '变卦', hex: result.changed },
   ]
-  // 0.25.0：生成发给模型的提问文本，并登记为「占卜问」的最近一次结果
-  const askPrompt = meihuaAskPrompt(result)
+  // 0.25.0 / 0.26.0：生成发给模型的提问文本（含所问/方向），并登记为「占卜问」的最近一次结果
+  const askPrompt = meihuaAskPrompt(result, { question, direction })
   useEffect(() => { setLastAskPrompt(askPrompt) }, [askPrompt])
   return (
     <div>
@@ -3240,7 +3367,7 @@ function MeihuaBoard({ result }: { result: MeihuaResult }): ReactElement {
         )}
       </div>
 
-      <ReadingGuide sections={meihuaGuide(result)} extra={<AskModelButton prompt={askPrompt} />} />
+      <ReadingGuide sections={meihuaGuide(result, { question, direction })} extra={<AskModelButton prompt={askPrompt} />} />
       <div style={{ marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
         体用只给五行关系，吉凶断语不做。
       </div>
@@ -3254,11 +3381,14 @@ function MeihuaPanel(): ReactElement {
   const [date, setDate] = useState('')
   const [hour, setHour] = useState('')
   const [longitude, setLongitude] = useState('')
+  // 0.26.0：所问之事 + 询问方向（改问题/方向不重起卦，只影响解读与提问文本）
+  const [question, setQuestion] = useState('')
+  const [direction, setDirection] = useState<DivinationDirection>('综合')
   const [hint, setHint] = useState('')
   const { items: recent, remember, forget } = useRecent('meihua')
 
   // 起卦逻辑抽成带参函数：按钮、示例、点击「最近排过」三条路径共用
-  const runCast = (dayRaw: string, hourRaw: string, lngRaw?: string): void => {
+  const runCast = (dayRaw: string, hourRaw: string, lngRaw?: string, override?: { question?: string; direction?: DivinationDirection }): void => {
     const day = dayRaw.trim()
     const hourText = hourRaw.trim()
     const hourNum = hourText === '' ? undefined : Number(hourText)
@@ -3283,10 +3413,12 @@ function MeihuaPanel(): ReactElement {
       setDate(day)
       setHour(hourText)
       setLongitude(lngText)
+      const q = (override?.question ?? question).trim()
+      const dir = override?.direction ?? direction
       remember({
         key: `${day}|${hourText}|${lngText}`,
         label: `${day === '' ? '此刻' : day} ${hourText === '' ? '' : `${hourText}时`}${lngText === '' ? '' : ` · 经度 ${lngText}`} · ${next.original.name}`,
-        params: { date: day, hour: hourText, longitude: lngText },
+        params: { date: day, hour: hourText, longitude: lngText, question: q, direction: dir },
       })
     } catch (error) {
       setHint(error instanceof Error ? error.message : '起卦失败')
@@ -3310,6 +3442,8 @@ function MeihuaPanel(): ReactElement {
         borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
         display: 'flex', flexDirection: 'column', gap: 12,
       }}>
+        <AskContextFields question={question} onQuestion={setQuestion} direction={direction} onDirection={setDirection} />
+
         <button
           type="button"
           onClick={cast}
@@ -3336,7 +3470,13 @@ function MeihuaPanel(): ReactElement {
 
         <RecentChips
           items={recent}
-          onPick={entry => { runCast(entry.params.date ?? '', entry.params.hour ?? '', entry.params.longitude ?? '') }}
+          onPick={entry => {
+            const q = entry.params.question ?? ''
+            const dir = normalizeDirection(entry.params.direction)
+            setQuestion(q)
+            setDirection(dir)
+            runCast(entry.params.date ?? '', entry.params.hour ?? '', entry.params.longitude ?? '', { question: q, direction: dir })
+          }}
           onClear={forget}
         />
 
@@ -3357,7 +3497,7 @@ function MeihuaPanel(): ReactElement {
                 </div>
               </div>
             )
-            : <MeihuaBoard result={result} />}
+            : <MeihuaBoard result={result} question={question} direction={direction} />}
         </div>
       </div>
     </div>
@@ -3367,9 +3507,9 @@ function MeihuaPanel(): ReactElement {
 // ============ 观音灵签 ============
 
 /** 签文纸面：朱红标题、逐句签诗、分项断语。 */
-function LingqianBoard({ sign, question }: { sign: FortuneSign; question?: string }): ReactElement {
-  // 0.25.0：生成发给模型的提问文本，并登记为「占卜问」的最近一次结果
-  const askPrompt = lingqianAskPrompt(sign, question)
+function LingqianBoard({ sign, question, direction }: { sign: FortuneSign; question?: string; direction?: string }): ReactElement {
+  // 0.25.0 / 0.26.0：生成发给模型的提问文本（含所问/方向），并登记为「占卜问」的最近一次结果
+  const askPrompt = lingqianAskPrompt(sign, question, direction)
   useEffect(() => { setLastAskPrompt(askPrompt) }, [askPrompt])
   return (
     <div style={{
@@ -3447,13 +3587,17 @@ function LingqianBoard({ sign, question }: { sign: FortuneSign; question?: strin
 function LingqianPanel(): ReactElement {
   const [sign, setSign] = useState<FortuneSign | null>(null)
   const [question, setQuestion] = useState('')
+  // 0.26.0：询问方向（改方向不重摇签，只影响解读与提问文本）
+  const [direction, setDirection] = useState<DivinationDirection>('综合')
   const [drawing, setDrawing] = useState(false)
   const { items: recent, remember, forget } = useRecent('lingqian')
 
-  const draw = (questionRaw?: string): void => {
+  const draw = (questionRaw?: string, directionRaw?: string): void => {
     if (drawing) return
     const q = (questionRaw ?? question).trim()
+    const dir = normalizeDirection(directionRaw ?? direction)
     setQuestion(q)
+    setDirection(dir)
     setDrawing(true)
     // 与六爻同样的节奏：给"摇"一个可感知的停顿，同时防连点
     window.setTimeout(() => {
@@ -3465,11 +3609,11 @@ function LingqianPanel(): ReactElement {
       )
       setSign(picked.sign)
       setDrawing(false)
-      // 灵签的签号是随机的，回放只能重摇——所以「最近」只存所问之事，不存签
+      // 灵签的签号是随机的，回放只能重摇——所以「最近」只存所问之事与方向，不存签
       remember({
         key: q,
         label: q === '' ? '（未填所问）' : q,
-        params: { question: q },
+        params: { question: q, direction: dir },
       })
     }, 900)
   }
@@ -3507,27 +3651,13 @@ function LingqianPanel(): ReactElement {
           }}
         >{drawing ? '摇签中…' : '摇签'}</button>
 
-        <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)', textAlign: 'center' }}>
-          所问之事（可不填）
-        </div>
-        <input
-          value={question}
-          onChange={event => { setQuestion(event.target.value) }}
-          placeholder="如：这次面试"
-          style={{
-            padding: '8px 10px', fontSize: 12, boxSizing: 'border-box', width: '100%',
-            borderRadius: 'var(--dsw-radius-sm, 8px)',
-            border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))',
-            background: 'transparent',
-            color: 'var(--dsw-alias-label-primary, #1f2328)',
-          }}
-        />
+        <AskContextFields question={question} onQuestion={setQuestion} direction={direction} onDirection={setDirection} placeholder="如：这次面试" />
 
         <ExampleButton onClick={() => { draw('这次面试') }} />
 
         <RecentChips
           items={recent}
-          onPick={entry => { draw(entry.params.question ?? '') }}
+          onPick={entry => { draw(entry.params.question ?? '', entry.params.direction) }}
           onClear={forget}
         />
 
@@ -3559,7 +3689,7 @@ function LingqianPanel(): ReactElement {
               </div>
             </div>
           )
-          : <LingqianBoard sign={sign} question={question} />}
+          : <LingqianBoard sign={sign} question={question} direction={direction} />}
       </div>
     </div>
   )
@@ -3571,9 +3701,9 @@ function LingqianPanel(): ReactElement {
 const XLR_DEITIES = ['大安', '留连', '速喜', '赤口', '小吉', '空亡'] as const
 
 /** 小六壬盘面：六宫横排、落宫高亮，下附三步推演轨迹。 */
-function XiaoLiuRenBoard({ result }: { result: XiaoLiuRenResult }): ReactElement {
-  // 0.25.0：生成发给模型的提问文本，并登记为「占卜问」的最近一次结果
-  const askPrompt = xiaoliurenAskPrompt(result)
+function XiaoLiuRenBoard({ result, question, direction }: { result: XiaoLiuRenResult; question?: string; direction?: string }): ReactElement {
+  // 0.25.0 / 0.26.0：生成发给模型的提问文本（含所问/方向），并登记为「占卜问」的最近一次结果
+  const askPrompt = xiaoliurenAskPrompt(result, { question, direction })
   useEffect(() => { setLastAskPrompt(askPrompt) }, [askPrompt])
   return (
     <div>
@@ -3626,7 +3756,7 @@ function XiaoLiuRenBoard({ result }: { result: XiaoLiuRenResult }): ReactElement
         ))}
       </div>
 
-      <ReadingGuide sections={xiaoliurenGuide(result)} extra={<AskModelButton prompt={askPrompt} />} />
+      <ReadingGuide sections={xiaoliurenGuide(result, { question, direction })} extra={<AskModelButton prompt={askPrompt} />} />
       <div style={{ marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
         {result.solarText} · {result.lunarText} · {result.shiChen}
         {result.solarTime !== undefined && result.solarTime.notes.length > 0 && (
@@ -3643,11 +3773,14 @@ function XiaoLiuRenPanel(): ReactElement {
   const [date, setDate] = useState('')
   const [hour, setHour] = useState('')
   const [longitude, setLongitude] = useState('')
+  // 0.26.0：所问之事 + 询问方向（改问题/方向不重起课，只影响解读与提问文本）
+  const [question, setQuestion] = useState('')
+  const [direction, setDirection] = useState<DivinationDirection>('综合')
   const [hint, setHint] = useState('')
   const { items: recent, remember, forget } = useRecent('xiaoliuren')
 
   // 起课逻辑抽成带参函数：按钮、示例、点击「最近排过」三条路径共用
-  const runCast = (dayRaw: string, hourRaw: string, lngRaw?: string): void => {
+  const runCast = (dayRaw: string, hourRaw: string, lngRaw?: string, override?: { question?: string; direction?: DivinationDirection }): void => {
     const day = dayRaw.trim()
     const hourText = hourRaw.trim()
     const hourNum = hourText === '' ? undefined : Number(hourText)
@@ -3672,10 +3805,12 @@ function XiaoLiuRenPanel(): ReactElement {
       setDate(day)
       setHour(hourText)
       setLongitude(lngText)
+      const q = (override?.question ?? question).trim()
+      const dir = override?.direction ?? direction
       remember({
         key: `${day}|${hourText}|${lngText}`,
         label: `${day === '' ? '此刻' : day} ${hourText === '' ? '' : `${hourText}时`}${lngText === '' ? '' : ` · 经度 ${lngText}`} · ${next.result.name}`,
-        params: { date: day, hour: hourText, longitude: lngText },
+        params: { date: day, hour: hourText, longitude: lngText, question: q, direction: dir },
       })
     } catch (error) {
       setHint(error instanceof Error ? error.message : '起课失败')
@@ -3699,6 +3834,8 @@ function XiaoLiuRenPanel(): ReactElement {
         borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
         display: 'flex', flexDirection: 'column', gap: 12,
       }}>
+        <AskContextFields question={question} onQuestion={setQuestion} direction={direction} onDirection={setDirection} />
+
         <button
           type="button"
           onClick={cast}
@@ -3725,7 +3862,13 @@ function XiaoLiuRenPanel(): ReactElement {
 
         <RecentChips
           items={recent}
-          onPick={entry => { runCast(entry.params.date ?? '', entry.params.hour ?? '', entry.params.longitude ?? '') }}
+          onPick={entry => {
+            const q = entry.params.question ?? ''
+            const dir = normalizeDirection(entry.params.direction)
+            setQuestion(q)
+            setDirection(dir)
+            runCast(entry.params.date ?? '', entry.params.hour ?? '', entry.params.longitude ?? '', { question: q, direction: dir })
+          }}
           onClear={forget}
         />
 
@@ -3744,7 +3887,7 @@ function XiaoLiuRenPanel(): ReactElement {
               </div>
             </div>
           )
-          : <XiaoLiuRenBoard result={result} />}
+          : <XiaoLiuRenBoard result={result} question={question} direction={direction} />}
       </div>
     </div>
   )
@@ -4246,6 +4389,7 @@ function StarLattice({ color }: { color: string }): ReactElement {
 function DivinationView(): ReactElement {
   const [method, setMethod] = useState<DivinationMethod>('liuyao')
   const paper = isDarkTheme() ? PAPER_DARK : PAPER_LIGHT
+  const seatsMode = useSyncExternalStore(seatsStore.subscribe, seatsStore.getSnapshot)
 
   return (
     <div style={{
@@ -4309,6 +4453,21 @@ function DivinationView(): ReactElement {
             {item.label}{item.ready ? '' : ' · 待'}
           </button>
         ))}
+        {/* 对话座位开关（0.26.0）：控制输入框旁「占卜问」chip 的三档状态 */}
+        <span style={{ flex: 1 }} />
+        <button
+          type="button"
+          onClick={() => { setSeatsMode(seatsMode === 'on' ? 'quiet' : seatsMode === 'quiet' ? 'off' : 'on') }}
+          title="输入框旁「占卜问」入口：开=显示按钮；静默=不显示按钮但仍可直发；关=不占用输入框槽位（面板内按钮改为复制）。点击切换并记住。"
+          style={{
+            alignSelf: 'center', padding: '3px 8px', fontSize: 11, lineHeight: 1.4,
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
+            background: 'transparent',
+            color: 'var(--dsw-alias-label-secondary, #6b7280)',
+            cursor: 'pointer', whiteSpace: 'nowrap',
+          }}
+        >{seatsMode === 'on' ? '问模型：开' : seatsMode === 'quiet' ? '问模型：静默' : '问模型：关'}</button>
       </div>
 
       {/* 主体：按方法渲染对应面板（内容层压在装饰层之上） */}
@@ -4347,15 +4506,10 @@ function applyInner(ctx: ClientCtx): void {
   ctx.slots.inject('conversation.input.dock', () => {
     ctx.slots.register({ name: 'conversation.input.dock', id: MARKER_ID, order: 45 }, DockMarker)
   })
-  // 0.25.0：输入框右侧「占卜问」chip（捕获宿主 inputActions，把最近一次占卜摘要发进对话）。
-  // 旧宿主若无此槽位，面板内「发给模型解读」仍会退化为复制到剪贴板，不影响其它功能。
-  try {
-    ctx.slots.inject('conversation.input.right', () => {
-      ctx.slots.register({ name: 'conversation.input.right', id: 'almanac-ask-chip', order: 42 }, AskChip)
-    })
-  } catch (error) {
-    ctx.logger.warn('[dsh-almanac] conversation.input.right slot unavailable:', error)
-  }
+  // 0.25.0 / 0.26.0：输入框右侧「占卜问」chip（捕获宿主 inputActions，把最近一次占卜摘要发进对话）。
+  // 座位开关为 off 时不注册槽位；旧宿主若无此槽位，面板内「发给模型解读」会退化为复制到剪贴板。
+  clientCtx = ctx
+  if (seatsStore.getSnapshot() !== 'off') ensureAskSlot()
   ctx.slots.inject('conversation.session.header.actions', () => {
     ctx.slots.register({ name: 'conversation.session.header.actions', id: HEADER_ACTION_ID, order: 45 }, HeaderAction)
   })

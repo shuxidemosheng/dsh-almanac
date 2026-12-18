@@ -9,13 +9,21 @@
  * 与 SKILL / reading-guide 的边界一致。
  */
 import type { FortuneSign, LiuyaoResult, MeihuaResult, XiaoLiuRenResult, ZiweiChart } from './types.js';
+/** 询问方向选项（界面下拉与 prompt 共用一份，不两处维护）。 */
+export declare const DIVINATION_DIRECTIONS: readonly ["综合", "财运", "事业", "感情", "健康", "学业", "出行"];
+export type DivinationDirection = typeof DIVINATION_DIRECTIONS[number];
+/** 问事类占卜的上下文：所问之事（可空）与询问方向（默认综合）。 */
+export interface AskContext {
+    question?: string;
+    direction?: string;
+}
 /** 六爻：本卦/变卦、动爻、世应、六爻纳甲六亲六神。 */
-export declare function liuyaoAskPrompt(result: LiuyaoResult): string;
+export declare function liuyaoAskPrompt(result: LiuyaoResult, context?: AskContext): string;
 /** 梅花易数：本互变三卦、体用、动爻、起卦数。 */
-export declare function meihuaAskPrompt(result: MeihuaResult): string;
+export declare function meihuaAskPrompt(result: MeihuaResult, context?: AskContext): string;
 /** 小六壬：落宫、断语、三步推演轨迹。 */
-export declare function xiaoliurenAskPrompt(result: XiaoLiuRenResult): string;
+export declare function xiaoliurenAskPrompt(result: XiaoLiuRenResult, context?: AskContext): string;
 /** 紫微斗数：命身宫/五行局/十二宫星曜与四化。 */
 export declare function ziweiAskPrompt(chart: ZiweiChart): string;
-/** 观音灵签：签号/等级/签题/签诗/浅释/象辞/分项/所问。 */
-export declare function lingqianAskPrompt(sign: FortuneSign, question?: string): string;
+/** 观音灵签：签号/等级/签题/签诗/浅释/象辞/分项/所问/询问方向。 */
+export declare function lingqianAskPrompt(sign: FortuneSign, question?: string, direction?: string): string;

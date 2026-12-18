@@ -10,14 +10,36 @@
  */
 import type { FortuneSign, LiuyaoResult, MeihuaResult, XiaoLiuRenResult, ZiweiChart } from './types.js'
 
-/** 各 prompt 统一的收尾要求。 */
+/** 询问方向选项（界面下拉与 prompt 共用一份，不两处维护）。 */
+export const DIVINATION_DIRECTIONS = ['综合', '财运', '事业', '感情', '健康', '学业', '出行'] as const
+export type DivinationDirection = typeof DIVINATION_DIRECTIONS[number]
+
+/** 问事类占卜的上下文：所问之事（可空）与询问方向（默认综合）。 */
+export interface AskContext {
+  question?: string
+  direction?: string
+}
+
+/** 把上下文整理成两行（所问之事 / 询问方向）；未填写时明确说明而不是省略。 */
+function contextLines(context?: AskContext): string[] {
+  const question = (context?.question ?? '').trim()
+  const direction = (context?.direction ?? '').trim() || '综合'
+  return [
+    question === '' ? '所问之事：未填写（可先按盘面作一般解读）' : `所问之事：${question}`,
+    `询问方向：${direction}`,
+  ]
+}
+
+/** 各 prompt 统一的收尾要求（含上下文时优先围绕所问与方向）。 */
 const COMMON_TAIL = '请按传统读法来解读：先说明盘面怎么看（关键位置与关系），再结合传统说法谈理解；'
-  + '不同流派如有差异请并列说明。不要断言吉凶、不要替我做决定，仅供娱乐与参考。'
+  + '不同流派如有差异请并列说明。盘面信息不足以回答时请直接说明看不出来，不要编造。'
+  + '不要断言吉凶、不要替我做决定，仅供娱乐与参考。'
 
 /** 六爻：本卦/变卦、动爻、世应、六爻纳甲六亲六神。 */
-export function liuyaoAskPrompt(result: LiuyaoResult): string {
+export function liuyaoAskPrompt(result: LiuyaoResult, context?: AskContext): string {
   const lines: string[] = []
   lines.push('请帮我解读这一卦（六爻）。')
+  lines.push(...contextLines(context))
   lines.push(`起卦方式：${result.random ? '程序摇卦' : '按所报爻值装卦'}`)
   lines.push(`本卦：${result.original.name}（上${result.original.upper}下${result.original.lower}；${result.palace}宫·${result.palaceWuXing}；${result.positionName}）`)
   if (result.changed !== undefined) {
@@ -45,9 +67,10 @@ export function liuyaoAskPrompt(result: LiuyaoResult): string {
 }
 
 /** 梅花易数：本互变三卦、体用、动爻、起卦数。 */
-export function meihuaAskPrompt(result: MeihuaResult): string {
+export function meihuaAskPrompt(result: MeihuaResult, context?: AskContext): string {
   const lines: string[] = []
   lines.push('请帮我解读这一次梅花易数起卦。')
+  lines.push(...contextLines(context))
   lines.push(`起卦时间：${result.solarText} ${result.hour} 时（${result.lunarText} ${result.shiChen}）`)
   lines.push(`起卦数：年支${result.yearBranch}=${result.numbers.year}，月=${result.numbers.month}，日=${result.numbers.day}，时=${result.numbers.hour}；上卦和 ${result.numbers.upperSum}，总数 ${result.numbers.totalSum}`)
   lines.push(`本卦：${result.original.name}（上${result.original.upper}下${result.original.lower}）`)
@@ -63,9 +86,10 @@ export function meihuaAskPrompt(result: MeihuaResult): string {
 }
 
 /** 小六壬：落宫、断语、三步推演轨迹。 */
-export function xiaoliurenAskPrompt(result: XiaoLiuRenResult): string {
+export function xiaoliurenAskPrompt(result: XiaoLiuRenResult, context?: AskContext): string {
   const lines: string[] = []
   lines.push('请帮我解读这一次小六壬起课。')
+  lines.push(...contextLines(context))
   lines.push(`起课时间：${result.solarText} ${result.lunarText} ${result.shiChen}（${result.hour} 时）`)
   lines.push(`落宫：${result.result.name}（${result.result.wuXing} · ${result.result.direction} · ${result.result.color}）`)
   lines.push(`主旨：${result.result.summary}`)
@@ -98,10 +122,12 @@ export function ziweiAskPrompt(chart: ZiweiChart): string {
   return lines.join('\n')
 }
 
-/** 观音灵签：签号/等级/签题/签诗/浅释/象辞/分项/所问。 */
-export function lingqianAskPrompt(sign: FortuneSign, question?: string): string {
+/** 观音灵签：签号/等级/签题/签诗/浅释/象辞/分项/所问/询问方向。 */
+export function lingqianAskPrompt(sign: FortuneSign, question?: string, direction?: string): string {
   const lines: string[] = []
   lines.push('请帮我解读这支观音灵签。')
+  lines.push(`所问之事：${typeof question === 'string' && question.trim() !== '' ? question.trim() : '未填写（可先按签文作一般解读）'}`)
+  lines.push(`询问方向：${typeof direction === 'string' && direction.trim() !== '' ? direction.trim() : '综合'}`)
   lines.push(`第 ${sign.number} 签${sign.level !== '' ? ` · ${sign.level}` : ''}　签题：${sign.title}`)
   lines.push('签诗：')
   for (const line of sign.poem) lines.push(`  ${line}`)

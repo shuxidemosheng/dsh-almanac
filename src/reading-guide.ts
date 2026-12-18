@@ -18,9 +18,43 @@ export interface GuideSection {
   text: string
 }
 
+/** 问事类盘面的上下文（0.26.0）：所问之事与询问方向；不传时保持原有读法框架。 */
+export interface GuideContext {
+  question?: string
+  direction?: string
+}
+
+const LIUYAO_DIRECTION_HINTS: Readonly<Record<string, string>> = {
+  综合: '综合看盘面整体，不单取一处。',
+  财运: '传统上问财多先看妻财爻与财相关位置。',
+  事业: '传统上问事业多先看官鬼爻与世爻的关系。',
+  感情: '传统上问感情按性别与所问对象取妻财或官鬼，并看世应关系。',
+  健康: '传统上问健康多先看官鬼爻与世爻（本工具只给位置，不断病）。',
+  学业: '传统上问学业、文书多先看父母爻。',
+  出行: '传统上问出行多先看世应与迁移相关位置。',
+}
+
+/** 有上下文时在最前面加一节「所问与方向」，说明落点与方向提示。 */
+function contextSection(kind: 'liuyao' | 'meihua' | 'xiaoliuren', context?: GuideContext): GuideSection | null {
+  if (context === undefined) return null
+  const question = (context.question ?? '').trim()
+  const direction = (context.direction ?? '').trim() || '综合'
+  const hint = kind === 'liuyao'
+    ? (LIUYAO_DIRECTION_HINTS[direction] ?? '综合看盘面整体，不单取一处。')
+    : kind === 'meihua'
+      ? '梅花以体用生克与卦象取意为主，方向只定解读落点，不另换用神。'
+      : '小六壬看落宫六神与所问之事的对应，方向只定解读落点。'
+  return {
+    heading: '所问与方向',
+    text: `所问之事：${question === '' ? '（未填写）' : question}；询问方向：${direction}。${hint}（以下为通用读法框架，取用与流派有关。）`,
+  }
+}
+
 /** 六爻：本卦/变卦、动爻、世应、六亲取用、六神。 */
-export function liuyaoGuide(result: LiuyaoResult): GuideSection[] {
+export function liuyaoGuide(result: LiuyaoResult, context?: GuideContext): GuideSection[] {
   const sections: GuideSection[] = []
+  const contextIntro = contextSection('liuyao', context)
+  if (contextIntro !== null) sections.push(contextIntro)
   sections.push({
     heading: '先看本卦与变卦',
     text: `本卦是 ${result.original.name}（上${result.original.upper}下${result.original.lower}），传统上当作事情的起点或当前状态；`
@@ -54,8 +88,10 @@ export function liuyaoGuide(result: LiuyaoResult): GuideSection[] {
 }
 
 /** 梅花易数：本互变三卦、体用生克、动爻。 */
-export function meihuaGuide(result: MeihuaResult): GuideSection[] {
+export function meihuaGuide(result: MeihuaResult, context?: GuideContext): GuideSection[] {
+  const contextIntro = contextSection('meihua', context)
   return [
+    ...(contextIntro !== null ? [contextIntro] : []),
     {
       heading: '三卦各看什么',
       text: `本卦 ${result.original.name} 传统上当作事情的开端或当前状态；互卦 ${result.mutual.name} 看作过程与内情；变卦 ${result.changed.name} 看作演变后的趋向。传统读法会把三者合看，而不是只看本卦。`,
@@ -80,8 +116,10 @@ export function meihuaGuide(result: MeihuaResult): GuideSection[] {
 }
 
 /** 小六壬：六神含义、三步顺数、断语口径。 */
-export function xiaoliurenGuide(result: XiaoLiuRenResult): GuideSection[] {
+export function xiaoliurenGuide(result: XiaoLiuRenResult, context?: GuideContext): GuideSection[] {
+  const contextIntro = contextSection('xiaoliuren', context)
   return [
+    ...(contextIntro !== null ? [contextIntro] : []),
     {
       heading: '六神各主什么',
       text: '大安主安稳、留连主拖延、速喜主喜庆、赤口主口舌、小吉主和合、空亡主落空或不确定——这是民间口诀的大意，不是对未来的断言。',

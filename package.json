@@ -22,7 +22,7 @@
     "type": "git",
     "url": "git+https://github.com/shuxidemosheng/dsh-almanac.git"
   },
-  "version": "0.25.0",
+  "version": "0.26.0",
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",

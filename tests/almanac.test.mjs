@@ -38,7 +38,7 @@ import { applyEventPatch, describeCalendarEvent, eventsOnDate, eventOccursOn, lu
 import { createCalendarRpcHandler, loadCalendarEvents } from '../lib/calendar-store.js'
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from '../lib/ritual-core.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide } from '../lib/reading-guide.js'
-import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt } from '../lib/ask-prompt.js'
+import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, DIVINATION_DIRECTIONS } from '../lib/ask-prompt.js'
 
 // —— 今日黄历 ——
 
@@ -1974,4 +1974,59 @@ test('发给模型解读：梅花 / 小六壬 / 紫微 / 灵签 prompt 均含关
   assert.ok(withQ.includes('不要断言吉凶'))
   const withoutQ = lingqianAskPrompt(sign)
   assert.ok(!withoutQ.includes('所问：'))
+})
+
+// —— 0.26.0：所问之事 + 询问方向 ——
+
+test('所问之事与询问方向（0.26.0）：prompt 回显问题/方向，未填时明确说明', () => {
+  assert.deepEqual([...DIVINATION_DIRECTIONS], ['综合', '财运', '事业', '感情', '健康', '学业', '出行'])
+  const liuyao = buildLiuyao([9, 7, 8, 6, 7, 8])
+  const withCtx = liuyaoAskPrompt(liuyao, { question: '今年适合换工作吗？', direction: '事业' })
+  assert.ok(withCtx.includes('所问之事：今年适合换工作吗？'))
+  assert.ok(withCtx.includes('询问方向：事业'))
+  assert.ok(withCtx.includes('不要断言吉凶'))
+  const noCtx = liuyaoAskPrompt(liuyao)
+  assert.ok(noCtx.includes('所问之事：未填写'))
+  assert.ok(noCtx.includes('询问方向：综合'))
+
+  const meihua = buildMeihua('2026-12-18', 14)
+  const m = meihuaAskPrompt(meihua, { question: '这笔合作能不能成', direction: '财运' })
+  assert.ok(m.includes('所问之事：这笔合作能不能成'))
+  assert.ok(m.includes('询问方向：财运'))
+
+  const xlr = buildXiaoLiuRen('2026-11-30', 12)
+  const x = xiaoliurenAskPrompt(xlr, { question: '这次出行顺利吗', direction: '出行' })
+  assert.ok(x.includes('所问之事：这次出行顺利吗'))
+  assert.ok(x.includes('询问方向：出行'))
+
+  const sign = { number: 7, title: '宋太祖黄袍加身', level: '上上', poem: ['云开月出正分明'], gloss: '前路渐明。', xiang: '云开月出之象。', items: [] }
+  const l = lingqianAskPrompt(sign, '这次面试', '事业')
+  assert.ok(l.includes('所问之事：这次面试'))
+  assert.ok(l.includes('询问方向：事业'))
+  assert.ok(l.includes('所问：这次面试'))
+  const lNo = lingqianAskPrompt(sign)
+  assert.ok(lNo.includes('所问之事：未填写'))
+  assert.ok(lNo.includes('询问方向：综合'))
+})
+
+test('读法框架带上下文（0.26.0）：首节「所问与方向」含问题与方向提示', () => {
+  const liuyao = buildLiuyao([9, 7, 8, 6, 7, 8])
+  const lSections = liuyaoGuide(liuyao, { question: '今年适合换工作吗？', direction: '事业' })
+  assert.equal(lSections[0].heading, '所问与方向')
+  assert.ok(lSections[0].text.includes('今年适合换工作吗？'))
+  assert.ok(lSections[0].text.includes('询问方向：事业'))
+  assert.ok(lSections[0].text.includes('官鬼爻'))
+  // 不传上下文时保持原样（首节不是所问与方向）
+  assert.notEqual(liuyaoGuide(liuyao)[0].heading, '所问与方向')
+
+  const meihua = buildMeihua('2026-12-18', 14)
+  const mSections = meihuaGuide(meihua, { question: '合作', direction: '财运' })
+  assert.equal(mSections[0].heading, '所问与方向')
+  assert.ok(mSections[0].text.includes('体用生克'))
+
+  const xlr = buildXiaoLiuRen('2026-11-30', 12)
+  const xSections = xiaoliurenGuide(xlr, { direction: '出行' })
+  assert.equal(xSections[0].heading, '所问与方向')
+  assert.ok(xSections[0].text.includes('所问之事：（未填写）'))
+  assert.ok(xSections[0].text.includes('落宫六神'))
 })
