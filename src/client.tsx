@@ -49,6 +49,7 @@ import {
   type CalendarEvent, type CalendarEventInput, type CalendarEventPatch, type CalendarRepeat,
 } from './calendar-core.js'
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from './ritual-core.js'
+import { ART_IMAGES } from './art-assets.js'
 import type { CheckInState } from './checkin-core.js'
 import { dailyQuote } from './quotes.js'
 import { digestOf } from './render.js'
@@ -2240,21 +2241,41 @@ function YearLetterView({ year, history, palette, onBack }: {
 }): ReactElement {
   const letter = useMemo(() => yearLetter(history, year), [history, year])
   const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
+  const dark = isDarkTheme()
   return (
     <div style={{ padding: '8px 12px 12px', fontSize: 11 }}>
       <div style={{ textAlign: 'center', fontSize: 12, fontWeight: 600, marginBottom: 6 }}>{year}年 · 年度信</div>
       <div style={{
+        position: 'relative', overflow: 'hidden',
         padding: '10px 12px', borderRadius: 8, lineHeight: 1.9, fontSize: 11,
         border: `1px dashed ${palette.revealBorder}`,
         background: `color-mix(in srgb, ${palette.gold} 6%, transparent)`,
         color: palette.ink,
       }}>
-        <div style={{ fontWeight: 600, marginBottom: 2 }}>{letter.salutation}</div>
-        {letter.paragraphs.map((paragraph, index) => (
-          <div key={index} style={{ textIndent: '2em' }}>{paragraph}</div>
-        ))}
-        <div style={{ marginTop: 6 }}>「{letter.quote.text}」—— {letter.quote.source}</div>
-        <div style={{ marginTop: 2, textAlign: 'right', color: secondary, fontSize: 10 }}>—— 来自 dsh-almanac 黄历 · 记录在本机</div>
+        {/* 年度信底纹（0.21.0）：CC0 公版仙山图，低透明度水印 */}
+        <img
+          alt=""
+          aria-hidden="true"
+          src={ART_IMAGES.mountains}
+          style={{
+            position: 'absolute', left: 0, right: 0, bottom: 0, width: '100%', height: 'auto',
+            opacity: dark ? 0.28 : 0.2,
+            filter: dark
+              ? 'sepia(0.35) saturate(0.65) brightness(1.5) contrast(0.92)'
+              : 'sepia(0.25) saturate(0.85) contrast(0.95)',
+            WebkitMaskImage: 'linear-gradient(to top, rgba(0,0,0,0.9) 10%, transparent 95%)',
+            maskImage: 'linear-gradient(to top, rgba(0,0,0,0.9) 10%, transparent 95%)',
+            pointerEvents: 'none', userSelect: 'none',
+          }}
+        />
+        <div style={{ position: 'relative', zIndex: 1 }}>
+          <div style={{ fontWeight: 600, marginBottom: 2 }}>{letter.salutation}</div>
+          {letter.paragraphs.map((paragraph, index) => (
+            <div key={index} style={{ textIndent: '2em' }}>{paragraph}</div>
+          ))}
+          <div style={{ marginTop: 6 }}>「{letter.quote.text}」—— {letter.quote.source}</div>
+          <div style={{ marginTop: 2, textAlign: 'right', color: secondary, fontSize: 10 }}>—— 来自 dsh-almanac 黄历 · 记录在本机</div>
+        </div>
       </div>
       <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
         <CopyTextButton text={letter.text} label="复制年度信" />
@@ -3242,10 +3263,26 @@ function LingqianPanel(): ReactElement {
       <div style={{ flex: 1, minWidth: 0, padding: '20px 24px', overflow: 'auto' }}>
         {sign === null
           ? (
-            <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
-              <TaijiWatermark />
+            <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 10 }}>
+              {/* 空状态配图（0.21.0）：CC0 公版道释题材册页，仅做氛围展示 */}
+              <div style={{
+                padding: 6, borderRadius: 8,
+                border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.3))',
+                background: 'color-mix(in srgb, var(--dsw-alias-state-warn-label, #b45309) 5%, transparent)',
+                boxShadow: '0 2px 12px rgba(0, 0, 0, 0.06)',
+              }}>
+                <img
+                  alt=""
+                  aria-hidden="true"
+                  src={ART_IMAGES.deities}
+                  style={{ display: 'block', width: 200, height: 'auto', borderRadius: 4, filter: 'sepia(0.16) contrast(1.02)' }}
+                />
+              </div>
               <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                 点「摇签」求一支
+              </div>
+              <div style={{ fontSize: 10, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+                配图：道释题材册页（1200s）· 克利夫兰艺术博物馆藏 · CC0
               </div>
             </div>
           )
@@ -3880,6 +3917,50 @@ function paperVars(paper: PaperTheme): CSSProperties {
   } as CSSProperties
 }
 
+// —— 民俗/玄学装饰纹样（0.21.0）：自绘 SVG，随纸本主题换色，无第三方素材 ——
+
+/** 如意云纹角花（自绘 SVG，42×42，可旋转/镜像）。 */
+function CloudCorner({ color, style }: { color: string; style?: CSSProperties }): ReactElement {
+  return (
+    <svg width="42" height="42" viewBox="0 0 48 48" fill="none" aria-hidden="true" style={{ position: 'absolute', pointerEvents: 'none', ...style }}>
+      <path d="M3 46 V16 C3 8.8 8.8 3 16 3 H46" stroke={color} strokeWidth="1.2" opacity="0.34" />
+      <path d="M8 32 C8 24 14 19 21 21 C19 14 23 8 31 8 C29 14 33 18 40 18 C35 23 34 29 28 32 C24 27 14 27 8 32 Z" stroke={color} strokeWidth="1.1" opacity="0.38" />
+      <path d="M15 16 C19 13 24 15 24 20 C24 23 21 25 18 24" stroke={color} strokeWidth="0.9" opacity="0.34" />
+      <circle cx="10" cy="10" r="1.6" fill={color} opacity="0.3" />
+    </svg>
+  )
+}
+
+/** 星宿连线暗纹：固定坐标的星点与连线（自绘，纯装饰）。 */
+const STAR_DOTS: readonly { x: number; y: number; r: number }[] = [
+  { x: 520, y: 70, r: 1.6 }, { x: 560, y: 86, r: 1.4 }, { x: 596, y: 74, r: 1.5 },
+  { x: 614, y: 104, r: 1.3 }, { x: 588, y: 128, r: 1.6 }, { x: 548, y: 132, r: 1.2 },
+  { x: 520, y: 150, r: 1.4 }, { x: 90, y: 60, r: 1.2 }, { x: 120, y: 90, r: 1.0 },
+  { x: 74, y: 120, r: 1.3 }, { x: 160, y: 160, r: 1.0 }, { x: 240, y: 70, r: 1.1 },
+  { x: 300, y: 130, r: 1.0 }, { x: 360, y: 90, r: 1.2 }, { x: 420, y: 180, r: 1.0 },
+  { x: 620, y: 220, r: 1.1 }, { x: 80, y: 300, r: 1.2 }, { x: 150, y: 340, r: 1.0 },
+  { x: 300, y: 330, r: 1.1 }, { x: 480, y: 320, r: 1.0 }, { x: 600, y: 360, r: 1.2 },
+  { x: 40, y: 220, r: 0.9 }, { x: 660, y: 60, r: 1.0 }, { x: 260, y: 250, r: 0.9 },
+]
+const STAR_LINES: readonly [number, number][] = [
+  [0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 0],
+  [7, 8], [8, 9], [7, 10], [11, 12], [12, 13], [13, 14], [15, 20],
+  [16, 17], [17, 18], [18, 19], [19, 20], [21, 9], [22, 15],
+]
+
+function StarLattice({ color }: { color: string }): ReactElement {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 680 420" preserveAspectRatio="xMidYMid slice" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}>
+      {STAR_LINES.map(([a, b], index) => {
+        const from = STAR_DOTS[a]!
+        const to = STAR_DOTS[b]!
+        return <line key={index} x1={from.x} y1={from.y} x2={to.x} y2={to.y} stroke={color} strokeWidth="0.6" opacity="0.16" />
+      })}
+      {STAR_DOTS.map((dot, index) => <circle key={index} cx={dot.x} cy={dot.y} r={dot.r} fill={color} opacity="0.3" />)}
+    </svg>
+  )
+}
+
 function DivinationView(): ReactElement {
   const [method, setMethod] = useState<DivinationMethod>('liuyao')
   const paper = isDarkTheme() ? PAPER_DARK : PAPER_LIGHT
@@ -3891,13 +3972,35 @@ function DivinationView(): ReactElement {
       backgroundImage: PAPER_GRAIN,
       boxSizing: 'border-box', width: '100%', height: '100%',
       display: 'flex', flexDirection: 'column', overflow: 'hidden',
+      position: 'relative',
       color: 'var(--dsw-alias-label-primary, #1f2328)',
       fontFamily: 'inherit',
     }}>
+      {/* 装饰层（0.21.0）：公版仙山图水印（CC0）+ 星宿连线 + 云纹角花；全部本地资源，无网络请求 */}
+      <img
+        alt=""
+        aria-hidden="true"
+        src={ART_IMAGES.mountains}
+        style={{
+          position: 'absolute', left: 0, right: 0, bottom: 0, width: '100%', height: 'auto',
+          opacity: paper === PAPER_DARK ? 0.28 : 0.26,
+          filter: paper === PAPER_DARK
+            ? 'sepia(0.35) saturate(0.65) brightness(1.5) contrast(0.92)'
+            : 'sepia(0.25) saturate(0.85) contrast(0.95)',
+          WebkitMaskImage: 'linear-gradient(to top, rgba(0,0,0,0.95) 10%, transparent 92%)',
+          maskImage: 'linear-gradient(to top, rgba(0,0,0,0.95) 10%, transparent 92%)',
+          pointerEvents: 'none', userSelect: 'none',
+        }}
+      />
+      <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+        <StarLattice color={paper.gold} />
+        <CloudCorner color={paper.gold} style={{ bottom: 2, right: 2, transform: 'scale(-1,-1)' }} />
+      </div>
       {/* 方法切换 */}
       <div style={{
         display: 'flex', gap: 4, padding: '10px 20px', flexShrink: 0,
         borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
+        position: 'relative', zIndex: 1,
       }}>
         {DIVINATION_METHODS.map(item => (
           <button
@@ -3926,12 +4029,14 @@ function DivinationView(): ReactElement {
         ))}
       </div>
 
-      {/* 主体：按方法渲染对应面板 */}
-      {method === 'liuyao' && <LiuyaoPanel />}
-      {method === 'meihua' && <MeihuaPanel />}
-      {method === 'lingqian' && <LingqianPanel />}
-      {method === 'xiaoliuren' && <XiaoLiuRenPanel />}
-      {method === 'ziwei' && <ZiweiPanel />}
+      {/* 主体：按方法渲染对应面板（内容层压在装饰层之上） */}
+      <div style={{ position: 'relative', zIndex: 1, flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        {method === 'liuyao' && <LiuyaoPanel />}
+        {method === 'meihua' && <MeihuaPanel />}
+        {method === 'lingqian' && <LingqianPanel />}
+        {method === 'xiaoliuren' && <XiaoLiuRenPanel />}
+        {method === 'ziwei' && <ZiweiPanel />}
+      </div>
     </div>
   )
 }
