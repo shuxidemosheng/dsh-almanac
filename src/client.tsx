@@ -2373,43 +2373,105 @@ const DIVINATION_METHODS: readonly { id: DivinationMethod; label: string; ready:
   { id: 'ziwei', label: '紫微', ready: true },
 ]
 
-/**
- * 空状态水印：先天八卦爻环 + 太极，104px，低透明。
- *
- * 用 SVG 而不是字符 ☯：线条可控（阳爻整条、阴爻断开），
- * 颜色走 currentColor（父级设 label-secondary），深浅主题都能看。
- * 八卦按先天次序排（乾南、兑东南…坤北），爻线自底向上：
- * 1 = 阳爻（整条），0 = 阴爻（断开）。
- */
-function TaijiWatermark({ size = 104 }: { size?: number }): ReactElement {
-  const trigrams: readonly (readonly number[])[] = [
-    [1, 1, 1], [1, 1, 0], [1, 0, 1], [1, 0, 0],
-    [0, 1, 1], [0, 1, 0], [0, 0, 1], [0, 0, 0],
-  ]
+// —— 各占卜面板的空状态器物纹样（0.22.0）：自绘 SVG，一套线条语言、各用各的器物 ——
+
+const EMBLEM_STYLE = { opacity: 0.42, color: 'var(--dsw-alias-label-secondary, #6b7280)' } as const
+
+/** 六爻：三枚古钱（外圆内方，带四角小纹）。 */
+function LiuyaoEmblem(): ReactElement {
+  const coin = (cx: number, cy: number, rotation: number, key: string): ReactElement => (
+    <g key={key} transform={`translate(${cx} ${cy}) rotate(${rotation})`}>
+      <circle r="23" fill="none" stroke="currentColor" strokeWidth="1.2" />
+      <circle r="19.5" fill="none" stroke="currentColor" strokeWidth="0.7" opacity="0.55" />
+      <rect x="-6.5" y="-6.5" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.1" />
+      <path d="M-14 -4 h4 M-14 4 h4 M10 -4 h4 M10 4 h4 M-4 -14 v4 M4 -14 v4 M-4 10 v4 M4 10 v4" stroke="currentColor" strokeWidth="1" opacity="0.55" />
+    </g>
+  )
   return (
-    <svg
-      width={size} height={size} viewBox="0 0 120 120" aria-hidden="true"
-      style={{ opacity: 0.2, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}
-    >
-      <circle cx="60" cy="60" r="56" fill="none" stroke="currentColor" strokeWidth="1" />
-      <circle cx="60" cy="60" r="52" fill="none" stroke="currentColor" strokeWidth="0.6" opacity="0.45" />
-      {trigrams.map((bars, index) => (
-        <g key={index} transform={`rotate(${index * 45} 60 60) translate(60 5)`}>
-          {bars.map((solid, row) => solid === 1
-            ? <rect key={row} x={-7} y={row * 3} width={14} height={1.6} fill="currentColor" />
-            : (
-              <g key={row}>
-                <rect x={-7} y={row * 3} width={5.6} height={1.6} fill="currentColor" />
-                <rect x={1.4} y={row * 3} width={5.6} height={1.6} fill="currentColor" />
-              </g>
-            ))}
+    <svg width="116" height="116" viewBox="0 0 120 120" aria-hidden="true" style={EMBLEM_STYLE}>
+      {coin(60, 32, -8, 'a')}
+      {coin(36, 78, 10, 'b')}
+      {coin(84, 78, -14, 'c')}
+    </svg>
+  )
+}
+
+/** 梅花易数：梅枝与五瓣梅花。 */
+function MeihuaEmblem(): ReactElement {
+  const blossom = (cx: number, cy: number, r: number, key: string): ReactElement => (
+    <g key={key} transform={`translate(${cx} ${cy})`}>
+      {[0, 72, 144, 216, 288].map(deg => (
+        <circle key={deg} cx="0" cy={-r} r={r * 0.56} transform={`rotate(${deg})`} fill="none" stroke="currentColor" strokeWidth="1.05" />
+      ))}
+      <circle r={r * 0.34} fill="none" stroke="currentColor" strokeWidth="0.9" />
+      <circle r={r * 0.14} fill="currentColor" opacity="0.75" />
+    </g>
+  )
+  return (
+    <svg width="116" height="116" viewBox="0 0 120 120" aria-hidden="true" style={EMBLEM_STYLE}>
+      <path d="M18 102 C34 86 42 76 52 66 C66 54 76 42 86 28" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M52 66 C64 70 78 70 94 60" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+      <path d="M40 82 C30 74 24 62 24 48" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+      {blossom(58, 62, 15, 'b1')}
+      {blossom(88, 26, 9, 'b2')}
+      <circle cx="72" cy="44" r="3.2" fill="currentColor" opacity="0.65" />
+      <circle cx="96" cy="58" r="2.8" fill="currentColor" opacity="0.6" />
+      <circle cx="24" cy="46" r="2.6" fill="currentColor" opacity="0.55" />
+    </svg>
+  )
+}
+
+/** 小六壬：六宫掌诀环（六宫点位 + 顺数虚线弧 + 箭头）。 */
+function XiaoLiuRenEmblem(): ReactElement {
+  const nodes = Array.from({ length: 6 }, (_, index) => {
+    const angle = (-90 + index * 60) * (Math.PI / 180)
+    return { x: 60 + Math.cos(angle) * 42, y: 60 + Math.sin(angle) * 42 }
+  })
+  return (
+    <svg width="116" height="116" viewBox="0 0 120 120" aria-hidden="true" style={EMBLEM_STYLE}>
+      <circle cx="60" cy="60" r="42" fill="none" stroke="currentColor" strokeWidth="0.8" opacity="0.45" strokeDasharray="2 4" />
+      <path d="M60 18 A42 42 0 0 1 96.4 81" fill="none" stroke="currentColor" strokeWidth="1" opacity="0.6" />
+      <path d="M96.4 81 l-5.2 -2.4 M96.4 81 l0.6 -5.6" stroke="currentColor" strokeWidth="1" fill="none" opacity="0.6" />
+      {nodes.map((node, index) => (
+        <g key={index} transform={`translate(${node.x} ${node.y})`}>
+          <circle r="11" fill="none" stroke="currentColor" strokeWidth="1.1" />
+          {index === 0
+            ? <circle r="3.8" fill="currentColor" opacity="0.75" />
+            : <circle r="2.6" fill="none" stroke="currentColor" strokeWidth="0.9" opacity="0.7" />}
         </g>
       ))}
-      {/* 太极：外圈 + 阴阳分界（两段半圆 S 形）+ 两个鱼眼 */}
-      <circle cx="60" cy="60" r="26" fill="none" stroke="currentColor" strokeWidth="1.2" />
-      <path d="M60 34 A13 13 0 0 1 60 60 A13 13 0 0 0 60 86 A26 26 0 0 0 60 34 Z" fill="currentColor" opacity="0.65" />
-      <circle cx="60" cy="47" r="3.2" fill="currentColor" opacity="0.95" />
-      <circle cx="60" cy="73" r="3.2" fill="currentColor" opacity="0.3" />
+      {/* 掌心：三道短爻纹 */}
+      <path d="M49 60 h22 M49 67 h15 M57 53 h15" stroke="currentColor" strokeWidth="1.1" opacity="0.55" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 紫微斗数：星盘（同心圆 + 十二宫刻度 + 北斗星点）。 */
+function ZiweiEmblem(): ReactElement {
+  const stars: readonly [number, number][] = [
+    [50, 36], [58, 30], [66, 34], [72, 42], [66, 50], [58, 52], [52, 46],
+  ]
+  const links: readonly [number, number][] = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6]]
+  return (
+    <svg width="116" height="116" viewBox="0 0 120 120" aria-hidden="true" style={EMBLEM_STYLE}>
+      <circle cx="60" cy="60" r="50" fill="none" stroke="currentColor" strokeWidth="1.1" />
+      <circle cx="60" cy="60" r="42" fill="none" stroke="currentColor" strokeWidth="0.7" opacity="0.55" />
+      <circle cx="60" cy="60" r="24" fill="none" stroke="currentColor" strokeWidth="0.8" opacity="0.5" />
+      {Array.from({ length: 12 }, (_, index) => (
+        <line key={index} x1="60" y1="10" x2="60" y2="18" stroke="currentColor" strokeWidth="1" opacity="0.65" transform={`rotate(${index * 30} 60 60)`} />
+      ))}
+      {Array.from({ length: 12 }, (_, index) => (
+        <line key={index} x1="60" y1="36" x2="60" y2="42" stroke="currentColor" strokeWidth="0.6" opacity="0.4" transform={`rotate(${index * 30 + 15} 60 60)`} />
+      ))}
+      {links.map(([a, b], index) => (
+        <line key={index} x1={stars[a]![0]} y1={stars[a]![1]} x2={stars[b]![0]} y2={stars[b]![1]} stroke="currentColor" strokeWidth="0.9" opacity="0.65" />
+      ))}
+      {stars.map(([x, y], index) => <circle key={index} cx={x} cy={y} r={index === 3 ? 2.2 : 1.5} fill="currentColor" opacity="0.8" />)}
+      {/* 零星星点 */}
+      <circle cx="84" cy="74" r="1.3" fill="currentColor" opacity="0.55" />
+      <circle cx="38" cy="78" r="1.1" fill="currentColor" opacity="0.5" />
+      <circle cx="80" cy="88" r="1" fill="currentColor" opacity="0.45" />
+      <circle cx="44" cy="66" r="0.9" fill="currentColor" opacity="0.45" />
     </svg>
   )
 }
@@ -2869,7 +2931,7 @@ function LiuyaoPanel(): ReactElement {
         {result === null
           ? (
             <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
-              <TaijiWatermark />
+              <LiuyaoEmblem />
               <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                 点「摇卦」起一卦，或按手中所摇输入六爻
               </div>
@@ -3033,10 +3095,9 @@ function MeihuaPanel(): ReactElement {
   return (
     <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
       <div style={{
-        width: 232, flexShrink: 0, padding: '20px 18px', boxSizing: 'border-box', overflow: 'auto',
+        width: 244, flexShrink: 0, padding: '20px 18px', overflow: 'auto',
         borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
-        // 垂直居中放在容器上：内层再用 margin auto 会与 overflow 打架，导致文字撑破左右 padding
-        display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 12,
+        display: 'flex', flexDirection: 'column', gap: 12,
       }}>
         <button
           type="button"
@@ -3068,7 +3129,7 @@ function MeihuaPanel(): ReactElement {
           onClear={forget}
         />
 
-        <div style={{ fontSize: 11, lineHeight: 1.7, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+        <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.7, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
           年支序数 + 农历月 + 农历日 起上卦，加时辰数起下卦，总数取动爻。经度仅用于真太阳时校正，不填按钟表时间。
         </div>
       </div>
@@ -3079,7 +3140,7 @@ function MeihuaPanel(): ReactElement {
           {result === null
             ? (
               <div style={{ padding: '80px 0', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
-                <TaijiWatermark />
+                <MeihuaEmblem />
                 <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                   点「时间起卦」，或指定日期时辰
                 </div>
@@ -3281,9 +3342,6 @@ function LingqianPanel(): ReactElement {
               <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                 点「摇签」求一支
               </div>
-              <div style={{ fontSize: 10, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
-                配图：道释题材册页（1200s）· 克利夫兰艺术博物馆藏 · CC0
-              </div>
             </div>
           )
           : <LingqianBoard sign={sign} question={question} />}
@@ -3461,7 +3519,7 @@ function XiaoLiuRenPanel(): ReactElement {
         {result === null
           ? (
             <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
-              <TaijiWatermark />
+              <XiaoLiuRenEmblem />
               <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                 点「起课」，或指定时刻复盘
               </div>
@@ -3835,7 +3893,7 @@ function ZiweiPanel(): ReactElement {
         {chart === null
           ? (
             <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
-              <TaijiWatermark />
+              <ZiweiEmblem />
               <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                 填入出生日期与时辰后排盘
               </div>
