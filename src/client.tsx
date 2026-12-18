@@ -906,29 +906,34 @@ function AskChip(props: unknown): ReactElement | null {
   const prompt = useSyncExternalStore(lastAskStore.subscribe, lastAskStore.getSnapshot)
   const mode = useSyncExternalStore(seatsStore.subscribe, seatsStore.getSnapshot)
   const [sent, setSent] = useState(false)
-  // quiet 档：槽位照占、actions 照收，但不画按钮（面板内「发给模型解读」仍可直发）
-  if (prompt === null || mode === 'quiet') return null
+  // quiet / off 档不画按钮（off 时槽位本应已释放，这里再兜一层）
+  if (mode !== 'on') return null
   const active = actions ?? composerActions
+  const hasPrompt = prompt !== null
   return (
     <button
       type="button"
-      title={active !== null ? '把上一张卦/盘/签的摘要发进对话窗' : '输入框接口尚未就绪'}
-      disabled={active === null}
+      title={!hasPrompt
+        ? '先在占卜面板起一卦 / 排一盘，再来问模型'
+        : active !== null
+          ? '把上一张卦/盘/签的摘要发进对话窗'
+          : '输入框接口尚未就绪'}
+      disabled={!hasPrompt || active === null}
       onClick={() => {
-        if (askModel(prompt)) {
+        if (prompt !== null && askModel(prompt)) {
           setSent(true)
           window.setTimeout(() => setSent(false), 1600)
         }
       }}
       style={{
         display: 'inline-flex', alignItems: 'center', gap: 4,
-        padding: '4px 10px', fontSize: 12, lineHeight: 1.4, whiteSpace: 'nowrap',
+        padding: '4px 9px', fontSize: 12, lineHeight: 1.4, whiteSpace: 'nowrap',
         borderRadius: 'var(--dsw-radius-sm, 8px)',
-        border: '1px solid color-mix(in srgb, #b08d3f 55%, transparent)',
-        background: 'color-mix(in srgb, #b08d3f 12%, transparent)',
+        border: '1px solid color-mix(in srgb, var(--dsh-almanac-paper-gold, #b08d3f) 55%, transparent)',
+        background: 'color-mix(in srgb, var(--dsh-almanac-paper-gold, #b08d3f) 12%, transparent)',
         color: 'var(--dsw-alias-label-primary, #1f2328)',
-        cursor: active === null ? 'default' : 'pointer',
-        opacity: active === null ? 0.6 : 1,
+        cursor: hasPrompt && active !== null ? 'pointer' : 'default',
+        opacity: hasPrompt && active !== null ? 1 : 0.55,
       }}
     >{sent ? '已发送 ✓' : '占卜问'}</button>
   )
@@ -992,6 +997,153 @@ function normalizeDirection(raw: string | undefined): DivinationDirection {
   return (DIVINATION_DIRECTIONS as readonly string[]).includes(raw ?? '') ? (raw as DivinationDirection) : '综合'
 }
 
+interface PaperSelectOption {
+  value: string
+  label: string
+}
+
+/**
+ * 纸本风格下拉（0.27.0）：替代原生 <select>。
+ * 原生 option 弹层由系统绘制，深色下是白底浅字，与纸本主题割裂；这里自绘
+ * 按钮 + fixed 定位的列表（避免被滚动容器裁剪），配色全部走纸本 CSS 变量。
+ */
+function PaperSelect({ value, options, onChange, ariaLabel, style }: {
+  value: string
+  options: readonly PaperSelectOption[]
+  onChange: (value: string) => void
+  ariaLabel?: string
+  style?: CSSProperties
+}): ReactElement {
+  const [open, setOpen] = useState(false)
+  const [menu, setMenu] = useState<{ left: number; top: number; width: number } | null>(null)
+  const buttonRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const current = options.find(option => option.value === value)?.label ?? value
+
+  const toggle = (): void => {
+    if (open) {
+      setOpen(false)
+      return
+    }
+    const rect = buttonRef.current?.getBoundingClientRect()
+    if (rect === undefined) return
+    const width = Math.max(rect.width, 112)
+    const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8))
+    const estimated = Math.min(options.length * 32 + 10, 240)
+    const spaceBelow = window.innerHeight - rect.bottom
+    const top = spaceBelow >= estimated + 8
+      ? rect.bottom + 4
+      : Math.max(8, rect.top - 4 - estimated)
+    setMenu({ left, top, width })
+    setOpen(true)
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target as Node
+      if (buttonRef.current?.contains(target) === true || menuRef.current?.contains(target) === true) return
+      setOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        setOpen(false)
+        buttonRef.current?.focus()
+      }
+    }
+    const onScrollOrResize = (): void => { setOpen(false) }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown)
+    window.addEventListener('resize', onScrollOrResize)
+    window.addEventListener('scroll', onScrollOrResize, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('resize', onScrollOrResize)
+      window.removeEventListener('scroll', onScrollOrResize, true)
+    }
+  }, [open])
+
+  const baseButton: CSSProperties = {
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6,
+    width: '100%', boxSizing: 'border-box', textAlign: 'left',
+    padding: '7px 9px', fontSize: 12, lineHeight: 1.5, fontFamily: 'inherit',
+    borderRadius: 'var(--dsw-radius-sm, 8px)',
+    border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))',
+    background: 'color-mix(in srgb, var(--dsh-almanac-paper-gold, #96762e) 5%, transparent)',
+    color: 'var(--dsw-alias-label-primary, #1f2328)',
+    cursor: 'pointer', appearance: 'none', WebkitAppearance: 'none',
+  }
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        role="combobox"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={ariaLabel}
+        onClick={toggle}
+        style={{ ...baseButton, ...style }}
+      >
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{current}</span>
+        <span aria-hidden="true" style={{ fontSize: 9, opacity: 0.65, flexShrink: 0, transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s ease' }}>▾</span>
+      </button>
+      {open && menu !== null && (
+        <div
+          ref={menuRef}
+          role="listbox"
+          aria-label={ariaLabel}
+          style={{
+            position: 'fixed', left: menu.left, top: menu.top, width: menu.width, zIndex: 100000,
+            maxHeight: 240, overflowY: 'auto', padding: 4, boxSizing: 'border-box',
+            borderRadius: 10,
+            border: '1px solid var(--dsw-alias-border-l2, rgba(120,95,40,0.4))',
+            background: 'var(--dsh-almanac-paper-bg, #f8f2e4)',
+            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.22), 0 0 0 1px color-mix(in srgb, var(--dsh-almanac-paper-gold, #96762e) 14%, transparent)',
+            fontFamily: 'inherit',
+          }}
+        >
+          {options.map(option => {
+            const selected = option.value === value
+            return (
+              <div
+                key={option.value}
+                role="option"
+                aria-selected={selected}
+                onClick={() => {
+                  onChange(option.value)
+                  setOpen(false)
+                  buttonRef.current?.focus()
+                }}
+                onMouseEnter={event => {
+                  event.currentTarget.style.background = 'color-mix(in srgb, var(--dsh-almanac-paper-gold, #96762e) 12%, transparent)'
+                }}
+                onMouseLeave={event => {
+                  event.currentTarget.style.background = selected
+                    ? 'color-mix(in srgb, var(--dsh-almanac-paper-gold, #96762e) 16%, transparent)'
+                    : 'transparent'
+                }}
+                style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+                  padding: '6px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 12, lineHeight: 1.6,
+                  color: selected ? 'var(--dsh-almanac-paper-gold, #96762e)' : 'var(--dsw-alias-label-primary, #1f2328)',
+                  background: selected ? 'color-mix(in srgb, var(--dsh-almanac-paper-gold, #96762e) 16%, transparent)' : 'transparent',
+                  fontWeight: selected ? 600 : 400,
+                }}
+              >
+                <span>{option.label}</span>
+                {selected && <span aria-hidden="true" style={{ fontSize: 10 }}>✓</span>}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </>
+  )
+}
+
 /** 所问之事（可空）+ 询问方向下拉：六爻/梅花/小六壬/灵签左栏共用。 */
 function AskContextFields({ question, onQuestion, direction, onDirection, placeholder = '如：今年是否适合换工作？' }: {
   question: string
@@ -1010,18 +1162,21 @@ function AskContextFields({ question, onQuestion, direction, onDirection, placeh
         onChange={event => { onQuestion(event.target.value) }}
         placeholder={placeholder}
         rows={2}
-        style={{ ...askFieldStyle, resize: 'vertical', lineHeight: 1.5 }}
+        style={{
+          ...askFieldStyle,
+          resize: 'none', lineHeight: 1.6,
+          background: 'color-mix(in srgb, var(--dsh-almanac-paper-gold, #96762e) 4%, transparent)',
+        }}
       />
       <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)', textAlign: 'center' }}>
         询问方向
       </div>
-      <select
+      <PaperSelect
         value={direction}
-        onChange={event => { onDirection(normalizeDirection(event.target.value)) }}
-        style={askFieldStyle}
-      >
-        {DIVINATION_DIRECTIONS.map(item => <option key={item} value={item}>{item}</option>)}
-      </select>
+        options={DIVINATION_DIRECTIONS.map(item => ({ value: item, label: item }))}
+        onChange={value => { onDirection(normalizeDirection(value)) }}
+        ariaLabel="询问方向"
+      />
     </div>
   )
 }
@@ -2240,22 +2395,20 @@ function EventsView({ palette, snapshot, onBack }: {
               title="时间（留空 = 全天）"
               onChange={event => setTime(event.target.value)}
             />
-            <select
-              style={eventFieldStyle}
+            <PaperSelect
               value={repeat}
-              title="重复方式"
-              onChange={event => setRepeat(event.target.value as CalendarRepeat)}
-            >
-              {CALENDAR_REPEATS.map(value => <option key={value} value={value}>{repeatLabel(value)}</option>)}
-            </select>
-            <select
-              style={eventFieldStyle}
-              value={remindBefore}
-              title="提前提醒"
-              onChange={event => setRemindBefore(Number(event.target.value))}
-            >
-              {REMIND_PRESETS.map(minutes => <option key={minutes} value={minutes}>{formatRemindBefore(minutes)}</option>)}
-            </select>
+              options={CALENDAR_REPEATS.map(value => ({ value, label: repeatLabel(value) }))}
+              onChange={value => { setRepeat(value as CalendarRepeat) }}
+              ariaLabel="重复方式"
+              style={{ padding: '3px 7px', fontSize: 11, borderRadius: 6, background: 'transparent' }}
+            />
+            <PaperSelect
+              value={String(remindBefore)}
+              options={REMIND_PRESETS.map(minutes => ({ value: String(minutes), label: formatRemindBefore(minutes) }))}
+              onChange={value => { setRemindBefore(Number(value)) }}
+              ariaLabel="提前提醒"
+              style={{ padding: '3px 7px', fontSize: 11, borderRadius: 6, background: 'transparent' }}
+            />
             <input
               style={{ ...eventFieldStyle, gridColumn: '1 / -1' }}
               placeholder="备注（可选）"
@@ -4339,6 +4492,11 @@ function paperVars(paper: PaperTheme): CSSProperties {
     '--dsw-alias-state-warn-label': paper.gold,
     '--dsw-alias-success': paper.green,
     '--dsw-menu-surface-fill': paper.surface,
+    // 0.27.0：自绘纸本下拉/纸面控件用的实色变量（surface 是半透明的，弹层需要实底）
+    '--dsh-almanac-paper-bg': paper.bg,
+    '--dsh-almanac-paper-gold': paper.gold,
+    '--dsh-almanac-paper-red': paper.red,
+    '--dsh-almanac-paper-ink': paper.ink,
   } as CSSProperties
 }
 
