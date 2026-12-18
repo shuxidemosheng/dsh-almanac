@@ -366,7 +366,12 @@ const calendarStore = (() => {
     if (rpc === null) return '当前宿主版本不支持本地日程'
     try {
       const res = await rpc.call('/almanac-calendar', 'add', input)
-      if (res.ok === true) { await refresh(); return null }
+      if (res.ok === true) {
+        await refresh()
+        // 新建后立刻检查一次：若时间就是当前时刻，不必等下一轮 15s 轮询
+        checkCalendarReminders()
+        return null
+      }
       return res.error?.message ?? '保存日程失败'
     } catch (error) {
       return error instanceof Error ? error.message : String(error)
@@ -422,25 +427,30 @@ function writeNotified(map: Record<string, boolean>): void {
   try { window.localStorage.setItem(NOTIFIED_KEY, JSON.stringify(map)) } catch { /* 忽略 */ }
 }
 
-/** 弹系统通知；不可用/被拒时退回卡片内横幅。 */
+/**
+ * 到点提醒（0.18.0，0.18.1 调整）：卡片内横幅必定显示，系统通知同时尝试。
+ * 桌面端网页 Notification 可能静默失败（构造不抛错但 Windows 不弹），
+ * 因此不能把"构造成功"当作已提醒——横幅才是保底通道。
+ */
 function showReminder(text: string): void {
+  // 1) 横幅保底：若卡片被收起/隐藏，自动展开，确保用户看得到
   try {
-    if (typeof Notification !== 'undefined') {
-      const deliver = (): boolean => {
-        try { new Notification('黄历日程', { body: text }); return true } catch { return false }
-      }
-      if (Notification.permission === 'granted') {
-        if (deliver()) return
-      } else if (Notification.permission === 'default') {
-        void Notification.requestPermission().then(result => {
-          if (result === 'granted' && deliver()) return
-          reminderBannerStore.show(text)
-        }).catch(() => { reminderBannerStore.show(text) })
-        return
-      }
-    }
-  } catch { /* 走横幅兜底 */ }
+    uiStore.set({ hidden: false, minimized: false }, { persist: true })
+  } catch { /* 忽略 */ }
   reminderBannerStore.show(text)
+  // 2) 再尝试系统通知（已授权直接弹；未请求则询问一次）
+  try {
+    if (typeof Notification === 'undefined') return
+    const deliver = (): void => {
+      try { new Notification('黄历日程', { body: text }) } catch { /* 系统通知失败不影响横幅 */ }
+    }
+    if (Notification.permission === 'granted') { deliver(); return }
+    if (Notification.permission === 'default') {
+      void Notification.requestPermission().then(result => {
+        if (result === 'granted') deliver()
+      }).catch(() => { /* 忽略：横幅已显示 */ })
+    }
+  } catch { /* 忽略：横幅已显示 */ }
 }
 
 function formatRemindBefore(minutes: number): string {
@@ -1617,6 +1627,14 @@ const eventFieldStyle: CSSProperties = {
   fontFamily: 'inherit',
 }
 
+/** 当前环境的系统通知权限说明（供日程页展示/排查）。 */
+function notificationPermissionText(): string {
+  if (typeof Notification === 'undefined') return '不可用（仅卡片横幅）'
+  if (Notification.permission === 'granted') return '已授权（到点弹系统通知 + 卡片横幅）'
+  if (Notification.permission === 'denied') return '已拒绝（仅卡片横幅）'
+  return '未请求（首次提醒时询问）'
+}
+
 /** 日程视图：新建/删除事件 + 列表 + 提醒说明；数据经 RPC 存服务端 JSON 文件。 */
 function EventsView({ palette, snapshot, onBack }: {
   palette: Palette
@@ -1631,6 +1649,8 @@ function EventsView({ palette, snapshot, onBack }: {
   const [note, setNote] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // 仅用于「测试提醒」后刷新系统通知权限文案
+  const [, setPermTick] = useState(0)
   const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
 
   const submit = (): void => {
@@ -1747,6 +1767,19 @@ function EventsView({ palette, snapshot, onBack }: {
             <span style={{ color: secondary, fontSize: 10 }}>时间留空 = 全天（按 09:00 提醒）</span>
           </div>
           {error !== null && <div style={{ marginTop: 4, color: palette.ji, fontSize: 10 }}>{error}</div>}
+          <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6, fontSize: 10, color: secondary, flexWrap: 'wrap' }}>
+            <span>系统通知：{notificationPermissionText()}</span>
+            <button
+              onClick={() => {
+                const now = new Date()
+                const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+                showReminder(`测试提醒 · ${hm}`)
+                window.setTimeout(() => setPermTick(tick => tick + 1), 600)
+              }}
+              title="立即触发一条测试提醒（卡片横幅 + 尝试系统通知）"
+              style={{ border: 'none', background: 'transparent', color: palette.seal, cursor: 'pointer', fontSize: 10, padding: 0, textDecoration: 'underline' }}
+            >测试提醒</button>
+          </div>
           <div style={{ marginTop: 8 }}>
             {snapshot.events.length === 0
               ? <div style={{ color: secondary, fontSize: 10 }}>还没有日程。添加后会在月历格子里显示 • 标记，到点在应用内提醒。</div>
@@ -1776,7 +1809,8 @@ function EventsView({ palette, snapshot, onBack }: {
         </>
       )}
       <div style={{ marginTop: 8, color: secondary, fontSize: 10, lineHeight: 1.6 }}>
-        提醒仅在应用运行时生效（窗口最小化/后台可能延迟）；关闭应用不会提醒。
+        到点提醒：卡片顶部必定显示提醒横幅（卡片收起/隐藏时会自动展开），同时尝试弹系统通知。
+        仅应用运行时生效（窗口在后台可能有延迟）；关闭应用不会提醒。
         农历周年按农历月/日匹配，闰月按本月计。日程保存在本机，不联网。
       </div>
       <div style={{ marginTop: 6 }}>
@@ -3595,7 +3629,7 @@ function applyInner(ctx: ClientCtx): void {
   clientCtx = ctx
   void calendarStore.refresh().then(() => { checkCalendarReminders() })
   if (win.__dshAlmanacCalendarTimer !== undefined) window.clearInterval(win.__dshAlmanacCalendarTimer)
-  win.__dshAlmanacCalendarTimer = window.setInterval(() => { checkCalendarReminders() }, 30_000)
+  win.__dshAlmanacCalendarTimer = window.setInterval(() => { checkCalendarReminders() }, 15_000)
   const onCalendarVisible = (): void => {
     if (document.visibilityState === 'hidden') return
     void calendarStore.refresh().then(() => { checkCalendarReminders() })
