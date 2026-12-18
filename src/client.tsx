@@ -608,6 +608,9 @@ const headerBarStyle: CSSProperties = {
   cursor: 'move',
   userSelect: 'none',
   touchAction: 'none',
+  // 0.23.0：压在背景装饰层（zIndex 0）之上
+  position: 'relative',
+  zIndex: 1,
 }
 
 const titleStyle: CSSProperties = {
@@ -707,6 +710,7 @@ const gripStyle: CSSProperties = {
   height: 18,
   cursor: 'nwse-resize',
   touchAction: 'none',
+  zIndex: 2,
 }
 
 /** 宜/忌列表压缩成前 n 项 + "等"。 */
@@ -1229,6 +1233,22 @@ function AlmanacPanel(): ReactElement {
 
   return (
     <div ref={panelRef} style={panelStyle}>
+      {/* 背景装饰（0.23.0）：CC0 仙山图水印（放大铺在中下部，避开纯底部被打卡区遮住）；不拦截事件、压在内容之下 */}
+      <div aria-hidden="true" style={{ position: 'absolute', inset: 0, overflow: 'hidden', borderRadius: 'inherit', pointerEvents: 'none', zIndex: 0 }}>
+        <img
+          alt=""
+          src={ART_IMAGES.mountains}
+          style={{
+            position: 'absolute', left: '-25%', bottom: '26%', width: '150%', maxWidth: 'none', height: 'auto',
+            opacity: dark ? 0.20 : 0.22,
+            filter: dark
+              ? 'sepia(0.35) saturate(0.65) brightness(1.5) contrast(0.92)'
+              : 'sepia(0.3) saturate(0.8) contrast(0.95)',
+            WebkitMaskImage: 'linear-gradient(to top, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.6) 55%, transparent 100%)',
+            maskImage: 'linear-gradient(to top, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.6) 55%, transparent 100%)',
+          }}
+        />
+      </div>
       {/* 标题栏：拖动把手 + 点击/双击整行展开收起 + 最小化/关闭 */}
       <div
         style={{ ...headerBarStyle, cursor: minimized ? 'pointer' : 'move' }}
@@ -1299,6 +1319,7 @@ function AlmanacPanel(): ReactElement {
           flexShrink: 0, display: 'flex', alignItems: 'center', gap: 6, padding: '4px 10px',
           background: `color-mix(in srgb, ${palette.seal} 10%, transparent)`,
           borderBottom: `1px solid ${palette.revealBorder}`, fontSize: 11,
+          position: 'relative', zIndex: 1,
         }}>
           <span style={{ color: palette.seal }}>⏰</span>
           <span style={{ flex: 1, color: palette.ink }}>{reminderBanner}</span>
@@ -1312,8 +1333,8 @@ function AlmanacPanel(): ReactElement {
       {/* 正文（flex:1 滚动区）+ 钉底的打卡行（flexShrink:0，永远可见；运势面超高时行内滚动） */}
       {!minimized && (
         <div style={view === 'day'
-          ? { ...bodyStyle, flex: '1 1 auto', minHeight: 40, overflowY: 'auto' }
-          : { flex: '1 1 auto', minHeight: 40, overflowY: 'auto' }}>
+          ? { ...bodyStyle, flex: '1 1 auto', minHeight: 40, overflowY: 'auto', position: 'relative', zIndex: 1 }
+          : { flex: '1 1 auto', minHeight: 40, overflowY: 'auto', position: 'relative', zIndex: 1 }}>
           {view === 'events'
             ? (
               <EventsView
@@ -1387,7 +1408,7 @@ function AlmanacPanel(): ReactElement {
       {/* 打卡区只在"今天"出现：打卡/今日运势只对当天成立，回看历史日期时藏起来，
           避免出现"给 12 月 5 日打卡"这种无意义操作 */}
       {!minimized && view === 'day' && snap.viewingToday && (
-        <div style={{ padding: '0 14px 10px', flexShrink: 0, overflowY: 'auto', maxHeight: '62%' }}>
+        <div style={{ padding: '0 14px 10px', flexShrink: 0, overflowY: 'auto', maxHeight: '62%', position: 'relative', zIndex: 1 }}>
           <CheckInSection almanac={snap.data} palette={palette} />
         </div>
       )}
