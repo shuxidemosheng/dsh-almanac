@@ -396,24 +396,28 @@ interface Palette {
 }
 
 function paletteFor(dark: boolean): Palette {
+  // 0.13.0 纸本主题：色板直接取自 PAPER_LIGHT / PAPER_DARK，和占卜视图的
+  // 墨 / 朱红 / 旧金 / 墨绿同一套值，黄历卡片与占卜面板并排时不会两套红。
   return dark
     ? {
-        yi: 'var(--dsw-alias-success, #8fbf8f)',
-        ji: 'var(--dsw-alias-label-error, #df8f8f)',
-        seal: '#e06550',
-        revealBg: 'rgba(255, 255, 255, 0.04)',
-        revealBorder: 'rgba(255, 255, 255, 0.08)',
-        ink: 'var(--dsw-alias-label-secondary, #9a9a92)',
-        gold: 'var(--dsw-alias-state-warn-label, #d9b96c)',
+        yi: PAPER_DARK.green,
+        ji: PAPER_DARK.red,
+        seal: PAPER_DARK.red,
+        // 翻开面（运势签）比夜纸底再暗一档，形成"压在纸下"的层次
+        revealBg: '#191611',
+        revealBorder: 'rgba(220, 205, 165, 0.24)',
+        ink: PAPER_DARK.ink2,
+        gold: PAPER_DARK.gold,
       }
     : {
-        yi: '#2e7d32',
-        ji: '#b3402e',
-        seal: '#c0392b',
-        revealBg: '#f6efdf',
-        revealBorder: 'rgba(176, 140, 70, 0.4)',
-        ink: '#6b5a48',
-        gold: '#a0742c',
+        yi: PAPER_LIGHT.green,
+        ji: PAPER_LIGHT.red,
+        seal: PAPER_LIGHT.red,
+        // 翻开面比宣纸底再深一档（米黄），与卡片底区分但不抢眼
+        revealBg: '#f1e7d0',
+        revealBorder: 'rgba(120, 95, 40, 0.30)',
+        ink: PAPER_LIGHT.ink2,
+        gold: PAPER_LIGHT.gold,
       }
 }
 
@@ -520,8 +524,20 @@ function AlmanacCardBody({ almanac, palette, showDev }: { almanac: AlmanacDay; p
           ? <span style={countdown.imminent ? { color: palette.gold } : undefined}> · {countdown.text}</span>
           : null}
       </div>
-      <div><span style={rowLabelStyle}>宜</span><span style={{ color: palette.yi }}>{almanac.yi.join('、')}</span></div>
-      <div><span style={rowLabelStyle}>忌</span><span style={{ color: palette.ji }}>{almanac.ji.join('、')}</span></div>
+      <div>
+        <span style={{
+          ...rowLabelStyle, display: 'inline-block', padding: '1px 6px', borderRadius: 4, fontSize: 11,
+          background: `color-mix(in srgb, ${palette.yi} 15%, transparent)`, color: palette.yi,
+        }}>宜</span>
+        <span style={{ color: palette.yi }}>{almanac.yi.join('、')}</span>
+      </div>
+      <div>
+        <span style={{
+          ...rowLabelStyle, display: 'inline-block', padding: '1px 6px', borderRadius: 4, fontSize: 11,
+          background: `color-mix(in srgb, ${palette.ji} 15%, transparent)`, color: palette.ji,
+        }}>忌</span>
+        <span style={{ color: palette.ji }}>{almanac.ji.join('、')}</span>
+      </div>
       <div style={{ color: 'var(--dsw-alias-label-secondary, #b5b1a9)' }}>
         冲{almanac.chongSha.zodiac}煞{almanac.chongSha.sha} · 吉时 {luckyHoursText(almanac)}
         {almanac.festivals.length > 0 || almanac.otherFestivals.length > 0
@@ -699,10 +715,27 @@ function AlmanacPanel(): ReactElement {
     uiStore.setGeom({ ...uiStore.getSnapshot().geom }, true) // 缩完落盘
   }
 
+  // 纸本主题（0.13.0）：与占卜视图同一套配色（宣纸黄 + 墨字 + 朱红），按宿主明暗
+  // 取浅色 / 夜纸。在面板根节点覆盖 --dsw-* 变量——子树仍全部引用 token，于是
+  // 标题栏、正文、月历、打卡区自动跟随，不必逐个组件改色。
+  const dark = isDarkTheme()
+  const paper = dark ? PAPER_DARK : PAPER_LIGHT
+  const paperChrome: CSSProperties = {
+    ...paperVars(paper),
+    background: paper.bg,
+    backgroundImage: PAPER_GRAIN,
+    // 浮窗底已是实色宣纸，宿主原有的毛玻璃透不出来，关掉省 GPU
+    backdropFilter: 'none',
+    WebkitBackdropFilter: 'none',
+    boxShadow: dark
+      ? `0 0 0 1px ${paper.line2}, 0 10px 28px rgba(0, 0, 0, 0.5)`
+      : `0 0 0 1px ${paper.line}, 0 8px 24px rgba(60, 45, 20, 0.14)`,
+  }
+
   // 数据异常兜底：当天计算失败给一条窄提示（面板仍可拖动/关闭）。
   if (snap.data === null) {
     return (
-      <div ref={panelRef} style={{ ...panelBaseStyle, position: 'absolute', left: x, top: y, width: Math.max(width, 200) }}>
+      <div ref={panelRef} style={{ ...panelBaseStyle, ...paperChrome, position: 'absolute', left: x, top: y, width: Math.max(width, 200) }}>
         <div style={headerBarStyle} onPointerDown={onHeaderPointerDown} onPointerMove={onHeaderPointerMove} onPointerUp={onHeaderPointerUp}>
           <span style={titleStyle}>🧧 黄历暂不可用</span>
           <button style={iconBtnStyle} onClick={() => uiStore.set({ hidden: true }, { persist: true })} title="隐藏">×</button>
@@ -712,12 +745,13 @@ function AlmanacPanel(): ReactElement {
   }
 
   // 明暗主题色板：每次渲染按宿主 body 属性现取（主题切换由 MutationObserver 触发重渲染）。
-  const palette = paletteFor(isDarkTheme())
+  const palette = paletteFor(dark)
 
   // 卡片纵向 flex：标题条 + 可滚动正文 + 钉在底部的打卡行（0.4.1——打卡行不再
   // 混在正文流里被滚走/被裁掉，永远可见）。
   const panelStyle: CSSProperties = {
     ...panelBaseStyle,
+    ...paperChrome,
     position: 'absolute',
     left: x,
     top: y,
@@ -1020,7 +1054,8 @@ function MonthView({ cursor, onShift, onPick, palette, today }: {
               // 上下月补白弱化，避免误认成本月日期
               opacity: cell.inMonth ? 1 : 0.3,
               border: cell.isToday ? `1px solid ${palette.seal}` : '1px solid transparent',
-              background: cell.isToday ? 'rgba(192, 57, 43, 0.08)' : 'transparent',
+              // 用 seal 混 8% 而不是写死 rgba：纸本换色 / 夜纸切换时今日底自动跟随
+              background: cell.isToday ? `color-mix(in srgb, ${palette.seal} 8%, transparent)` : 'transparent',
             }}
           >
             <div style={{
@@ -1098,6 +1133,8 @@ function DockMarker(): ReactElement {
 function HeaderAction(): ReactElement | null {
   const state = useSyncExternalStore(uiStore.subscribe, uiStore.getSnapshot)
   if (!state.hidden) return null
+  // 与黄历浮窗同一套纸本配色：卡片收起后，标题栏这个「🧧 黄历」再入口仍是纸签样式
+  const paper = isDarkTheme() ? PAPER_DARK : PAPER_LIGHT
   return (
     <button
       type="button"
@@ -1105,10 +1142,11 @@ function HeaderAction(): ReactElement | null {
       aria-label="今日黄历"
       onClick={() => uiStore.set({ hidden: false }, { persist: true })}
       style={{
+        ...paperVars(paper),
         display: 'inline-flex', alignItems: 'center', gap: 4,
         fontSize: 12, padding: '3px 9px', borderRadius: 'var(--dsw-radius-sm, 8px)',
-        border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))', background: 'transparent',
-        color: 'var(--dsw-alias-label-primary, #e6e6e6)', cursor: 'pointer',
+        border: `1px solid ${paper.line2}`, background: paper.bg,
+        color: paper.ink, cursor: 'pointer',
       }}
     >🧧 黄历</button>
   )
@@ -1133,6 +1171,100 @@ const DIVINATION_METHODS: readonly { id: DivinationMethod; label: string; ready:
   { id: 'xiaoliuren', label: '小六壬', ready: true },
   { id: 'ziwei', label: '紫微', ready: true },
 ]
+
+/**
+ * 空状态水印：先天八卦爻环 + 太极，104px，低透明。
+ *
+ * 用 SVG 而不是字符 ☯：线条可控（阳爻整条、阴爻断开），
+ * 颜色走 currentColor（父级设 label-secondary），深浅主题都能看。
+ * 八卦按先天次序排（乾南、兑东南…坤北），爻线自底向上：
+ * 1 = 阳爻（整条），0 = 阴爻（断开）。
+ */
+function TaijiWatermark({ size = 104 }: { size?: number }): ReactElement {
+  const trigrams: readonly (readonly number[])[] = [
+    [1, 1, 1], [1, 1, 0], [1, 0, 1], [1, 0, 0],
+    [0, 1, 1], [0, 1, 0], [0, 0, 1], [0, 0, 0],
+  ]
+  return (
+    <svg
+      width={size} height={size} viewBox="0 0 120 120" aria-hidden="true"
+      style={{ opacity: 0.2, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}
+    >
+      <circle cx="60" cy="60" r="56" fill="none" stroke="currentColor" strokeWidth="1" />
+      <circle cx="60" cy="60" r="52" fill="none" stroke="currentColor" strokeWidth="0.6" opacity="0.45" />
+      {trigrams.map((bars, index) => (
+        <g key={index} transform={`rotate(${index * 45} 60 60) translate(60 5)`}>
+          {bars.map((solid, row) => solid === 1
+            ? <rect key={row} x={-7} y={row * 3} width={14} height={1.6} fill="currentColor" />
+            : (
+              <g key={row}>
+                <rect x={-7} y={row * 3} width={5.6} height={1.6} fill="currentColor" />
+                <rect x={1.4} y={row * 3} width={5.6} height={1.6} fill="currentColor" />
+              </g>
+            ))}
+        </g>
+      ))}
+      {/* 太极：外圈 + 阴阳分界（两段半圆 S 形）+ 两个鱼眼 */}
+      <circle cx="60" cy="60" r="26" fill="none" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M60 34 A13 13 0 0 1 60 60 A13 13 0 0 0 60 86 A26 26 0 0 0 60 34 Z" fill="currentColor" opacity="0.65" />
+      <circle cx="60" cy="47" r="3.2" fill="currentColor" opacity="0.95" />
+      <circle cx="60" cy="73" r="3.2" fill="currentColor" opacity="0.3" />
+    </svg>
+  )
+}
+
+/** 面板 tab 的小图标：14px 线性 SVG，颜色随文字（currentColor）。 */
+function MethodIcon({ id }: { id: DivinationMethod }): ReactElement {
+  const common = { width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': true } as const
+  if (id === 'liuyao') {
+    // 三条横线 = 爻
+    return (
+      <svg {...common}>
+        <path d="M2 3.5h12M2 8h12M2 12.5h12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" fill="none" />
+      </svg>
+    )
+  }
+  if (id === 'meihua') {
+    // 五瓣花
+    return (
+      <svg {...common}>
+        <g fill="none" stroke="currentColor" strokeWidth="1.2">
+          <circle cx="8" cy="8" r="1.5" />
+          <path d="M8 6.5V2M9.5 8h4.5M8 9.5v4.5M6.5 8H2" strokeLinecap="round" />
+        </g>
+      </svg>
+    )
+  }
+  if (id === 'lingqian') {
+    // 签筒 + 签
+    return (
+      <svg {...common}>
+        <g fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round">
+          <rect x="4.5" y="7.2" width="7" height="6.8" rx="1.2" />
+          <path d="M8 7.2V2.2M6.6 3.6 8 1.8l1.4 1.8" />
+        </g>
+      </svg>
+    )
+  }
+  if (id === 'xiaoliuren') {
+    // 六格（3×2）
+    return (
+      <svg {...common}>
+        <g fill="currentColor">
+          <circle cx="3.6" cy="5" r="1.3" /><circle cx="8" cy="5" r="1.3" /><circle cx="12.4" cy="5" r="1.3" />
+          <circle cx="3.6" cy="11" r="1.3" /><circle cx="8" cy="11" r="1.3" /><circle cx="12.4" cy="11" r="1.3" />
+        </g>
+      </svg>
+    )
+  }
+  // ziwei：星盘（圆 + 四角星）
+  return (
+    <svg {...common}>
+      <circle cx="8" cy="8" r="5.3" fill="none" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M8 3.6l1.2 3.2 3.2 1.2-3.2 1.2L8 12.4l-1.2-3.2L3.6 8l3.2-1.2z" fill="currentColor" opacity="0.85" />
+    </svg>
+  )
+}
 
 /** 爻的画法：阳爻一条实线，阴爻中间断开。 */
 const YAO_BAR: Readonly<Record<'阳' | '阴', string>> = { 阳: '▅▅▅▅▅', 阴: '▅▅　▅▅' }
@@ -1466,7 +1598,7 @@ function LiuyaoPanel(): ReactElement {
         {result === null
           ? (
             <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
-              <div style={{ fontSize: 32, opacity: 0.28 }}>☯</div>
+              <TaijiWatermark />
               <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                 点「摇卦」起一卦，或按手中所摇输入六爻
               </div>
@@ -1660,7 +1792,7 @@ function MeihuaPanel(): ReactElement {
           {result === null
             ? (
               <div style={{ padding: '80px 0', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
-                <div style={{ fontSize: 32, opacity: 0.28 }}>☯</div>
+                <TaijiWatermark />
                 <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                   点「时间起卦」，或指定日期时辰
                 </div>
@@ -1679,10 +1811,13 @@ function MeihuaPanel(): ReactElement {
 function LingqianBoard({ sign }: { sign: FortuneSign }): ReactElement {
   return (
     <div style={{
+      position: 'relative',
       maxWidth: 480, padding: '24px 28px',
       borderRadius: 'var(--dsw-radius-lg, 16px)',
       border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.24))',
       background: 'color-mix(in srgb, var(--dsw-alias-state-warn-label, #b45309) 5%, transparent)',
+      // 纸纹：极淡横线，像笺纸的格（只是纹理，不抢文字）
+      backgroundImage: 'repeating-linear-gradient(0deg, transparent 0 27px, rgba(128,128,128,0.10) 27px 28px)',
     }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 10 }}>
         <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>第 {sign.number} 签</div>
@@ -1722,6 +1857,19 @@ function LingqianBoard({ sign }: { sign: FortuneSign }): ReactElement {
           ))}
         </div>
       )}
+
+      {/* 朱红小印：落款的位置，纯装饰 */}
+      <div
+        aria-hidden="true"
+        style={{
+          position: 'absolute', right: 20, bottom: 18,
+          width: 26, height: 26, borderRadius: 4,
+          border: `1.5px solid ${CINNABAR}`, color: CINNABAR,
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          fontSize: 14, fontWeight: 700, transform: 'rotate(-5deg)', opacity: 0.72,
+          pointerEvents: 'none',
+        }}
+      >签</div>
     </div>
   )
 }
@@ -1823,7 +1971,7 @@ function LingqianPanel(): ReactElement {
         {sign === null
           ? (
             <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
-              <div style={{ fontSize: 32, opacity: 0.28 }}>🎋</div>
+              <TaijiWatermark />
               <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                 点「摇签」求一支
               </div>
@@ -1988,7 +2136,7 @@ function XiaoLiuRenPanel(): ReactElement {
         {result === null
           ? (
             <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
-              <div style={{ fontSize: 32, opacity: 0.28 }}>☯</div>
+              <TaijiWatermark />
               <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                 点「起课」，或指定时刻复盘
               </div>
@@ -2038,18 +2186,38 @@ const ZIWEI_POS: Readonly<Record<string, readonly [number, number]>> = {
   寅: [4, 1], 丑: [4, 2], 子: [4, 3], 亥: [4, 4],
 }
 
-/** 四化配色：禄绿、权蓝、科青、忌红。 */
+/** 四化配色：固定色，不随主题 token 走——纸本主题下 brand-primary 已改成朱红，若沿用会与「忌」撞色。 */
 const HUA_COLOR: Readonly<Record<string, string>> = {
-  禄: 'var(--dsw-alias-success, #16a34a)',
-  权: 'var(--dsw-alias-brand-primary, #4f6ef7)',
-  科: '#0d9488',
-  忌: 'var(--dsw-alias-label-error, #dc2626)',
+  禄: '#2f7d45', // 墨绿
+  权: '#2f5f9e', // 靛蓝
+  科: '#23746c', // 青
+  忌: '#b4291f', // 朱红
 }
 
-/** 三方四正：命宫、财帛、官禄、迁移四宫（对宫 + 三合两宫），盘面上加浅底。 */
+/** 朱红：传统点缀色，只用于「标记」（命宫框、回纹角饰、要点竖条），不铺大面积。 */
+const CINNABAR = '#b4291f'
+
+/** 三方四正：命宫、财帛、官禄、迁移四宫（对宫 + 三合两宫），盘面上加淡金底。 */
 const SAN_FANG_SI_ZHENG: ReadonlySet<string> = new Set(['命宫', '财帛', '官禄', '迁移'])
 
-/** 单宫格：地支 + 宫名 + 星曜（主星大、辅星小，四化带色角标）。 */
+/** 回纹角饰：两层 L 形折线，用于紫微盘四角（朱红、低透明）。 */
+function CornerMark({ corner }: { corner: 'tl' | 'tr' | 'bl' | 'br' }): ReactElement {
+  const rotate = corner === 'tl' ? 0 : corner === 'tr' ? 90 : corner === 'br' ? 180 : 270
+  const pos: CSSProperties = corner === 'tl' ? { top: -7, left: -7 }
+    : corner === 'tr' ? { top: -7, right: -7 }
+      : corner === 'br' ? { bottom: -7, right: -7 }
+        : { bottom: -7, left: -7 }
+  return (
+    <svg
+      width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"
+      style={{ position: 'absolute', ...pos, transform: `rotate(${rotate}deg)`, pointerEvents: 'none' }}
+    >
+      <path d="M1 13 V1 H13 M4 10 V4 H10 V7" fill="none" stroke={CINNABAR} strokeWidth="1.2" opacity="0.55" />
+    </svg>
+  )
+}
+
+/** 单宫格：地支 + 宫名 + 星曜（主星大、辅星小，四化用色块徽章）。 */
 function ZiweiCell({ palace }: { palace: ZiweiPalace }): ReactElement {
   const isMing = palace.name === '命宫'
   const isSanFang = !isMing && SAN_FANG_SI_ZHENG.has(palace.name)
@@ -2059,10 +2227,12 @@ function ZiweiCell({ palace }: { palace: ZiweiPalace }): ReactElement {
       borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
       borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
       background: isMing
-        ? 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 12%, transparent)'
+        ? 'color-mix(in srgb, #b91c1c 7%, transparent)'
         : isSanFang
-          ? 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 4%, transparent)'
+          ? 'color-mix(in srgb, #b08d3f 6%, transparent)'
           : 'transparent',
+      // 命宫用 inset 阴影画 1.5px 朱红框：不占布局，不会把宫格挤歪
+      boxShadow: isMing ? 'inset 0 0 0 1.5px #b91c1c' : 'none',
     }}>
       <div style={{ fontSize: 11, marginBottom: 4, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
         {palace.branch} · {palace.name}
@@ -2081,7 +2251,13 @@ function ZiweiCell({ palace }: { palace: ZiweiPalace }): ReactElement {
         >
           {star.name}
           {star.hua !== undefined && (
-            <span style={{ fontSize: 10, marginLeft: 2, color: HUA_COLOR[star.hua] ?? 'inherit' }}>{star.hua}</span>
+            // 四化从彩色小字改成实底色块：白字 + 3px 圆角，扫一眼就能看出哪宫有四化
+            <span style={{
+              display: 'inline-block', marginLeft: 3, padding: '0 3px',
+              fontSize: 9, lineHeight: '13px', fontWeight: 600, borderRadius: 3,
+              background: HUA_COLOR[star.hua] ?? 'rgba(128,128,128,0.5)',
+              color: '#fff', verticalAlign: 1,
+            }}>{star.hua}</span>
           )}
         </div>
       ))}
@@ -2107,13 +2283,14 @@ function ZiweiBoard({ chart }: { chart: ZiweiChart }): ReactElement {
 
   return (
     <div>
-      {/* 要点：一句话摘出命宫/身宫/五行局，不做断语 */}
+      {/* 要点：一句话摘出命宫/身宫/五行局，不做断语；左侧朱红竖条作标记 */}
       <div style={{
         display: 'flex', flexWrap: 'wrap', gap: '2px 18px', alignItems: 'baseline',
-        padding: '10px 14px', marginBottom: 12, maxWidth: 800, boxSizing: 'border-box',
+        padding: '10px 14px', marginBottom: 16, maxWidth: 800, boxSizing: 'border-box',
         borderRadius: 'var(--dsw-radius-sm, 8px)',
         border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
-        background: 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 4%, transparent)',
+        borderLeft: `3px solid ${CINNABAR}`,
+        background: 'color-mix(in srgb, #b08d3f 6%, transparent)',
         fontSize: 12, lineHeight: 1.9,
       }}>
         <span style={{ fontWeight: 600 }}>要点</span>
@@ -2123,16 +2300,26 @@ function ZiweiBoard({ chart }: { chart: ZiweiChart }): ReactElement {
         <span><span style={tag}>命主　</span>{chart.mingZhu}　<span style={tag}>身主　</span>{chart.shenZhu}</span>
       </div>
 
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-        gridTemplateRows: 'repeat(4, minmax(96px, auto))',
-        maxWidth: 800,
-        borderTop: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
-        borderLeft: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
-        borderRadius: 'var(--dsw-radius-sm, 8px)',
-        overflow: 'hidden',
-      }}>
+      {/* 盘面外框：外 1px 朱红细线 + 四角回纹，让宫格看起来是一块「盘」而非表格 */}
+      <div style={{ position: 'relative', maxWidth: 800 }}>
+        <div style={{
+          position: 'absolute', inset: -6, borderRadius: 10, pointerEvents: 'none',
+          border: '1px solid color-mix(in srgb, #b91c1c 28%, transparent)',
+        }} />
+        <CornerMark corner="tl" />
+        <CornerMark corner="tr" />
+        <CornerMark corner="bl" />
+        <CornerMark corner="br" />
+
+        <div style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+          gridTemplateRows: 'repeat(4, minmax(96px, auto))',
+          borderTop: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
+          borderLeft: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
+          borderRadius: 'var(--dsw-radius-sm, 8px)',
+          overflow: 'hidden',
+        }}>
         {chart.palaces.map((palace, index) => {
           const pos = ZIWEI_POS[palace.branch]
           if (pos === undefined) return null
@@ -2157,6 +2344,7 @@ function ZiweiBoard({ chart }: { chart: ZiweiChart }): ReactElement {
             <div>命主：{chart.mingZhu}　身主：{chart.shenZhu}</div>
           </div>
         </div>
+        </div>
       </div>
 
       <div style={{ marginTop: 10 }}>
@@ -2170,8 +2358,8 @@ function ZiweiBoard({ chart }: { chart: ZiweiChart }): ReactElement {
         >{showLegend ? '▾' : '▸'} 显示设置 · 图例</button>
         {showLegend && (
           <div style={{ marginTop: 6, fontSize: 11, lineHeight: 1.9, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
-            <div>底色：命宫 12% 品牌色；三方四正（命宫、财帛、官禄、迁移）4%</div>
-            <div>四化：禄 绿 · 权 蓝 · 科 青 · 忌 红</div>
+            <div>底色：命宫 朱红边框 + 7% 浅红；三方四正（命宫、财帛、官禄、迁移）6% 淡金</div>
+            <div>四化：色块徽章（禄 绿 · 权 蓝 · 科 青 · 忌 红）</div>
             <div>只排命身宫、五行局、十二宫、主星与四化；没有庙旺利陷、大限流年、格局。</div>
           </div>
         )}
@@ -2290,7 +2478,7 @@ function ZiweiPanel(): ReactElement {
         {chart === null
           ? (
             <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
-              <div style={{ fontSize: 32, opacity: 0.28 }}>✦</div>
+              <TaijiWatermark />
               <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                 填入出生日期与时辰后排盘
               </div>
@@ -2303,11 +2491,84 @@ function ZiweiPanel(): ReactElement {
 }
 
 /** 占卜视图根组件：方法切换 + 各方法的交互面板。 */
+/** 纸本配色（方案 B：黑白灰 + 朱红 + 宣纸黄）。只作用于占卜视图的子树。 */
+interface PaperTheme {
+  bg: string
+  ink: string
+  ink2: string
+  ink3: string
+  line: string
+  line2: string
+  line3: string
+  surface: string
+  red: string
+  gold: string
+  green: string
+}
+
+const PAPER_LIGHT: PaperTheme = {
+  // 0.13.0 参数微调：宣纸黄略调浅、降饱和；墨线加深一档，避免白底上线条「飘」
+  bg: '#f8f2e4',
+  ink: '#1e1b16',
+  ink2: '#5c5343',
+  ink3: '#857b66',
+  line: 'rgba(70,55,25,0.26)',
+  line2: 'rgba(70,55,25,0.40)',
+  line3: 'rgba(70,55,25,0.56)',
+  surface: 'rgba(90,70,30,0.08)',
+  red: '#b4291f',
+  gold: '#96762e',
+  green: '#2f6b3d',
+}
+
+/** 深色主题下的「夜纸」：墨底 + 暖白字，仍用朱红做点缀。 */
+const PAPER_DARK: PaperTheme = {
+  bg: '#211d16',
+  ink: '#ece3cf',
+  ink2: '#b9ad93',
+  ink3: '#8d8268',
+  line: 'rgba(220,205,165,0.24)',
+  line2: 'rgba(220,205,165,0.38)',
+  line3: 'rgba(220,205,165,0.55)',
+  surface: 'rgba(220,205,165,0.09)',
+  red: '#d1604f',
+  gold: '#c8a258',
+  green: '#7fb389',
+}
+
+/** 宣纸颗粒：150×150 的灰度噪点（SVG feTurbulence），透明度 4.5%，叠在纸底上避免大块纯色发假。 */
+const PAPER_GRAIN = 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'150\' height=\'150\'><filter id=\'n\'><feTurbulence type=\'fractalNoise\' baseFrequency=\'0.8\' numOctaves=\'2\' stitchTiles=\'stitch\'/><feColorMatrix type=\'saturate\' values=\'0\'/></filter><rect width=\'100%\' height=\'100%\' filter=\'url(%23n)\' opacity=\'0.045\'/></svg>")'
+
+/**
+ * 把宿主主题 token 在占卜视图子树内整体改写成纸本配色。
+ * 子组件全部用 var(--dsw-*)，所以只要在根节点覆盖变量，整棵子树自动跟着变，
+ * 不需要逐个组件改颜色。
+ */
+function paperVars(paper: PaperTheme): CSSProperties {
+  return {
+    '--dsw-alias-label-primary': paper.ink,
+    '--dsw-alias-label-secondary': paper.ink2,
+    '--dsw-alias-label-tertiary': paper.ink3,
+    '--dsw-alias-border-l1': paper.line,
+    '--dsw-alias-border-l2': paper.line2,
+    '--dsw-alias-border-l3': paper.line3,
+    '--dsw-alias-brand-primary': paper.red,
+    '--dsw-alias-label-error': paper.red,
+    '--dsw-alias-state-warn-label': paper.gold,
+    '--dsw-alias-success': paper.green,
+    '--dsw-menu-surface-fill': paper.surface,
+  } as CSSProperties
+}
+
 function DivinationView(): ReactElement {
   const [method, setMethod] = useState<DivinationMethod>('liuyao')
+  const paper = isDarkTheme() ? PAPER_DARK : PAPER_LIGHT
 
   return (
     <div style={{
+      ...paperVars(paper),
+      background: paper.bg,
+      backgroundImage: PAPER_GRAIN,
       boxSizing: 'border-box', width: '100%', height: '100%',
       display: 'flex', flexDirection: 'column', overflow: 'hidden',
       color: 'var(--dsw-alias-label-primary, #1f2328)',
@@ -2324,6 +2585,7 @@ function DivinationView(): ReactElement {
             type="button"
             onClick={() => { if (item.ready) setMethod(item.id) }}
             style={{
+              display: 'inline-flex', alignItems: 'center', gap: 4,
               padding: '5px 12px', fontSize: 12,
               borderRadius: 'var(--dsw-radius-sm, 8px)',
               border: '1px solid ' + (method === item.id
@@ -2337,7 +2599,10 @@ function DivinationView(): ReactElement {
                 : 'var(--dsw-alias-label-tertiary, #9ca3af)',
               cursor: item.ready ? 'pointer' : 'not-allowed',
             }}
-          >{item.label}{item.ready ? '' : ' · 待'}</button>
+          >
+            <MethodIcon id={item.id} />
+            {item.label}{item.ready ? '' : ' · 待'}
+          </button>
         ))}
       </div>
 
