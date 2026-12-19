@@ -1498,16 +1498,22 @@ function PaperSelect({ value, options, onChange, ariaLabel, style, disabled }: {
         buttonRef.current?.focus()
       }
     }
-    const onScrollOrResize = (): void => { setOpen(false) }
+    // 0.30.2：只关「页面/容器滚动」，菜单自身滚动（滚轮/拖滚动条）不能关菜单
+    const onScroll = (event: Event): void => {
+      const target = event.target
+      if (target instanceof Node && menuRef.current?.contains(target) === true) return
+      setOpen(false)
+    }
+    const onResize = (): void => { setOpen(false) }
     document.addEventListener('pointerdown', onPointerDown, true)
     document.addEventListener('keydown', onKeyDown)
-    window.addEventListener('resize', onScrollOrResize)
-    window.addEventListener('scroll', onScrollOrResize, true)
+    window.addEventListener('resize', onResize)
+    window.addEventListener('scroll', onScroll, true)
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true)
       document.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('resize', onScrollOrResize)
-      window.removeEventListener('scroll', onScrollOrResize, true)
+      window.removeEventListener('resize', onResize)
+      window.removeEventListener('scroll', onScroll, true)
     }
   }, [open])
 
@@ -1545,7 +1551,7 @@ function PaperSelect({ value, options, onChange, ariaLabel, style, disabled }: {
           aria-label={ariaLabel}
           style={{
             position: 'fixed', left: menu.left, top: menu.top, width: menu.width, zIndex: 100000,
-            maxHeight: 240, overflowY: 'auto', padding: 4, boxSizing: 'border-box',
+            maxHeight: 240, overflowY: 'auto', overscrollBehavior: 'contain', padding: 4, boxSizing: 'border-box',
             borderRadius: 10,
             border: '1px solid var(--dsw-alias-border-l2, rgba(120,95,40,0.4))',
             background: 'var(--dsh-almanac-paper-bg, #f8f2e4)',
