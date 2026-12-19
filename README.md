@@ -27,9 +27,20 @@
   <img alt="Node 24+" src="https://img.shields.io/badge/Node.js-24%2B-3C873A">
 </p>
 
+## 插件市场备注
+
+**dsh-almanac · 黄历 / 玄学 / 算命 / 占卜 / 民俗 / 命理 / 传统历法插件** —— 给 DeepSeek Harness 用的本地黄历与玄学工具箱：对话里说一句就出结果，侧栏还有黄历浮窗与占卜面板（六爻 / 梅花 / 灵签 / 小六壬 / 紫微）。
+
+- **常见搜索词 / 叫法**：玄学插件、算命插件、占卜插件、民俗、民俗文化、传统文化、命理、老黄历、黄历宜忌、万年历、农历、农历生日、择吉日 / 黄道吉日、八字 / 四柱 / 生辰八字、紫微斗数、六爻、梅花易数、小六壬、观音灵签、抽签 / 解签、称骨、合婚、每日运势、节气与物候、民俗节日 / 传统节日、日程提醒、打卡
+- **能做什么**：查今天 / 某天宜忌与吉时、在一段时间里挑好日子、排八字（大运 / 流年 / 十神 / 藏干 / 称骨 / 合婚 / 紫微）、摇六爻或起梅花卦、求观音灵签、起小六壬课、排紫微十二宫盘、记本地日程与农历生日提醒、节气 / 民俗节日 / 法定节假日与调休、每日运势、打卡与里程碑
+- **适合谁**：想随口问黄历与运势的普通用户；写日期提醒 / 农历生日的人；对八字、紫微、六爻、梅花、小六壬、灵签感兴趣、希望结果可核对（推导链 / 口径对照 / 纯本地计算）的玩家
+- **和「烛微命盘 / dsh-metaphysics」的区别**：烛微是 23 套体系的深度排盘（大六壬 / 奇门 / 塔罗 / 风水 / 起名 / 古籍引文等，体量大）；dsh-almanac 走轻量路线（约 0.85 MB 客户端），只做黄历 + 八字 / 紫微 / 六爻 / 梅花 / 小六壬 / 灵签 / 择日 / 合婚 / 称骨 / 运势 / 日程，配纸本浮窗、打卡回顾、年度信、占卜面板与模型解读桥；两者可同时安装，按需选用
+- **怎么问**：`今天适合签合同吗`、`下个月哪几天适合搬家`、`帮我排一下 1998 年 8 月 23 日下午两点的八字`、`起一卦问问这次面试`、`求一支观音灵签问事业`、`帮我记一下妈妈生日农历三月初五，提前一天提醒`
+- 全部本地计算，**不联网、不上传**；传统命理与占卜属文化娱乐用途，不构成医疗、投资、法律或生死决策依据
+
 ## 这是什么
 
-黄历、八字、紫微、六爻——网上搜得到，但要么满屏广告，要么要注册登录。这个插件把它们做成 DSH 的工具：**问一句就出结果，全部本地算，一个网络请求都不发**。
+这是一套给 DeepSeek Harness 的**玄学 / 算命 / 占卜 / 民俗 / 命理 / 黄历**插件。黄历、八字、紫微、六爻、梅花、小六壬、观音灵签——网上搜得到，但要么满屏广告，要么要注册登录。这个插件把它们做成 DSH 的工具与面板：**问一句就出结果，全部本地算，一个网络请求都不发**。
 
 能算的东西分三类：
 
@@ -182,6 +193,29 @@ npm test        # 构建 + 110 例单测
 
 六爻装卦与紫微斗数的规则都以开源实现为对照逐盘核对过：六爻 64 卦逐爻比对，紫微 348 盘逐宫比对。
 
+## 常见问题（FAQ）
+
+**Q：在插件市场搜什么能找到 dsh-almanac？**
+A：搜 `黄历`、`老黄历`、`万年历`、`玄学`、`算命`、`占卜`、`民俗`、`命理`、`八字`、`紫微`、`六爻`、`梅花`、`小六壬`、`观音灵签`、`抽签`、`解签`、`择日`、`合婚`、`称骨`、`每日运势`、`节气`、`传统节日` 或英文 `almanac` / `chinese-calendar` / `bazi` / `ziwei` / `liuyao` / `divination` / `fortune-telling` 都能匹配到（关键词写在 `package.json` 的 `keywords` 与 `description` 里）。
+
+**Q：这是算命 / 玄学插件吗？准不准？**
+A：是传统文化与娱乐向的黄历 / 命理工具：历法、干支、卦象、签文都按公开算法与内置数据本地计算，可手算复核；传统解读属文化娱乐参考，**不构成医疗、投资、法律或生死决策依据**，也不替你做决定。
+
+**Q：要联网吗？会把我的生辰上传吗？**
+A：不需要，也不会。历法库、签文、节假日数据都内嵌在包里；客户端零网络请求，没有统计与上传。卦例库 / 打卡 / 日程只存本机（`localStorage` 或 `$DSH_HOME/almanac-calendar.json`）。
+
+**Q：能算哪些东西？**
+A：看日子（今日宜忌、时辰吉凶、择吉日、节气物候、民俗 / 法定节日与调休）；看命（八字四柱与大运流年、紫微十二宫、六爻装卦、梅花易数、小六壬、称骨、合婚）；看运（观音灵签一百签、每日运势、打卡与里程碑）；还有本地日程与农历生日提醒、黄历浮窗、占卜面板（怎么读 / 发给模型解读 / 卦例库 / 紫微口径对照）。
+
+**Q：和 dsh-metaphysics（烛微命盘）有什么区别？**
+A：烛微是 23 套体系的深度排盘（大六壬、奇门、塔罗、风水、起名、古籍引文等，体量约 5.7 MB 运行源码）；dsh-almanac 是轻量路线（客户端约 0.85 MB），聚焦黄历 + 常见占卜与日程，配纸本浮窗、打卡回顾、年度信与占卜面板。两者可同时安装，按需使用。
+
+**Q：支持哪些提问方式？**
+A：直接说人话（模型自动调用工具）、斜杠命令（`/huangli` `/bazi` `/zeji` `/lingqian` `/liuren` `/gua` `/liuyao`，不经过模型、零 token），或在桌面端打开「占卜」面板 / 黄历浮窗直接点。
+
+**Q：数据放哪？怎么导出？**
+A：日程在 `$DSH_HOME/almanac-calendar.json`；打卡、卦例库、最近排过、浮窗位置都在本机 `localStorage`。卦例库支持导出 JSONL；灵签支持复制分享文案。
+
 ## 已知限制
 
 - 宜忌来自 lunar-javascript 的查表（十余年黄历规律），作者自注"可能与其他数据存在出入"
@@ -199,6 +233,12 @@ npm test        # 构建 + 110 例单测
 ## 免责声明
 
 传统历法、命理与占卜内容仅供娱乐参考，不构成医疗、法律、投资、心理等专业建议。
+
+## English overview
+
+**dsh-almanac** is a local-first Chinese almanac, lunar calendar and divination toolkit for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). It bundles an almanac (daily Yi/Ji auspicious & inauspicious activities, hourly luck, auspicious-day picking), BaZi (Four Pillars) charts with luck cycles and annual fortunes, Zi Wei Dou Shu (Purple Star Astrology) charts, Liu Yao and Mei Hua Yi Shu hexagram casting, Xiao Liu Ren, a 100-lot Guanyin oracle (lingqian), bone-weight fortune, relationship compatibility, daily fortune, solar terms, folk & public holidays, check-in streaks, and local calendar events with lunar-birthday reminders. A paper-styled desktop overlay card and a divination panel (reading guides, one-click "ask the model" prompt bridge, case library with JSONL export, Zi Wei rule comparison) are included. Everything is computed locally with **zero network requests**; traditional readings are for cultural entertainment only and are not medical, financial or legal advice.
+
+Search aliases: Chinese almanac, huangli, lunar calendar, 万年历, 老黄历, 黄历, 玄学, 算命, 占卜, 民俗, 命理, BaZi, four pillars, 八字, Zi Wei, 紫微斗数, Liu Yao, 六爻, Mei Hua, 梅花易数, Xiao Liu Ren, 小六壬, Guanyin oracle, 观音灵签, divination, fortune-telling, auspicious date picking, 择日, 合婚, 称骨, 每日运势, 节气, 民俗节日, 日程提醒.
 
 ## 许可
 

@@ -1,7 +1,7 @@
 ---
 name: chinese-almanac
-description: "Use when the user asks about 黄历/宜忌/农历/干支/节气, 八字/生辰/四柱排盘, 择吉日/黄道吉日 (choosing auspicious days for 搬家/结婚/开业/签约 etc.), 抽签/运势/观音灵签, or 记日程/提醒我某天/农历生日纪念日 (local calendar events with reminders). Route the request to the dsh-almanac tools and collect missing birth info before calling bazi_chart."
-when_to_use: 黄历宜忌、农历日期、八字排盘、择吉日、抽签占卜、日程与纪念日提醒类请求
+description: "Use when the user asks about 玄学/算命/占卜/民俗/命理/传统文化, 黄历/老黄历/万年历/宜忌/农历/干支/节气, 八字/生辰/四柱排盘/称骨/合婚, 紫微斗数/紫微盘, 六爻/梅花易数/起卦, 小六壬/马前课, 择吉日/黄道吉日 (choosing auspicious days for 搬家/结婚/开业/签约 etc.), 抽签/解签/观音灵签/每日运势, 民俗节日/传统节日/法定节假日, or 记日程/提醒我某天/农历生日纪念日 (local calendar events with reminders). Route the request to the dsh-almanac tools and collect missing birth info before calling bazi_chart."
+when_to_use: 玄学、算命、占卜、民俗、命理、黄历宜忌、老黄历、万年历、农历日期、八字排盘、紫微斗数、六爻、梅花易数、小六壬、称骨、合婚、择吉日、抽签解签、观音灵签、每日运势、民俗节日、日程与农历生日提醒类请求
 user-invocable: true
 ---
 
