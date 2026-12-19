@@ -1452,10 +1452,10 @@ function buildGuaTool(toolName: string) {
 
 const DESCRIBE_CALENDAR =
   'Manage local calendar events shown in the desktop almanac card (日程): action = add | list | update | remove. '
-  + 'Events are stored on this machine only (no network); reminders fire only while the desktop app is running. '
+  + 'Events are stored on this machine only (no network); background reminders are checked by the host process every 20s (still work when the window is closed to tray; not after fully quitting the app). '
   + 'Dates are Gregorian YYYY-MM-DD; optional time HH:mm (omit for all-day; all-day reminders use 09:00 local). '
   + 'repeat: none = one-off; yearly-solar = every year on the same Gregorian month-day; '
-  + 'yearly-lunar = every year on the same lunar month-day derived from the base date (e.g. lunar birthdays; leap months match the same month). '
+  + 'yearly-lunar = every year on the same lunar month-day derived from the base date (e.g. lunar birthdays; leap months match the same month by default, or pass lunarLeap="skip" to skip leap-month occurrences). '
   + 'remindBefore = minutes before the event (0 = on time; e.g. 10, 60, 1440). '
   + 'Use this for the user\'s own appointments and anniversaries; for scheduled agent tasks use the host schedule tools instead.'
 
@@ -1469,6 +1469,7 @@ const CALENDAR_EVENT_SCHEMA = {
     date: { type: 'string', required: true },
     time: { type: 'string' },
     repeat: { type: 'string', required: true, enum: ['none', 'yearly-solar', 'yearly-lunar'] },
+    lunarLeap: { type: 'string', enum: ['same', 'skip'] },
     remindBefore: { type: 'integer', required: true },
     note: { type: 'string' },
     createdAt: { type: 'string', required: true },
@@ -1506,6 +1507,11 @@ function buildCalendarTool(toolName: string) {
         type: 'string',
         enum: ['none', 'yearly-solar', 'yearly-lunar'],
         description: 'Repeat rule (default none). yearly-lunar repeats on the same lunar month/day each year.',
+      },
+      lunarLeap: {
+        type: 'string',
+        enum: ['same', 'skip'],
+        description: 'For yearly-lunar only: same (default) = leap month counts as the same month and still reminds; skip = skip leap-month occurrences.',
       },
       remindBefore: {
         type: 'integer',
@@ -1546,6 +1552,7 @@ function buildCalendarTool(toolName: string) {
           date: args.date,
           ...(args.time !== undefined ? { time: args.time } : {}),
           ...(args.repeat !== undefined ? { repeat: args.repeat } : {}),
+          ...(args.lunarLeap !== undefined ? { lunarLeap: args.lunarLeap } : {}),
           ...(args.remindBefore !== undefined ? { remindBefore: args.remindBefore } : {}),
           ...(args.note !== undefined ? { note: args.note } : {}),
         })
@@ -1568,6 +1575,7 @@ function buildCalendarTool(toolName: string) {
         if (args.date !== undefined) patch.date = args.date
         if (args.time !== undefined) patch.time = args.time
         if (args.repeat !== undefined) patch.repeat = args.repeat
+        if (args.lunarLeap !== undefined) patch.lunarLeap = args.lunarLeap
         if (args.remindBefore !== undefined) patch.remindBefore = args.remindBefore
         if (args.note !== undefined) patch.note = args.note
         const result = updateCalendarEvent(args.id, patch)

@@ -1,4 +1,7 @@
 export type CalendarRepeat = 'none' | 'yearly-solar' | 'yearly-lunar';
+/** 农历周年遇到闰月时的规则：same = 按本月计（默认，闰月也提醒）；skip = 跳过闰月不提醒。 */
+export type LunarLeapMode = 'same' | 'skip';
+export declare const LUNAR_LEAP_MODES: readonly LunarLeapMode[];
 export declare const CALENDAR_REPEATS: readonly CalendarRepeat[];
 /** 提醒提前量（分钟）的常用档位；存储允许 0..MAX_REMIND_BEFORE 的任意整数。 */
 export declare const REMIND_PRESETS: readonly [0, 10, 60, 1440];
@@ -15,6 +18,8 @@ export interface CalendarEvent {
     /** 可选时刻 HH:mm；缺省 = 全天（提醒按当天 09:00 计） */
     time?: string;
     repeat: CalendarRepeat;
+    /** 农历周年遇闰月：缺省/'same' = 按本月计（闰月也提醒）；'skip' = 闰月跳过不提醒（仅 yearly-lunar 有意义） */
+    lunarLeap?: LunarLeapMode;
     /** 提前提醒分钟数（0 = 准时） */
     remindBefore: number;
     note?: string;
@@ -26,6 +31,7 @@ export interface CalendarEventInput {
     date: string;
     time?: string;
     repeat?: CalendarRepeat;
+    lunarLeap?: LunarLeapMode;
     remindBefore?: number;
     note?: string;
 }
@@ -34,6 +40,7 @@ export interface CalendarEventInputNormalized {
     date: string;
     time?: string;
     repeat: CalendarRepeat;
+    lunarLeap?: LunarLeapMode;
     remindBefore: number;
     note?: string;
 }
@@ -50,15 +57,18 @@ export interface CalendarEventPatch {
     date?: string;
     time?: string | null;
     repeat?: CalendarRepeat;
+    /** 传 'same' 或 null 表示改回按本月；传 'skip' 表示闰月跳过 */
+    lunarLeap?: LunarLeapMode | null;
     remindBefore?: number;
     note?: string | null;
 }
-/** 农历月日（闰月折算为同月，month 1-12）。 */
+/** 农历月日（闰月折算为同月，month 1-12；isLeap 标记该日是否落在闰月）。 */
 export interface LunarMonthDay {
     month: number;
     day: number;
     monthText: string;
     dayText: string;
+    isLeap: boolean;
 }
 /** 严格校验 YYYY-MM-DD（Date.UTC 会把 2026-13-40 滚动成合法日期，必须回读比对）。 */
 export declare function isValidYmd(text: string): boolean;
@@ -77,14 +87,24 @@ export declare function normalizeStoredEvent(raw: unknown): CalendarEvent | null
 export declare function applyEventPatch(existing: CalendarEvent, patch: unknown): ValidationResult;
 /** 重复方式的中文短标签。 */
 export declare function repeatLabel(repeat: CalendarRepeat): string;
+/** 闰月规则中文短标签。 */
+export declare function lunarLeapLabel(mode: LunarLeapMode | undefined): string;
 /** 一条事件的中文摘要（工具消息与 render 共用）。 */
 export declare function describeCalendarEvent(event: CalendarEvent): string;
-/** 公历日期 → 农历月日（闰月折算为同月）。 */
+/** 公历日期 → 农历月日（闰月折算为同月；isLeap 标记闰月）。 */
 export declare function lunarMonthDayOf(date: string): LunarMonthDay;
 /** 把 Date 的本地日期转成 YYYY-MM-DD。 */
 export declare function ymdOfLocalDate(date: Date): string;
 /** 该事件在指定公历日期是否发生。 */
 export declare function eventOccursOn(event: CalendarEvent, date: string): boolean;
+/**
+ * 日程列表筛选（0.31.0）：关键词匹配标题/备注（忽略大小写与首尾空白），
+ * 日期筛选按「该日是否发生」（含公历/农历周年与闰月跳过规则）；空/非法日期不参与日期过滤。
+ */
+export declare function matchesCalendarFilter(event: CalendarEvent, filter: {
+    keyword?: string;
+    date?: string;
+}): boolean;
 /** 某天发生的事件（全天在前，其余按时间升序）。 */
 export declare function eventsOnDate(events: readonly CalendarEvent[], date: string): CalendarEvent[];
 /** 某天某事件的发生时刻（本地时间）；全天事件按当天 09:00 计。 */

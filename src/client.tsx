@@ -44,9 +44,9 @@ import { buildMonthGrid, shiftMonth } from './calendar-month.js'
 import { dailyFortune } from './fortune-daily.js'
 import { applyCheckIn, checkInsInMonth, effectiveStreak, loadCheckIn, milestoneFor, totalCheckIns, yearSummary } from './checkin-core.js'
 import {
-  eventsOnDate, lunarMonthDayOf, nextOccurrence, repeatLabel, ymdOfLocalDate,
+  eventsOnDate, lunarMonthDayOf, nextOccurrence, repeatLabel, ymdOfLocalDate, eventOccursOn, isValidYmd, lunarLeapLabel, matchesCalendarFilter,
   CALENDAR_REPEATS, REMIND_PRESETS,
-  type CalendarEvent, type CalendarEventInput, type CalendarEventPatch, type CalendarRepeat,
+  type CalendarEvent, type CalendarEventInput, type CalendarEventPatch, type CalendarRepeat, type LunarLeapMode,
 } from './calendar-core.js'
 import { collectDueReminders, computeSinceMs, formatRemindBefore, trimNotified } from './reminder-core.js'
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from './ritual-core.js'
@@ -2770,6 +2770,7 @@ function EventsView({ palette, snapshot, onBack }: {
   const [date, setDate] = useState(() => todayYmd())
   const [time, setTime] = useState('')
   const [repeat, setRepeat] = useState<CalendarRepeat>('none')
+  const [lunarLeap, setLunarLeap] = useState<LunarLeapMode>('same')
   const [remindBefore, setRemindBefore] = useState<number>(0)
   const [note, setNote] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -2778,6 +2779,9 @@ function EventsView({ palette, snapshot, onBack }: {
   const [editingId, setEditingId] = useState<string | null>(null)
   // 仅用于「测试提醒」后刷新系统通知权限文案
   const [, setPermTick] = useState(0)
+  // 0.31.0：日程列表筛选（关键词搜标题/备注 + 日期筛选）
+  const [filterText, setFilterText] = useState('')
+  const [filterDate, setFilterDate] = useState('')
   const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
 
   const resetForm = (): void => {
@@ -2786,6 +2790,7 @@ function EventsView({ palette, snapshot, onBack }: {
     setDate(todayYmd())
     setTime('')
     setRepeat('none')
+    setLunarLeap('same')
     setRemindBefore(0)
     setNote('')
     setError(null)
@@ -2797,6 +2802,7 @@ function EventsView({ palette, snapshot, onBack }: {
     setDate(event.date)
     setTime(event.time ?? '')
     setRepeat(event.repeat)
+    setLunarLeap(event.lunarLeap ?? 'same')
     setRemindBefore(event.remindBefore)
     setNote(event.note ?? '')
     setError(null)
@@ -2813,6 +2819,7 @@ function EventsView({ palette, snapshot, onBack }: {
         date,
         time,
         repeat,
+        lunarLeap: repeat === 'yearly-lunar' ? lunarLeap : 'same',
         remindBefore,
         note,
       }
@@ -2828,6 +2835,7 @@ function EventsView({ palette, snapshot, onBack }: {
       date,
       ...(time !== '' ? { time } : {}),
       repeat,
+      ...(repeat === 'yearly-lunar' ? { lunarLeap } : {}),
       remindBefore,
       ...(note.trim() !== '' ? { note } : {}),
     }
@@ -2856,6 +2864,16 @@ function EventsView({ palette, snapshot, onBack }: {
     })
     return list
   }, [snapshot.events])
+
+  // 0.31.0：列表筛选——关键词（标题/备注）+ 日期（该日是否发生，含农历周年与闰月规则）
+  const keyword = filterText.trim().toLowerCase()
+  const dateFilterText = filterDate.trim()
+  const dateFilterValid = dateFilterText === '' || isValidYmd(dateFilterText)
+  const hasFilter = keyword !== '' || dateFilterText !== ''
+  const filtered = useMemo(() => {
+    if (!hasFilter) return sorted
+    return sorted.filter(({ event }) => matchesCalendarFilter(event, { keyword: filterText, date: dateFilterText }))
+  }, [sorted, filterText, dateFilterText, hasFilter])
 
   return (
     <div style={{ padding: '8px 12px 12px', fontSize: 11 }}>
@@ -2900,6 +2918,18 @@ function EventsView({ palette, snapshot, onBack }: {
               ariaLabel="提前提醒"
               style={{ padding: '3px 7px', fontSize: 11, borderRadius: 6, background: 'transparent' }}
             />
+            {repeat === 'yearly-lunar' && (
+              <PaperSelect
+                value={lunarLeap}
+                options={[
+                  { value: 'same', label: '闰月按本月提醒（默认）' },
+                  { value: 'skip', label: '闰月跳过不提醒' },
+                ]}
+                onChange={value => { setLunarLeap(value as LunarLeapMode) }}
+                ariaLabel="闰月规则"
+                style={{ gridColumn: '1 / -1', padding: '3px 7px', fontSize: 11, borderRadius: 6, background: 'transparent' }}
+              />
+            )}
             <input
               style={{ ...eventFieldStyle, gridColumn: '1 / -1' }}
               placeholder="备注（可选）"
@@ -2957,10 +2987,64 @@ function EventsView({ palette, snapshot, onBack }: {
           <div style={{ marginTop: 2, fontSize: 10, lineHeight: 1.6, color: secondary }}>
             后台提醒：宿主进程每 20 秒检查一次，窗口关闭到托盘后仍会弹系统通知；彻底退出应用后不提醒（重新打开时 24 小时内错过提醒补一次）。
           </div>
+          {snapshot.events.length > 0 && (
+            <div style={{ marginTop: 8 }}>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+                <input
+                  style={{ ...eventFieldStyle, flex: '1 1 110px', width: 'auto', minWidth: 88 }}
+                  placeholder="搜索标题 / 备注"
+                  value={filterText}
+                  maxLength={60}
+                  aria-label="搜索日程"
+                  onChange={event => setFilterText(event.target.value)}
+                />
+                <input
+                  style={{ ...eventFieldStyle, flex: '0 0 116px', width: 'auto' }}
+                  placeholder="日期筛选 YYYY-MM-DD"
+                  value={filterDate}
+                  maxLength={10}
+                  aria-label="按日期筛选"
+                  onChange={event => setFilterDate(event.target.value)}
+                />
+                <button
+                  onClick={() => setFilterDate(todayYmd())}
+                  title="筛选今天发生的日程（含农历周年）"
+                  style={{ border: `1px solid ${palette.revealBorder}`, background: 'transparent', color: secondary, borderRadius: 6, padding: '2px 6px', fontSize: 10, cursor: 'pointer' }}
+                >今天</button>
+                {hasFilter && (
+                  <button
+                    onClick={() => { setFilterText(''); setFilterDate('') }}
+                    title="清除筛选条件"
+                    style={{ border: 'none', background: 'transparent', color: palette.seal, borderRadius: 6, padding: '2px 4px', fontSize: 10, cursor: 'pointer' }}
+                  >清除筛选</button>
+                )}
+              </div>
+              {!dateFilterValid && (
+                <div style={{ marginTop: 2, color: palette.ji, fontSize: 10 }}>日期格式应为 YYYY-MM-DD</div>
+              )}
+              {hasFilter && dateFilterValid && (
+                <div style={{ marginTop: 2, color: secondary, fontSize: 10 }}>
+                  筛选结果 {filtered.length} / {sorted.length} 条
+                  {keyword !== '' && ` · 关键词「${filterText.trim()}」`}
+                  {dateFilterText !== '' && ` · 日期 ${dateFilterText}`}
+                </div>
+              )}
+            </div>
+          )}
           <div style={{ marginTop: 8 }}>
             {snapshot.events.length === 0
               ? <div style={{ color: secondary, fontSize: 10 }}>还没有日程。添加后会在月历格子里显示 • 标记，到点在应用内提醒。</div>
-              : sorted.map(({ event, next }) => (
+              : filtered.length === 0
+                ? (
+                  <div style={{ color: secondary, fontSize: 10, lineHeight: 1.8 }}>
+                    没有符合条件的日程。
+                    <button
+                      onClick={() => { setFilterText(''); setFilterDate('') }}
+                      style={{ border: 'none', background: 'transparent', color: palette.seal, cursor: 'pointer', fontSize: 10, padding: '0 4px', textDecoration: 'underline' }}
+                    >清除筛选</button>
+                  </div>
+                )
+                : filtered.map(({ event, next }) => (
                 <div key={event.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 6, padding: '3px 0', borderTop: `1px solid color-mix(in srgb, ${palette.revealBorder} 60%, transparent)`, background: editingId === event.id ? `color-mix(in srgb, ${palette.gold} 10%, transparent)` : 'transparent' }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ color: palette.ink }}>
@@ -2970,7 +3054,9 @@ function EventsView({ palette, snapshot, onBack }: {
                       {event.date}
                       {event.repeat === 'yearly-lunar' && ` · 农历${lunarMonthDayOf(event.date).monthText}月${lunarMonthDayOf(event.date).dayText}`}
                       {event.repeat !== 'none' ? ` · ${repeatLabel(event.repeat)}` : ''}
+                      {event.repeat === 'yearly-lunar' && ` · ${lunarLeapLabel(event.lunarLeap)}`}
                       {' · '}{formatRemindBefore(event.remindBefore)}
+                      {dateFilterText !== '' && dateFilterValid && eventOccursOn(event, dateFilterText) && ` · 命中 ${dateFilterText}`}
                       {next !== null && ` · 下次 ${ymdOfLocalDate(next)}${event.time !== undefined ? ` ${event.time}` : ''}`}
                       {event.note !== undefined && ` · ${event.note}`}
                     </div>
@@ -2993,7 +3079,7 @@ function EventsView({ palette, snapshot, onBack }: {
       <div style={{ marginTop: 8, color: secondary, fontSize: 10, lineHeight: 1.6 }}>
         到点提醒：卡片顶部必定显示提醒横幅（卡片收起/隐藏时会自动展开）；系统通知由宿主进程在后台弹出
         （0.30.0 起每 20 秒检查一次，窗口关闭到托盘后仍生效）。彻底退出应用后不提醒，重新打开时 24 小时内
-        错过的提醒会标「补提醒」补一次。农历周年按农历月/日匹配，闰月按本月计。
+        错过的提醒会标「补提醒」补一次。农历周年按农历月/日匹配，闰月默认按本月计（表单里可选「闰月跳过不提醒」）。
         日程保存在本机，不联网；也可在对话里让助手用 calendar_event 添加/修改/删除日程。
       </div>
       <div style={{ marginTop: 6 }}>

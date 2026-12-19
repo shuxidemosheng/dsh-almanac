@@ -4,12 +4,18 @@
  * 纯逻辑，不碰 fs / DOM：服务端（calendar-store 持久化 + RPC）与客户端
  * （月历标记、当日日程、提醒轮询）共用这一份实现，保证两边对"哪天有日程"口径一致。
  *
- * 农历周年（yearly-lunar）口径：按农历月/日匹配，闰月按本月计（闰六月初一命中六月初一），
- * 不单独区分闰月；公历周年（yearly-solar）按 MM-DD 匹配，2 月 29 日只在闰年出现。
+ * 农历周年（yearly-lunar）口径：按农历月/日匹配；闰月默认按本月计（闰六月初一命中六月初一），
+ * 0.31.0 起每条农历事件可选 `lunarLeap: 'skip'` 跳过闰月不提醒；公历周年（yearly-solar）按
+ * MM-DD 匹配，2 月 29 日只在闰年出现。
  */
 import { resolveSolar } from './lunar-core.js'
 
 export type CalendarRepeat = 'none' | 'yearly-solar' | 'yearly-lunar'
+
+/** 农历周年遇到闰月时的规则：same = 按本月计（默认，闰月也提醒）；skip = 跳过闰月不提醒。 */
+export type LunarLeapMode = 'same' | 'skip'
+
+export const LUNAR_LEAP_MODES: readonly LunarLeapMode[] = ['same', 'skip']
 
 export const CALENDAR_REPEATS: readonly CalendarRepeat[] = ['none', 'yearly-solar', 'yearly-lunar']
 
@@ -29,6 +35,8 @@ export interface CalendarEvent {
   /** 可选时刻 HH:mm；缺省 = 全天（提醒按当天 09:00 计） */
   time?: string
   repeat: CalendarRepeat
+  /** 农历周年遇闰月：缺省/'same' = 按本月计（闰月也提醒）；'skip' = 闰月跳过不提醒（仅 yearly-lunar 有意义） */
+  lunarLeap?: LunarLeapMode
   /** 提前提醒分钟数（0 = 准时） */
   remindBefore: number
   note?: string
@@ -41,6 +49,7 @@ export interface CalendarEventInput {
   date: string
   time?: string
   repeat?: CalendarRepeat
+  lunarLeap?: LunarLeapMode
   remindBefore?: number
   note?: string
 }
@@ -50,6 +59,7 @@ export interface CalendarEventInputNormalized {
   date: string
   time?: string
   repeat: CalendarRepeat
+  lunarLeap?: LunarLeapMode
   remindBefore: number
   note?: string
 }
@@ -64,16 +74,19 @@ export interface CalendarEventPatch {
   date?: string
   time?: string | null
   repeat?: CalendarRepeat
+  /** 传 'same' 或 null 表示改回按本月；传 'skip' 表示闰月跳过 */
+  lunarLeap?: LunarLeapMode | null
   remindBefore?: number
   note?: string | null
 }
 
-/** 农历月日（闰月折算为同月，month 1-12）。 */
+/** 农历月日（闰月折算为同月，month 1-12；isLeap 标记该日是否落在闰月）。 */
 export interface LunarMonthDay {
   month: number
   day: number
   monthText: string
   dayText: string
+  isLeap: boolean
 }
 
 function pad2(n: number): string {
@@ -116,6 +129,15 @@ export function normalizeEventInput(raw: unknown): ValidationResult {
     return { ok: false, message: '重复方式不支持' }
   }
 
+  // 闰月规则：仅 yearly-lunar 有意义；'same' 与缺省等价（不落盘），只存 'skip'
+  let lunarLeap: LunarLeapMode | undefined
+  if (repeat === 'yearly-lunar' && record.lunarLeap !== undefined && record.lunarLeap !== null && record.lunarLeap !== '') {
+    if (record.lunarLeap !== 'same' && record.lunarLeap !== 'skip') {
+      return { ok: false, message: '闰月规则不支持（应为 same 或 skip）' }
+    }
+    if (record.lunarLeap === 'skip') lunarLeap = 'skip'
+  }
+
   let remindBefore = 0
   if (record.remindBefore !== undefined && record.remindBefore !== null) {
     if (typeof record.remindBefore !== 'number' || !Number.isInteger(record.remindBefore)
@@ -140,6 +162,7 @@ export function normalizeEventInput(raw: unknown): ValidationResult {
       date,
       ...(time !== undefined ? { time } : {}),
       repeat: repeat as CalendarRepeat,
+      ...(lunarLeap !== undefined ? { lunarLeap } : {}),
       remindBefore,
       ...(note !== undefined ? { note } : {}),
     },
@@ -171,15 +194,21 @@ export function applyEventPatch(existing: CalendarEvent, patch: unknown): Valida
     return { ok: false, message: '修改内容格式不正确' }
   }
   const record = patch as Record<string, unknown>
-  const keys = ['title', 'date', 'time', 'repeat', 'remindBefore', 'note'] as const
+  const keys = ['title', 'date', 'time', 'repeat', 'lunarLeap', 'remindBefore', 'note'] as const
   if (!keys.some(key => record[key] !== undefined)) {
-    return { ok: false, message: '没有需要修改的字段（可改 title/date/time/repeat/remindBefore/note）' }
+    return { ok: false, message: '没有需要修改的字段（可改 title/date/time/repeat/lunarLeap/remindBefore/note）' }
   }
   const merged: Record<string, unknown> = {
     title: record.title !== undefined ? record.title : existing.title,
     date: record.date !== undefined ? record.date : existing.date,
     repeat: record.repeat !== undefined ? record.repeat : existing.repeat,
     remindBefore: record.remindBefore !== undefined ? record.remindBefore : existing.remindBefore,
+  }
+  if (record.lunarLeap !== undefined) {
+    // 传 'same' / null / '' 都表示改回按本月（normalizeEventInput 会忽略并清除）
+    if (record.lunarLeap !== null && record.lunarLeap !== '') merged.lunarLeap = record.lunarLeap
+  } else if (existing.lunarLeap !== undefined) {
+    merged.lunarLeap = existing.lunarLeap
   }
   if (record.time !== undefined) {
     if (record.time !== null && record.time !== '') merged.time = record.time
@@ -199,6 +228,11 @@ export function repeatLabel(repeat: CalendarRepeat): string {
   return repeat === 'yearly-solar' ? '每年公历' : repeat === 'yearly-lunar' ? '每年农历' : '不重复'
 }
 
+/** 闰月规则中文短标签。 */
+export function lunarLeapLabel(mode: LunarLeapMode | undefined): string {
+  return mode === 'skip' ? '闰月跳过' : '闰月按本月'
+}
+
 /** 一条事件的中文摘要（工具消息与 render 共用）。 */
 export function describeCalendarEvent(event: CalendarEvent): string {
   const when = event.time !== undefined ? `${event.date} ${event.time}` : `${event.date} 全天`
@@ -207,7 +241,7 @@ export function describeCalendarEvent(event: CalendarEvent): string {
     let repeatText = repeatLabel(event.repeat)
     if (event.repeat === 'yearly-lunar') {
       const md = lunarMonthDayOf(event.date)
-      repeatText += `（农历${md.monthText}月${md.dayText}）`
+      repeatText += `（农历${md.monthText}月${md.dayText}${event.lunarLeap === 'skip' ? '，闰月跳过' : ''}）`
     }
     parts.push(repeatText)
   }
@@ -220,7 +254,7 @@ export function describeCalendarEvent(event: CalendarEvent): string {
 // 超过 1200 条（约 3 年）整体清空，避免常驻内存无限增长。
 const lunarCache = new Map<string, LunarMonthDay>()
 
-/** 公历日期 → 农历月日（闰月折算为同月）。 */
+/** 公历日期 → 农历月日（闰月折算为同月；isLeap 标记闰月）。 */
 export function lunarMonthDayOf(date: string): LunarMonthDay {
   const cached = lunarCache.get(date)
   if (cached !== undefined) return cached
@@ -232,6 +266,7 @@ export function lunarMonthDayOf(date: string): LunarMonthDay {
     day: Number(lunar.getDay()),
     monthText: String(lunar.getMonthInChinese()),
     dayText: String(lunar.getDayInChinese()),
+    isLeap: rawMonth < 0,
   }
   if (lunarCache.size >= 1200) lunarCache.clear()
   lunarCache.set(date, value)
@@ -257,7 +292,25 @@ export function eventOccursOn(event: CalendarEvent, date: string): boolean {
   if (event.repeat === 'yearly-solar') return date.slice(5) === event.date.slice(5)
   const base = lunarMonthDayOf(event.date)
   const target = lunarMonthDayOf(date)
-  return base.month === target.month && base.day === target.day
+  if (base.month !== target.month || base.day !== target.day) return false
+  // 0.31.0：农历事件可选跳过闰月（闰月当月不提醒/不计发生）
+  if (event.lunarLeap === 'skip' && target.isLeap) return false
+  return true
+}
+
+/**
+ * 日程列表筛选（0.31.0）：关键词匹配标题/备注（忽略大小写与首尾空白），
+ * 日期筛选按「该日是否发生」（含公历/农历周年与闰月跳过规则）；空/非法日期不参与日期过滤。
+ */
+export function matchesCalendarFilter(event: CalendarEvent, filter: { keyword?: string; date?: string }): boolean {
+  const keyword = (filter.keyword ?? '').trim().toLowerCase()
+  if (keyword !== '') {
+    const haystack = `${event.title}\n${event.note ?? ''}`.toLowerCase()
+    if (!haystack.includes(keyword)) return false
+  }
+  const date = (filter.date ?? '').trim()
+  if (date !== '' && isValidYmd(date) && !eventOccursOn(event, date)) return false
+  return true
 }
 
 /** 某天发生的事件（全天在前，其余按时间升序）。 */
@@ -313,6 +366,7 @@ export function nextOccurrence(event: CalendarEvent, now: Date): Date | null {
     if (date < event.date) continue
     const md = lunarMonthDayOf(date)
     if (md.month !== base.month || md.day !== base.day) continue
+    if (event.lunarLeap === 'skip' && md.isLeap) continue
     const occurrence = occurrenceDateTime(event, date)
     if (occurrence.getTime() >= nowMs) return occurrence
   }

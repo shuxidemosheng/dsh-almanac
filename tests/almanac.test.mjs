@@ -34,7 +34,7 @@ import { parseBaziArgs, parseLiurenArgs, parsePickArgs } from '../lib/commands.j
 import { renderAlmanac, renderBazi, renderCalendarEvent, renderMeihua, renderPick, renderXiaoLiuRen, digestOf } from '../lib/render.js'
 import { holidayOf, announcedYears } from '../lib/festival-data.js'
 import { buildMonthGrid, shiftMonth } from '../lib/calendar-month.js'
-import { applyEventPatch, describeCalendarEvent, eventsOnDate, eventOccursOn, lunarMonthDayOf, nextOccurrence, normalizeEventInput, repeatLabel, ymdOfLocalDate } from '../lib/calendar-core.js'
+import { applyEventPatch, describeCalendarEvent, eventsOnDate, eventOccursOn, lunarLeapLabel, lunarMonthDayOf, matchesCalendarFilter, nextOccurrence, normalizeEventInput, repeatLabel, ymdOfLocalDate } from '../lib/calendar-core.js'
 import { addCalendarEvent, createCalendarRpcHandler, loadCalendarEvents } from '../lib/calendar-store.js'
 import { collectDueReminders, computeSinceMs, formatRemindBefore, trimNotified } from '../lib/reminder-core.js'
 import { PENDING_LIMIT, ackPending, addPending, emptyReminderState, loadReminderState, prunePending, saveReminderState } from '../lib/reminder-store.js'
@@ -2386,4 +2386,76 @@ test('系统通知命令（0.30.0）：三平台命令构造正确且文本不�
   const linux = buildNotifyCommand('linux', title, body)
   assert.deepEqual(linux, { command: 'notify-send', args: [title, body] })
   assert.equal(buildNotifyCommand('freebsd', title, body), null)
+})
+
+// —— 0.31.0：日程页增强（筛选/搜索 + 农历闰月开关） ——
+
+test('农历闰月规则（0.31.0）：闰月按本月（默认）或跳过不提醒', () => {
+  // 2023-02-23 = 农历二月初四；2023-03-25 = 闰二月初四；2024-03-13 = 二月初四
+  assert.deepEqual({ month: lunarMonthDayOf('2023-03-25').month, day: lunarMonthDayOf('2023-03-25').day, isLeap: lunarMonthDayOf('2023-03-25').isLeap }, { month: 2, day: 4, isLeap: true })
+  assert.equal(lunarMonthDayOf('2023-02-23').isLeap, false)
+  assert.equal(lunarMonthDayOf('2024-03-13').isLeap, false)
+
+  const base = { id: 'b1', title: '妈妈生日', date: '2023-02-23', repeat: 'yearly-lunar', remindBefore: 0, createdAt: '2023-02-23T00:00:00.000Z' }
+  // 默认（缺省/ same）：闰月按本月，闰二月初四也命中
+  assert.equal(eventOccursOn(base, '2023-03-25'), true)
+  assert.equal(eventOccursOn({ ...base, lunarLeap: 'same' }, '2023-03-25'), true)
+  // skip：闰月跳过，闰二月初四不命中；正常二月初四仍命中
+  const skip = { ...base, lunarLeap: 'skip' }
+  assert.equal(eventOccursOn(skip, '2023-03-25'), false)
+  assert.equal(eventOccursOn(skip, '2024-03-13'), true)
+  assert.equal(eventOccursOn(skip, '2023-02-23'), true)
+  // 下一次发生：skip 跳过 2023 闰二月，直接落到 2024 二月初四
+  const nextSame = nextOccurrence(base, new Date(2023, 2, 20))
+  assert.ok(nextSame !== null)
+  assert.equal(ymdOfLocalDate(nextSame), '2023-03-25')
+  const nextSkip = nextOccurrence(skip, new Date(2023, 2, 20))
+  assert.ok(nextSkip !== null)
+  assert.equal(ymdOfLocalDate(nextSkip), '2024-03-13')
+
+  // 校验与规范化：skip 落盘；same/缺省不写字段；非法值拒绝；非农历事件忽略
+  const inputBase = { title: '生日', date: '2023-02-23', repeat: 'yearly-lunar' }
+  assert.equal(normalizeEventInput({ ...inputBase, lunarLeap: 'skip' }).value.lunarLeap, 'skip')
+  assert.equal('lunarLeap' in normalizeEventInput({ ...inputBase, lunarLeap: 'same' }).value, false)
+  assert.equal(normalizeEventInput({ ...inputBase, lunarLeap: 'bad' }).ok, false)
+  assert.equal('lunarLeap' in normalizeEventInput({ title: '单次', date: '2026-12-20', repeat: 'none', lunarLeap: 'skip' }).value, false)
+
+  // 补丁：设 skip / 改回 same 或 null 清除 / 保留已有 skip / 改非农历重复时清除
+  assert.equal(applyEventPatch(base, { lunarLeap: 'skip' }).value.lunarLeap, 'skip')
+  assert.equal('lunarLeap' in applyEventPatch(skip, { lunarLeap: 'same' }).value, false)
+  assert.equal('lunarLeap' in applyEventPatch(skip, { lunarLeap: null }).value, false)
+  assert.equal(applyEventPatch(skip, { title: '新标题' }).value.lunarLeap, 'skip')
+  assert.equal('lunarLeap' in applyEventPatch(skip, { repeat: 'yearly-solar' }).value, false)
+
+  assert.equal(lunarLeapLabel(undefined), '闰月按本月')
+  assert.equal(lunarLeapLabel('skip'), '闰月跳过')
+  assert.ok(describeCalendarEvent(skip).includes('闰月跳过'))
+  assert.ok(!describeCalendarEvent(base).includes('闰月跳过'))
+})
+
+test('日程列表筛选（0.31.0）：关键词匹配标题/备注，日期筛选按该日是否发生', () => {
+  const oneOff = { id: 'e1', title: '体检', date: '2026-12-20', repeat: 'none', remindBefore: 0, note: '带医保卡', createdAt: 'x' }
+  const lunar = { id: 'e2', title: '妈妈生日', date: '2023-02-23', repeat: 'yearly-lunar', lunarLeap: 'skip', remindBefore: 0, createdAt: 'x' }
+  const solar = { id: 'e3', title: '结婚纪念日', date: '2020-12-21', repeat: 'yearly-solar', remindBefore: 0, createdAt: 'x' }
+  const events = [oneOff, lunar, solar]
+  const filter = (keyword, date) => events.filter(event => matchesCalendarFilter(event, { keyword, date })).map(event => event.id)
+
+  // 关键词：标题 / 备注 / 忽略大小写与首尾空白
+  assert.deepEqual(filter('体检', ''), ['e1'])
+  assert.deepEqual(filter('医保卡', ''), ['e1'])
+  assert.deepEqual(filter(' 生日 ', ''), ['e2'])
+  assert.deepEqual(filter('不存在', ''), [])
+  // 空筛选保留全部
+  assert.deepEqual(filter('', ''), ['e1', 'e2', 'e3'])
+
+  // 日期筛选：一次性事件只在当天命中；公历周年每年命中；农历周年按规则
+  assert.deepEqual(filter('', '2026-12-20'), ['e1'])
+  assert.deepEqual(filter('', '2026-12-21'), ['e3'])
+  assert.deepEqual(filter('', '2023-03-25'), []) // 闰二月初四：lunar 设为 skip → 不命中
+  assert.deepEqual(filter('', '2024-03-13'), ['e2']) // 正常二月初四命中
+  // 关键词 + 日期同时生效（AND）
+  assert.deepEqual(filter('生日', '2024-03-13'), ['e2'])
+  assert.deepEqual(filter('体检', '2024-03-13'), [])
+  // 非法日期格式不参与日期过滤（仅按关键词）
+  assert.deepEqual(filter('', '2026/12/20'), ['e1', 'e2', 'e3'])
 })
