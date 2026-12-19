@@ -28,6 +28,11 @@ export interface AlmanacConfig {
      * 把宜忌词条翻译成开发动作。默认 false，不改变既有输出形状。
      */
     developerView?: boolean;
+    /**
+     * 后台提醒（0.30.0）：宿主进程每 20s 检查日程并弹系统通知（窗口关闭到托盘后仍生效）。
+     * 默认 true；设为 false 可关闭后台调度（仅保留页面内提醒）。
+     */
+    backgroundReminders?: boolean;
 }
 /** 单日单事项的五档判定。 */
 export type EventVerdictLevel = '宜' | '忌' | '不宜' | '未明确' | '未收录';

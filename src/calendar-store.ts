@@ -20,6 +20,7 @@ import {
   normalizeStoredEvent,
   type CalendarEvent,
 } from './calendar-core.js'
+import { ackPending, loadReminderState, prunePending, reminderStatePath, saveReminderState } from './reminder-store.js'
 
 /** RPC 结果形状：与宿主 ConnectionRpcHandlerResult 的结构兼容（ok/value 或 ok/error）。 */
 export type CalendarRpcResult =
@@ -137,7 +138,7 @@ function toRpc<T>(result: CalendarOpResult<T>): CalendarRpcResult {
  * 宿主 ConnectionRpcHandler 的签名是 (endpoint, payload, signal, peer)，
  * 这里只消费前两个参数，其余忽略。
  */
-export function createCalendarRpcHandler(file?: string): (
+export function createCalendarRpcHandler(file?: string, reminderStateFile?: string): (
   endpoint: string,
   payload: unknown,
 ) => Promise<CalendarRpcResult> {
@@ -146,6 +147,21 @@ export function createCalendarRpcHandler(file?: string): (
       const target = file ?? calendarFilePath()
       if (endpoint === 'list') {
         return { ok: true, value: { events: loadCalendarEvents(target) } }
+      }
+      if (endpoint === 'reminders-pending') {
+        // 0.30.0：后台调度器弹过的提醒（客户端开窗后取走显示卡片横幅并确认）
+        const stateTarget = reminderStateFile ?? reminderStatePath()
+        const state = loadReminderState(stateTarget)
+        const pruned = prunePending(state, Date.now())
+        if (pruned.pending.length !== state.pending.length) saveReminderState(pruned, stateTarget)
+        return { ok: true, value: { reminders: pruned.pending } }
+      }
+      if (endpoint === 'reminders-ack') {
+        const record = typeof payload === 'object' && payload !== null ? payload as Record<string, unknown> : {}
+        const ids = Array.isArray(record.ids) ? record.ids.filter((item): item is string => typeof item === 'string') : []
+        const stateTarget = reminderStateFile ?? reminderStatePath()
+        saveReminderState(ackPending(loadReminderState(stateTarget), ids), stateTarget)
+        return { ok: true, value: { ok: true } }
       }
       if (endpoint === 'add') {
         return toRpc(addCalendarEvent(payload, target))

@@ -34,6 +34,7 @@ import {
   removeCalendarEvent, updateCalendarEvent,
 } from './calendar-store.js'
 import { describeCalendarEvent } from './calendar-core.js'
+import { startReminderScheduler } from './reminders-server.js'
 import type { AlmanacConfig } from './types.js'
 import type { BaziInput } from './lunar-core.js'
 
@@ -63,17 +64,23 @@ function resolveConfig(
   today: string; pickDay: string; bazi: string; fortune: string
   range: string; liuRen: string; gua: string; calendarEvent: string
   developerView: boolean
+  backgroundReminders: boolean
 } {
-  if (config === undefined) return { ...DEFAULT_NAMES, developerView: false }
-  const unknown = Object.keys(config).filter(key => key !== 'toolNames' && key !== 'developerView')
+  if (config === undefined) return { ...DEFAULT_NAMES, developerView: false, backgroundReminders: true }
+  const unknown = Object.keys(config).filter(
+    key => key !== 'toolNames' && key !== 'developerView' && key !== 'backgroundReminders',
+  )
   if (unknown.length > 0) {
     throw new Error(
       `dsh-almanac config has unknown key(s) ${unknown.join(', ')}`
-      + ' — config is { toolNames?: { today?, pickDay?, bazi?, fortune? }, developerView?: boolean }',
+      + ' — config is { toolNames?: { today?, pickDay?, bazi?, fortune? }, developerView?: boolean, backgroundReminders?: boolean }',
     )
   }
   if (config.developerView !== undefined && typeof config.developerView !== 'boolean') {
     throw new Error('dsh-almanac config.developerView must be a boolean')
+  }
+  if (config.backgroundReminders !== undefined && typeof config.backgroundReminders !== 'boolean') {
+    throw new Error('dsh-almanac config.backgroundReminders must be a boolean')
   }
   const names = config.toolNames ?? {}
   const unknownNames = Object.keys(names).filter(
@@ -100,6 +107,7 @@ function resolveConfig(
     gua: names.gua?.trim() ?? DEFAULT_NAMES.gua,
     calendarEvent: names.calendarEvent?.trim() ?? DEFAULT_NAMES.calendarEvent,
     developerView: config.developerView === true,
+    backgroundReminders: config.backgroundReminders !== false,
   }
 }
 
@@ -1662,5 +1670,25 @@ export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
     ctx.logger.warn(
       `dsh-almanac: calendar RPC unavailable — ${error instanceof Error ? error.message : String(error)}`,
     )
+  }
+
+  // 后台提醒调度（0.30.0）：跑在宿主 Node 进程里（窗口关闭到托盘后仍存活），
+  // 每 20s 检查日程并弹系统通知；彻底退出应用后宿主结束，不提醒（下次打开按 24h 回看补提醒）。
+  if (names.backgroundReminders) {
+    try {
+      const stop = startReminderScheduler({ logger: ctx.logger })
+      const onDispose = (ctx as unknown as { on?: (event: string, listener: () => void) => unknown }).on
+      if (typeof onDispose === 'function') {
+        try {
+          onDispose.call(ctx, 'dispose', stop)
+        } catch {
+          /* 旧宿主无 dispose 事件：定时器 unref，进程退出即释放 */
+        }
+      }
+    } catch (error) {
+      ctx.logger.warn(
+        `dsh-almanac: background reminder scheduler unavailable — ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
   }
 }

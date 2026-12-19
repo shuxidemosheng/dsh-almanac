@@ -48,6 +48,7 @@ import {
   CALENDAR_REPEATS, REMIND_PRESETS,
   type CalendarEvent, type CalendarEventInput, type CalendarEventPatch, type CalendarRepeat,
 } from './calendar-core.js'
+import { collectDueReminders, computeSinceMs, formatRemindBefore, trimNotified } from './reminder-core.js'
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from './ritual-core.js'
 import { ART_IMAGES } from './art-assets.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide, type GuideSection } from './reading-guide.js'
@@ -387,7 +388,7 @@ const calendarStore = (() => {
       if (res.ok === true) {
         await refresh()
         // 新建后立刻检查一次：若时间就是当前时刻，不必等下一轮 15s 轮询
-        checkCalendarReminders()
+        pollCalendarReminders()
         return null
       }
       return res.error?.message ?? '保存日程失败'
@@ -403,7 +404,7 @@ const calendarStore = (() => {
       const res = await rpc.call('/almanac-calendar', 'update', { id, patch })
       if (res.ok === true) {
         await refresh()
-        checkCalendarReminders()
+        pollCalendarReminders()
         return null
       }
       return res.error?.message ?? '保存日程失败'
@@ -446,9 +447,6 @@ const reminderBannerStore = (() => {
   }
 })()
 
-const REMINDER_GRACE_MS = 10 * 60 * 1000
-/** 补提醒最多回看多久（应用被关/后台挂起后恢复时，24 小时内的错过提醒补一次）。 */
-const REMINDER_LOOKBACK_MS = 24 * 60 * 60 * 1000
 const NOTIFIED_KEY = 'dsh-almanac-calendar-notified'
 const LAST_CHECK_KEY = 'dsh-almanac-calendar-lastcheck'
 
@@ -465,27 +463,6 @@ function writeLastCheck(ms: number): void {
   try { window.localStorage.setItem(LAST_CHECK_KEY, String(ms)) } catch { /* 忽略 */ }
 }
 
-/**
- * 找 [since, now] 内最晚一次"提醒时刻已到"的发生（0.19.0）。
- * - 覆盖提前提醒：发生时刻可以晚于 now（最多晚 remindBefore 分钟）
- * - 逐次推进游标，避免应用长时间挂起后漏掉最近一次（如每日/跨天）
- */
-function latestDueOccurrence(event: CalendarEvent, since: Date, now: Date): Date | null {
-  const nowMs = now.getTime()
-  const remindBeforeMs = event.remindBefore * 60_000
-  const occurrenceLimit = nowMs + remindBeforeMs
-  let cursor = since
-  let due: Date | null = null
-  for (let i = 0; i < 10; i++) {
-    const occurrence = nextOccurrence(event, cursor)
-    if (occurrence === null || occurrence.getTime() > occurrenceLimit) break
-    const remindAt = occurrence.getTime() - remindBeforeMs
-    if (remindAt <= nowMs && remindAt >= since.getTime() - 1000) due = occurrence
-    cursor = new Date(occurrence.getTime() + 1000)
-  }
-  return due
-}
-
 function readNotified(): Record<string, boolean> {
   try {
     const raw = window.localStorage.getItem(NOTIFIED_KEY)
@@ -500,16 +477,17 @@ function writeNotified(map: Record<string, boolean>): void {
 }
 
 /**
- * 到点提醒（0.18.0，0.18.1 调整）：卡片内横幅必定显示，系统通知同时尝试。
- * 桌面端网页 Notification 可能静默失败（构造不抛错但 Windows 不弹），
- * 因此不能把"构造成功"当作已提醒——横幅才是保底通道。
+ * 到点提醒：卡片内横幅必定显示；系统通知由 options.system 控制。
+ * - 服务端后台调度器可用时（0.30.0）：系统通知由宿主进程弹，页面只显示横幅；
+ * - 旧宿主 / RPC 不可用时（本地兜底）：页面同时尝试浏览器 Notification。
  */
-function showReminder(text: string): void {
+function showReminder(text: string, options?: { system?: boolean }): void {
   // 1) 横幅保底：若卡片被收起/隐藏，自动展开，确保用户看得到
   try {
     uiStore.set({ hidden: false, minimized: false }, { persist: true })
   } catch { /* 忽略 */ }
   reminderBannerStore.show(text)
+  if (options?.system === false) return
   // 2) 再尝试系统通知（已授权直接弹；未请求则询问一次）
   try {
     if (typeof Notification === 'undefined') return
@@ -525,50 +503,61 @@ function showReminder(text: string): void {
   } catch { /* 忽略：横幅已显示 */ }
 }
 
-function formatRemindBefore(minutes: number): string {
-  if (minutes <= 0) return '准时'
-  if (minutes % 1440 === 0) return `提前 ${minutes / 1440} 天`
-  if (minutes % 60 === 0) return `提前 ${minutes / 60} 小时`
-  return `提前 ${minutes} 分钟`
+/** 服务端后台调度器可用时置 true：系统通知由宿主进程负责，页面只显示卡片横幅。 */
+let serverRemindersAvailable = false
+
+/**
+ * 取服务端 pending 提醒并确认（0.30.0）。
+ * 返回是否由服务端接管：true = 服务端调度器在跑（跨天/窗口关闭到托盘后仍会提醒）；
+ * false = 旧宿主 / RPC 不可用，退回本地检查。
+ */
+async function pollServerReminders(): Promise<boolean> {
+  const rpc = calendarRpc()
+  if (rpc === null) return false
+  try {
+    const res = await rpc.call('/almanac-calendar', 'reminders-pending', {})
+    if (!res.ok) return false
+    serverRemindersAvailable = true
+    const raw = (res.value as { reminders?: unknown } | undefined)?.reminders
+    const reminders = (Array.isArray(raw) ? raw : [])
+      .filter((item): item is { id: string; at?: string; text: string } =>
+        item !== null && typeof item === 'object'
+        && typeof (item as { id?: unknown }).id === 'string'
+        && typeof (item as { text?: unknown }).text === 'string')
+      .map(item => ({ id: item.id, at: typeof item.at === 'string' ? item.at : '', text: item.text }))
+    if (reminders.length > 0) {
+      for (const item of reminders) {
+        const age = item.at === '' ? 0 : Date.now() - Date.parse(item.at)
+        const prefix = Number.isFinite(age) && age > 10 * 60 * 1000 ? '补看 · ' : ''
+        showReminder(`${prefix}${item.text}`, { system: false })
+      }
+      await rpc.call('/almanac-calendar', 'reminders-ack', { ids: reminders.map(item => item.id) })
+    }
+    return true
+  } catch {
+    return false
+  }
 }
 
-/** 轮询检查到点的日程提醒（应用运行时生效；窗口在后台可能被宿主节流）。 */
+/** 优先走服务端 pending 队列；服务端不可用时退回本地兜底检查。 */
+function pollCalendarReminders(): void {
+  void pollServerReminders().then(handled => {
+    if (!handled) checkCalendarReminders()
+  })
+}
+
+/** 本地兜底检查（旧宿主 / 无 RPC 时使用；应用页面运行时生效）。 */
 function checkCalendarReminders(): void {
+  if (serverRemindersAvailable) return
   const snapshot = calendarStore.getSnapshot()
-  const now = new Date()
-  const nowMs = now.getTime()
-  const lastCheck = readLastCheck()
-  // 覆盖窗口 = 最近 10 分钟宽限 ∪ 上次检查以来；最多回看 24 小时
-  let sinceMs = nowMs - REMINDER_GRACE_MS
-  if (lastCheck !== null) sinceMs = Math.min(sinceMs, lastCheck)
-  sinceMs = Math.max(sinceMs, nowMs - REMINDER_LOOKBACK_MS)
-  const since = new Date(sinceMs)
+  const nowMs = Date.now()
+  const sinceMs = computeSinceMs(nowMs, readLastCheck())
   if (snapshot.available && snapshot.events.length > 0) {
     const notified = readNotified()
-    let changed = false
-    for (const event of snapshot.events) {
-      const occurrence = latestDueOccurrence(event, since, now)
-      if (occurrence === null) continue
-      const remindAt = occurrence.getTime() - event.remindBefore * 60_000
-      const key = `${event.id}|${ymdOfLocalDate(occurrence)}|${event.time ?? 'allday'}`
-      if (notified[key] === true) continue
-      notified[key] = true
-      changed = true
-      // 比宽限窗更晚才弹出（应用被挂起/关过）时标「补提醒」，让用户知道不是准点提醒
-      const late = nowMs - remindAt > REMINDER_GRACE_MS
-      const when = event.time ?? '全天'
-      showReminder(`${late ? '补提醒 · ' : ''}${ymdOfLocalDate(occurrence)} ${when} · ${event.title}${event.remindBefore > 0 ? `（${formatRemindBefore(event.remindBefore)}提醒）` : ''}`)
-    }
-    if (changed) {
-      // 只保留最近 120 条通知记录，避免无限增长
-      const keys = Object.keys(notified)
-      if (keys.length > 120) {
-        const trimmed: Record<string, boolean> = {}
-        for (const key of keys.slice(-120)) trimmed[key] = true
-        writeNotified(trimmed)
-      } else {
-        writeNotified(notified)
-      }
+    const { fires, notified: nextNotified } = collectDueReminders(snapshot.events, { sinceMs, nowMs, notified })
+    if (fires.length > 0) {
+      for (const fire of fires) showReminder(fire.text)
+      writeNotified(trimNotified(nextNotified))
     }
   }
   writeLastCheck(nowMs)
@@ -1971,7 +1960,7 @@ function AlmanacPanel(): ReactElement {
   }, [])
   // 面板挂载时刷新一次日程：插件激活瞬间 connection 服务可能还没就绪。
   useEffect(() => {
-    void calendarStore.refresh().then(() => { checkCalendarReminders() })
+    void calendarStore.refresh().then(() => { pollCalendarReminders() })
   }, [])
 
   const minimized = state.minimized
@@ -2713,10 +2702,10 @@ const eventFieldStyle: CSSProperties = {
 
 /** 当前环境的系统通知权限说明（供日程页展示/排查）。 */
 function notificationPermissionText(): string {
-  if (typeof Notification === 'undefined') return '不可用（仅卡片横幅）'
-  if (Notification.permission === 'granted') return '已授权（到点弹系统通知 + 卡片横幅）'
-  if (Notification.permission === 'denied') return '已拒绝（仅卡片横幅）'
-  return '未请求（首次提醒时询问）'
+  if (typeof Notification === 'undefined') return '浏览器通知不可用（后台仍由宿主弹系统通知）'
+  if (Notification.permission === 'granted') return '已授权（后台由宿主弹系统通知）'
+  if (Notification.permission === 'denied') return '已拒绝（后台仍由宿主弹系统通知）'
+  return '未请求（后台由宿主弹系统通知）'
 }
 
 /** 日程视图：新建/删除事件 + 列表 + 提醒说明；数据经 RPC 存服务端 JSON 文件。 */
@@ -2919,6 +2908,9 @@ function EventsView({ palette, snapshot, onBack }: {
               style={{ border: 'none', background: 'transparent', color: palette.seal, cursor: 'pointer', fontSize: 10, padding: 0, textDecoration: 'underline' }}
             >测试提醒</button>
           </div>
+          <div style={{ marginTop: 2, fontSize: 10, lineHeight: 1.6, color: secondary }}>
+            后台提醒：宿主进程每 20 秒检查一次，窗口关闭到托盘后仍会弹系统通知；彻底退出应用后不提醒（重新打开时 24 小时内错过提醒补一次）。
+          </div>
           <div style={{ marginTop: 8 }}>
             {snapshot.events.length === 0
               ? <div style={{ color: secondary, fontSize: 10 }}>还没有日程。添加后会在月历格子里显示 • 标记，到点在应用内提醒。</div>
@@ -2953,9 +2945,9 @@ function EventsView({ palette, snapshot, onBack }: {
         </>
       )}
       <div style={{ marginTop: 8, color: secondary, fontSize: 10, lineHeight: 1.6 }}>
-        到点提醒：卡片顶部必定显示提醒横幅（卡片收起/隐藏时会自动展开），同时尝试弹系统通知；
-        应用被挂起或后台错过的提醒，恢复后 24 小时内会标「补提醒」补一次。
-        仅应用运行时生效；关闭应用不会提醒。农历周年按农历月/日匹配，闰月按本月计。
+        到点提醒：卡片顶部必定显示提醒横幅（卡片收起/隐藏时会自动展开）；系统通知由宿主进程在后台弹出
+        （0.30.0 起每 20 秒检查一次，窗口关闭到托盘后仍生效）。彻底退出应用后不提醒，重新打开时 24 小时内
+        错过的提醒会标「补提醒」补一次。农历周年按农历月/日匹配，闰月按本月计。
         日程保存在本机，不联网；也可在对话里让助手用 calendar_event 添加/修改/删除日程。
       </div>
       <div style={{ marginTop: 6 }}>
@@ -5295,15 +5287,15 @@ function applyInner(ctx: ClientCtx): void {
 
   // 日程与提醒（0.18.0）：记住客户端 ctx 供 RPC 使用；拉取事件列表并启动提醒轮询。
   clientCtx = ctx
-  void calendarStore.refresh().then(() => { checkCalendarReminders() })
+  void calendarStore.refresh().then(() => { pollCalendarReminders() })
   if (win.__dshAlmanacCalendarTimer !== undefined) window.clearInterval(win.__dshAlmanacCalendarTimer)
   win.__dshAlmanacCalendarTimer = window.setInterval(() => {
     // 每 15s 顺带刷新列表（模型工具/其他窗口可能改过日程；内容没变不会触发重渲染）
-    void calendarStore.refresh().then(() => { checkCalendarReminders() })
+    void calendarStore.refresh().then(() => { pollCalendarReminders() })
   }, 15_000)
   const onCalendarVisible = (): void => {
     if (document.visibilityState === 'hidden') return
-    void calendarStore.refresh().then(() => { checkCalendarReminders() })
+    void calendarStore.refresh().then(() => { pollCalendarReminders() })
   }
   if (win.__dshAlmanacCalendarVisHandler !== undefined) {
     document.removeEventListener('visibilitychange', win.__dshAlmanacCalendarVisHandler)

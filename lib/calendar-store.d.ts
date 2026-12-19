@@ -42,4 +42,4 @@ export declare function removeCalendarEvent(id: unknown, file?: string): Calenda
  * 宿主 ConnectionRpcHandler 的签名是 (endpoint, payload, signal, peer)，
  * 这里只消费前两个参数，其余忽略。
  */
-export declare function createCalendarRpcHandler(file?: string): (endpoint: string, payload: unknown) => Promise<CalendarRpcResult>;
+export declare function createCalendarRpcHandler(file?: string, reminderStateFile?: string): (endpoint: string, payload: unknown) => Promise<CalendarRpcResult>;

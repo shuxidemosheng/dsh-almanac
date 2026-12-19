@@ -35,7 +35,11 @@ import { renderAlmanac, renderBazi, renderCalendarEvent, renderMeihua, renderPic
 import { holidayOf, announcedYears } from '../lib/festival-data.js'
 import { buildMonthGrid, shiftMonth } from '../lib/calendar-month.js'
 import { applyEventPatch, describeCalendarEvent, eventsOnDate, eventOccursOn, lunarMonthDayOf, nextOccurrence, normalizeEventInput, repeatLabel, ymdOfLocalDate } from '../lib/calendar-core.js'
-import { createCalendarRpcHandler, loadCalendarEvents } from '../lib/calendar-store.js'
+import { addCalendarEvent, createCalendarRpcHandler, loadCalendarEvents } from '../lib/calendar-store.js'
+import { collectDueReminders, computeSinceMs, formatRemindBefore, trimNotified } from '../lib/reminder-core.js'
+import { PENDING_LIMIT, ackPending, addPending, emptyReminderState, loadReminderState, prunePending, saveReminderState } from '../lib/reminder-store.js'
+import { runReminderTick, startReminderScheduler } from '../lib/reminders-server.js'
+import { buildNotifyCommand } from '../lib/notify.js'
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from '../lib/ritual-core.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide } from '../lib/reading-guide.js'
 import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, DIVINATION_DIRECTIONS } from '../lib/ask-prompt.js'
@@ -2220,4 +2224,163 @@ test('周易经文进模型提问（0.29.0）：六爻 / 梅花 prompt 带卦辞
   const zy = zhouyiReading(meihua.original.name, [meihua.movingLine])
   assert.ok(zy !== null)
   assert.ok(m.includes(zy.moving[0].label))
+})
+
+// —— 0.30.0：跨天 / 应用关闭级提醒 ——
+
+test('提醒纯逻辑（0.30.0）：到点/去重/补提醒/跨天与回看窗口', () => {
+  assert.equal(formatRemindBefore(0), '准时')
+  assert.equal(formatRemindBefore(60), '提前 1 小时')
+  assert.equal(formatRemindBefore(1440), '提前 1 天')
+  assert.equal(formatRemindBefore(10), '提前 10 分钟')
+
+  const event = { id: 'e1', title: '体检', date: '2026-12-20', time: '09:00', repeat: 'none', remindBefore: 60, createdAt: '2026-12-01T00:00:00.000Z' }
+  const remindAt = new Date(2026, 11, 20, 8, 0, 0).getTime()
+  // 08:00 到点：提前 1 小时提醒
+  const due = collectDueReminders([event], { sinceMs: remindAt - 1000, nowMs: remindAt, notified: {} })
+  assert.equal(due.fires.length, 1)
+  assert.equal(due.fires[0].late, false)
+  assert.ok(due.fires[0].text.includes('2026-12-20 09:00 · 体检（提前 1 小时提醒）'))
+  // 同一发生再次检查：去重不重复提醒
+  const again = collectDueReminders([event], { sinceMs: remindAt - 1000, nowMs: remindAt + 5000, notified: due.notified })
+  assert.equal(again.fires.length, 0)
+  // 超过宽限 10 分钟才检查：标「补提醒」
+  const late = collectDueReminders([event], { sinceMs: remindAt - 1000, nowMs: remindAt + 11 * 60 * 1000, notified: {} })
+  assert.equal(late.fires.length, 1)
+  assert.equal(late.fires[0].late, true)
+  assert.ok(late.fires[0].text.startsWith('补提醒 · '))
+
+  // 跨天：凌晨 00:05 的一次性事件（前一日 23:59 起算的游标也能命中）
+  const midnight = { ...event, id: 'e2', title: '跨天提醒', date: '2026-12-21', time: '00:05', remindBefore: 0 }
+  const crossNow = new Date(2026, 11, 21, 0, 5, 0).getTime()
+  const cross = collectDueReminders([midnight], { sinceMs: new Date(2026, 11, 20, 23, 59, 0).getTime(), nowMs: crossNow, notified: {} })
+  assert.equal(cross.fires.length, 1)
+  assert.ok(cross.fires[0].text.includes('2026-12-21 00:05 · 跨天提醒'))
+
+  // 全天事件按 09:00 计
+  const allDay = { ...event, id: 'e3', title: '妈妈生日', time: undefined, remindBefore: 0 }
+  const adDue = collectDueReminders([allDay], { sinceMs: new Date(2026, 11, 20, 8, 59, 0).getTime(), nowMs: new Date(2026, 11, 20, 9, 0, 0).getTime(), notified: {} })
+  assert.equal(adDue.fires.length, 1)
+  assert.ok(adDue.fires[0].text.includes('全天 · 妈妈生日'))
+
+  // 回看窗口：最多 24 小时；lastCheck 更早也截到 24h
+  const nowMs = new Date(2026, 11, 20, 12, 0, 0).getTime()
+  assert.equal(computeSinceMs(nowMs, null), nowMs - 10 * 60 * 1000)
+  assert.equal(computeSinceMs(nowMs, nowMs - 3 * 24 * 60 * 60 * 1000), nowMs - 24 * 60 * 60 * 1000)
+  // 去重键裁剪
+  const big = {}
+  for (let i = 0; i < 10; i += 1) big[`k${i}`] = true
+  const trimmed = trimNotified(big, 3)
+  assert.deepEqual(Object.keys(trimmed), ['k7', 'k8', 'k9'])
+})
+
+test('提醒状态文件（0.30.0）：落盘往返、损坏降级、pending 上限与过期', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'almanac-rem-'))
+  try {
+    const file = join(dir, 'almanac-reminders.json')
+    assert.deepEqual(loadReminderState(file), emptyReminderState())
+    const nowMs = Date.now()
+    let state = { ...emptyReminderState(), lastCheck: nowMs, notified: { 'e1|2026-12-20|09:00': true } }
+    state = addPending(state, [{ id: 'r1', at: new Date(nowMs).toISOString(), text: '提醒一' }], nowMs)
+    assert.equal(saveReminderState(state, file), true)
+    const loaded = loadReminderState(file)
+    assert.equal(loaded.pending.length, 1)
+    assert.equal(loaded.pending[0].text, '提醒一')
+    assert.equal(loaded.notified['e1|2026-12-20|09:00'], true)
+
+    // 超过上限保留最新 PENDING_LIMIT 条
+    const many = []
+    for (let i = 0; i < PENDING_LIMIT + 5; i += 1) many.push({ id: `m${i}`, at: new Date(nowMs).toISOString(), text: `提醒${i}` })
+    const capped = addPending(loaded, many, nowMs)
+    assert.equal(capped.pending.length, PENDING_LIMIT)
+    assert.equal(capped.pending[capped.pending.length - 1].text, `提醒${PENDING_LIMIT + 4}`)
+    // 过期 24h 清理
+    const old = { ...loaded, pending: [{ id: 'old', at: new Date(nowMs - 25 * 60 * 60 * 1000).toISOString(), text: '旧' }, { id: 'new', at: new Date(nowMs).toISOString(), text: '新' }] }
+    assert.deepEqual(prunePending(old, nowMs).pending.map(p => p.id), ['new'])
+    // 确认移除
+    assert.equal(ackPending(loaded, ['r1']).pending.length, 0)
+    // 损坏文件降级
+    writeFileSync(file, '{bad json', 'utf8')
+    assert.deepEqual(loadReminderState(file), emptyReminderState())
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('后台提醒调度与 RPC（0.30.0）：到点入队 + 通知一次 + 客户端取走确认', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'almanac-srv-'))
+  try {
+    const calendarFile = join(dir, 'almanac-calendar.json')
+    const stateFile = join(dir, 'almanac-reminders.json')
+    const added = addCalendarEvent({ title: '体检', date: '2026-12-20', time: '09:00', remindBefore: 60 }, calendarFile)
+    assert.equal(added.ok, true)
+    const nowMs = new Date(2026, 11, 20, 8, 0, 0).getTime()
+    const sent = []
+    const first = runReminderTick({ calendarFile, stateFile, now: () => nowMs, notify: (title, body) => { sent.push({ title, body }) } })
+    assert.equal(first.fired, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].title, '黄历日程')
+    assert.ok(sent[0].body.includes('体检'))
+    // 同一时刻再跑：不重复通知
+    const second = runReminderTick({ calendarFile, stateFile, now: () => nowMs + 20_000, notify: (title, body) => { sent.push({ title, body }) } })
+    assert.equal(second.fired, 0)
+    assert.equal(sent.length, 1)
+
+    // RPC 取走 pending 并确认
+    const handler = createCalendarRpcHandler(calendarFile, stateFile)
+    const pending = await handler('reminders-pending', {})
+    assert.equal(pending.ok, true)
+    const reminders = pending.value.reminders
+    assert.equal(reminders.length, 1)
+    assert.ok(reminders[0].text.includes('体检'))
+    const ack = await handler('reminders-ack', { ids: [reminders[0].id] })
+    assert.equal(ack.ok, true)
+    const after = await handler('reminders-pending', {})
+    assert.equal(after.value.reminders.length, 0)
+
+    // 跨天 + 启动时补提醒：错过 2 小时仍补一次（24h 回看），且标补提醒
+    const cal2 = join(dir, 'cal2.json')
+    const st2 = join(dir, 'st2.json')
+    addCalendarEvent({ title: '跨天事件', date: '2026-12-21', time: '00:05', remindBefore: 0 }, cal2)
+    // 模拟前一晚 23:59 检查过（有 lastCheck），之后应用关到 02:00 才再检查 → 24h 回看内补提醒
+    saveReminderState({ ...emptyReminderState(), lastCheck: new Date(2026, 11, 20, 23, 59, 0).getTime() }, st2)
+    const lateNow = new Date(2026, 11, 21, 2, 0, 0).getTime()
+    const lateSent = []
+    const lateTick = runReminderTick({ calendarFile: cal2, stateFile: st2, now: () => lateNow, notify: (title, body) => { lateSent.push(body) } })
+    assert.equal(lateTick.fired, 1)
+    assert.ok(lateSent[0].startsWith('补提醒 · '))
+    assert.ok(lateSent[0].includes('2026-12-21 00:05 · 跨天事件'))
+
+    // startReminderScheduler：立即检查并返回停止函数
+    const cal3 = join(dir, 'cal3.json')
+    const st3 = join(dir, 'st3.json')
+    addCalendarEvent({ title: '立即提醒', date: '2026-12-22', time: '10:00', remindBefore: 0 }, cal3)
+    const tickSent = []
+    const stop = startReminderScheduler({ calendarFile: cal3, stateFile: st3, intervalMs: 30, now: () => new Date(2026, 11, 22, 10, 0, 0).getTime(), notify: (title, body) => { tickSent.push(body) } })
+    assert.equal(typeof stop, 'function')
+    assert.equal(tickSent.length, 1)
+    stop()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('系统通知命令（0.30.0）：三平台命令构造正确且文本不拼 shell', () => {
+  const title = '黄历日程'
+  const body = '2026-12-20 09:00 · 体检（提前 1 小时提醒）'
+  const win = buildNotifyCommand('win32', title, body)
+  assert.ok(win !== null)
+  assert.equal(win.command, 'powershell.exe')
+  assert.ok(win.args.includes('-EncodedCommand'))
+  const script = Buffer.from(win.args[win.args.length - 1], 'base64').toString('utf16le')
+  assert.ok(script.includes(Buffer.from(title, 'utf8').toString('base64')))
+  assert.ok(script.includes(Buffer.from(body, 'utf8').toString('base64')))
+  assert.ok(script.includes('ShowBalloonTip'))
+
+  const mac = buildNotifyCommand('darwin', title, body)
+  assert.equal(mac.command, 'osascript')
+  assert.ok(mac.args[1].includes('display notification'))
+  const linux = buildNotifyCommand('linux', title, body)
+  assert.deepEqual(linux, { command: 'notify-send', args: [title, body] })
+  assert.equal(buildNotifyCommand('freebsd', title, body), null)
 })
