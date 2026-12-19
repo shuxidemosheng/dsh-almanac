@@ -1452,12 +1452,13 @@ interface PaperSelectOption {
  * 原生 option 弹层由系统绘制，深色下是白底浅字，与纸本主题割裂；这里自绘
  * 按钮 + fixed 定位的列表（避免被滚动容器裁剪），配色全部走纸本 CSS 变量。
  */
-function PaperSelect({ value, options, onChange, ariaLabel, style }: {
+function PaperSelect({ value, options, onChange, ariaLabel, style, disabled }: {
   value: string
   options: readonly PaperSelectOption[]
   onChange: (value: string) => void
   ariaLabel?: string
   style?: CSSProperties
+  disabled?: boolean
 }): ReactElement {
   const [open, setOpen] = useState(false)
   const [menu, setMenu] = useState<{ left: number; top: number; width: number } | null>(null)
@@ -1466,6 +1467,7 @@ function PaperSelect({ value, options, onChange, ariaLabel, style }: {
   const current = options.find(option => option.value === value)?.label ?? value
 
   const toggle = (): void => {
+    if (disabled === true) return
     if (open) {
       setOpen(false)
       return
@@ -1529,8 +1531,9 @@ function PaperSelect({ value, options, onChange, ariaLabel, style }: {
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={ariaLabel}
+        disabled={disabled === true}
         onClick={toggle}
-        style={{ ...baseButton, ...style }}
+        style={{ ...baseButton, ...style, cursor: disabled === true ? 'default' : 'pointer' }}
       >
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{current}</span>
         <span aria-hidden="true" style={{ fontSize: 9, opacity: 0.65, flexShrink: 0, transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s ease' }}>▾</span>
@@ -1586,6 +1589,49 @@ function PaperSelect({ value, options, onChange, ariaLabel, style }: {
         </div>
       )}
     </>
+  )
+}
+
+const TIME_HOURS: readonly string[] = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0'))
+const TIME_MINUTES: readonly string[] = Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0'))
+
+/**
+ * 纸本时间选择器（0.30.1）：时 / 分两个纸本下拉，替代原生 input[type=time]
+ * （原生时间弹层由系统绘制，浅蓝高亮与黄历纸本风格割裂）。
+ * 时选「全天」= 留空（按 09:00 提醒）；选了时之后才启用分。
+ */
+function PaperTimePicker({ value, onChange, ariaLabel }: {
+  value: string
+  onChange: (value: string) => void
+  ariaLabel?: string
+}): ReactElement {
+  const [rawHour, rawMinute] = value === '' ? ['', ''] : value.split(':')
+  const hourValue = rawHour === undefined || rawHour === '' ? '' : rawHour.padStart(2, '0')
+  const minuteValue = rawMinute === undefined || rawMinute === '' ? '00' : rawMinute.padStart(2, '0')
+  const hourOptions: PaperSelectOption[] = [
+    { value: '', label: '全天' },
+    ...TIME_HOURS.map(hour => ({ value: hour, label: `${hour} 时` })),
+  ]
+  const minuteOptions: PaperSelectOption[] = TIME_MINUTES.map(minute => ({ value: minute, label: `${minute} 分` }))
+  const cellStyle: CSSProperties = { flex: 1, minWidth: 0, width: 'auto', padding: '3px 6px', fontSize: 11, borderRadius: 6, background: 'transparent' }
+  return (
+    <div style={{ display: 'flex', gap: 4, width: '100%', minWidth: 0 }}>
+      <PaperSelect
+        value={hourValue}
+        options={hourOptions}
+        onChange={next => { onChange(next === '' ? '' : `${next}:${minuteValue}`) }}
+        ariaLabel={ariaLabel !== undefined ? `${ariaLabel}（时）` : '时'}
+        style={cellStyle}
+      />
+      <PaperSelect
+        value={hourValue === '' ? '--' : minuteValue}
+        options={hourValue === '' ? [{ value: '--', label: '--' }] : minuteOptions}
+        onChange={next => { onChange(`${hourValue === '' ? '09' : hourValue}:${next}`) }}
+        ariaLabel={ariaLabel !== undefined ? `${ariaLabel}（分）` : '分'}
+        disabled={hourValue === ''}
+        style={{ ...cellStyle, opacity: hourValue === '' ? 0.45 : 1 }}
+      />
+    </div>
   )
 }
 
@@ -2833,13 +2879,7 @@ function EventsView({ palette, snapshot, onBack }: {
               title="日期"
               onChange={event => setDate(event.target.value)}
             />
-            <input
-              style={eventFieldStyle}
-              type="time"
-              value={time}
-              title="时间（留空 = 全天）"
-              onChange={event => setTime(event.target.value)}
-            />
+            <PaperTimePicker value={time} onChange={setTime} ariaLabel="时间" />
             <PaperSelect
               value={repeat}
               options={CALENDAR_REPEATS.map(value => ({ value, label: repeatLabel(value) }))}

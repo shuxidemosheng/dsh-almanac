@@ -2375,6 +2375,9 @@ test('系统通知命令（0.30.0）：三平台命令构造正确且文本不�
   const script = Buffer.from(win.args[win.args.length - 1], 'base64').toString('utf16le')
   assert.ok(script.includes(Buffer.from(title, 'utf8').toString('base64')))
   assert.ok(script.includes(Buffer.from(body, 'utf8').toString('base64')))
+  // 0.30.1：优先 WinRT Toast + DeepSeek Harness AppID（来源显示 DeepSeek Harness），失败才回退气泡
+  assert.ok(script.includes('ToastNotificationManager'))
+  assert.ok(script.includes('electron.app.DeepSeek Harness'))
   assert.ok(script.includes('ShowBalloonTip'))
 
   const mac = buildNotifyCommand('darwin', title, body)

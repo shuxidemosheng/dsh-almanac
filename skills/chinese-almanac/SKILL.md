@@ -282,6 +282,12 @@ user-invocable: true
 - 新增 `reminders-pending` / `reminders-ack` 两个 RPC 端点（同 `/almanac-calendar` 通道），
   供客户端取走/确认提醒，不要手动调用。
 
+## 0.30.1：通知来源与纸本时间选择器
+
+- Windows 系统通知优先 WinRT Toast（AppID `electron.app.DeepSeek Harness`，来源显示 DeepSeek Harness、
+  点击走 `dsh://open` 唤起应用），失败才回退托盘气泡（来源显示 PowerShell）。
+- 日程时间选择改为纸本自绘「时 / 分」下拉（时选「全天」= 留空，按 09:00 提醒），不再用原生时间弹层。
+
 ## 边界与免责
 
 - 所有输出都带免责声明，转述时保留一句"仅供参考/娱乐"，不做确定性断言（不说"这天
