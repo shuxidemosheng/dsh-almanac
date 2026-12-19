@@ -39,6 +39,8 @@ import { createCalendarRpcHandler, loadCalendarEvents } from '../lib/calendar-st
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from '../lib/ritual-core.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide } from '../lib/reading-guide.js'
 import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, DIVINATION_DIRECTIONS } from '../lib/ask-prompt.js'
+import { CASE_STATUSES, CASES_LIMIT, addCase, casesToJsonl, filterCases, makeCaseId, parseCases, removeCase, serializeCases, setCaseNote, setCaseStatus, validateCase } from '../lib/case-core.js'
+import { compareZiweiRules, compareZiweiSolarTime } from '../lib/ziwei-compare.js'
 
 // —— 今日黄历 ——
 
@@ -2029,4 +2031,102 @@ test('读法框架带上下文（0.26.0）：首节「所问与方向」含问�
   assert.equal(xSections[0].heading, '所问与方向')
   assert.ok(xSections[0].text.includes('所问之事：（未填写）'))
   assert.ok(xSections[0].text.includes('落宫六神'))
+})
+
+// —— 0.28.0：卦例库（校验/上限/状态/JSONL） ——
+
+test('卦例库核心（0.28.0）：校验坏条目整条丢弃，容量 480 淘汰最旧', () => {
+  const good = { id: 'c1', at: '2026-12-19T05:00:00.000Z', kind: 'liuyao', label: '六爻 · 雷火丰', question: '换工作', direction: '事业', status: 'pending', params: { manual: '978678', dayGan: '甲' } }
+  assert.deepEqual(validateCase(good), good)
+  assert.equal(validateCase({ ...good, kind: 'tarot' }), null)
+  assert.equal(validateCase({ ...good, status: 'maybe' }), null)
+  assert.equal(validateCase({ ...good, params: { manual: 978678 } }), null)
+  assert.equal(validateCase({ ...good, at: 'not-a-date' }), null)
+  assert.equal(validateCase(null), null)
+
+  // 非法 JSON / 非数组 → 空；混合列表坏条目整条丢弃
+  assert.deepEqual(parseCases('{bad'), [])
+  assert.deepEqual(parseCases('{"a":1}'), [])
+  const mixed = JSON.stringify([good, { ...good, id: 'bad', status: 'x' }, { ...good, id: 'c2' }])
+  assert.deepEqual(parseCases(mixed).map(c => c.id), ['c1', 'c2'])
+
+  // addCase 放最前 + 去重 + 上限淘汰最旧
+  let list = []
+  for (let i = 0; i < 5; i += 1) list = addCase(list, { ...good, id: `c${i}` }, 3)
+  assert.deepEqual(list.map(c => c.id), ['c4', 'c3', 'c2'])
+  const replaced = addCase(list, { ...good, id: 'c3', question: '新问题' }, 3)
+  assert.equal(replaced[0].id, 'c3')
+  assert.equal(replaced[0].question, '新问题')
+  assert.equal(replaced.length, 3)
+  assert.equal(CASES_LIMIT, 480)
+  assert.ok(makeCaseId(1700000000000, 0.5).startsWith('c'))
+})
+
+test('卦例库核心（0.28.0）：状态/备注/删除/筛选与 JSONL 往返', () => {
+  const base = { id: 'c1', at: '2026-12-19T05:00:00.000Z', kind: 'meihua', label: '梅花 · 雷火丰', question: '', status: 'pending', params: { date: '2026-12-19', hour: '14' } }
+  const other = { ...base, id: 'c2', status: 'hit', question: '合作', note: '三个月内应验' }
+  let list = [base, other]
+  list = setCaseStatus(list, 'c1', 'hit')
+  assert.equal(list.find(c => c.id === 'c1').status, 'hit')
+  list = setCaseNote(list, 'c1', '备注一')
+  assert.equal(list.find(c => c.id === 'c1').note, '备注一')
+  list = setCaseNote(list, 'c1', '   ')
+  assert.equal('note' in list.find(c => c.id === 'c1'), false)
+  assert.deepEqual(filterCases(list, 'hit').map(c => c.id), ['c1', 'c2'])
+  assert.deepEqual(filterCases(list, 'miss'), [])
+  list = removeCase(list, 'c2')
+  assert.deepEqual(list.map(c => c.id), ['c1'])
+
+  // 往返 + JSONL 每行一条合法 JSON
+  const jsonl = casesToJsonl(list)
+  const lines = jsonl.trim().split('\n')
+  assert.equal(lines.length, 1)
+  assert.deepEqual(JSON.parse(lines[0]), list[0])
+  assert.equal(casesToJsonl([]), '')
+  const roundTrip = parseCases(serializeCases(list))
+  assert.deepEqual(roundTrip, list)
+  assert.deepEqual([...CASE_STATUSES], ['pending', 'hit', 'miss', 'void'])
+})
+
+// —— 0.28.0：紫微口径对照 ——
+
+test('紫微口径对照（0.28.0）：闰月三口径只列差异，非闰月盘三口径一致', () => {
+  // 2023-04-10 在农历闰二月：折中法按十六至三十→下月（命宫戌），全按本月→酉，全按下月→戌
+  const cmp = compareZiweiRules({ date: '2023-04-10', hour: 12, currentRule: 'split' })
+  assert.ok(cmp !== null)
+  assert.deepEqual(cmp.columnLabels, ['折中法', '全按本月', '全按下月'])
+  assert.equal(cmp.currentIndex, 0)
+  assert.equal(cmp.identical, false)
+  assert.ok(cmp.changedCount > 0)
+  const mingRow = cmp.rows.find(row => row.label === '命宫')
+  assert.ok(mingRow !== undefined)
+  assert.deepEqual(mingRow.values, ['戌', '酉', '戌'])
+  assert.ok(cmp.palaceRows.length > 0)
+  assert.ok(cmp.palaceRows.every(row => row.changed))
+
+  // 非闰月日期：三口径结果一致，不列任何差异行
+  const plain = compareZiweiRules({ date: '1998-08-23', hour: 14, currentRule: 'split' })
+  assert.ok(plain !== null)
+  assert.equal(plain.identical, true)
+  assert.equal(plain.changedCount, 0)
+  assert.deepEqual(plain.rows, [])
+  assert.deepEqual(plain.palaceRows, [])
+
+  // 非法日期 → null
+  assert.equal(compareZiweiRules({ date: 'bad', hour: 12, currentRule: 'split' }), null)
+})
+
+test('紫微口径对照（0.28.0）：真太阳时对照（未填经度返回 null，跨时辰时列出差异）', () => {
+  assert.equal(compareZiweiSolarTime({ date: '2023-04-10', hour: 12, currentRule: 'split' }), null)
+  const same = compareZiweiSolarTime({ date: '2023-04-10', hour: 12, longitude: 116.4, currentRule: 'split' })
+  assert.ok(same !== null)
+  assert.equal(same.identical, true)
+  // 经度 135°、0 时：真太阳时约 -1 小时 12 分 → 落到前一日亥时，命宫应变化
+  const diff = compareZiweiSolarTime({ date: '2023-04-10', hour: 0, longitude: 135, currentRule: 'split' })
+  assert.ok(diff !== null)
+  assert.equal(diff.identical, false)
+  assert.ok(diff.changedCount > 0)
+  assert.equal(diff.columnLabels[0], '钟表时间')
+  assert.ok(diff.columnLabels[1].includes('真太阳时'))
+  assert.ok(diff.rows.every(row => row.changed && row.values.length === 2))
 })

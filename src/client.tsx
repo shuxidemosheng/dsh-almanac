@@ -52,6 +52,8 @@ import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, year
 import { ART_IMAGES } from './art-assets.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide, type GuideSection } from './reading-guide.js'
 import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, DIVINATION_DIRECTIONS, type DivinationDirection } from './ask-prompt.js'
+import { CASE_KIND_LABELS, CASE_STATUSES, CASE_STATUS_LABELS, addCase, casesToJsonl, filterCases, makeCaseId, parseCases, removeCase, serializeCases, setCaseNote, setCaseStatus, type CaseKind, type CaseStatus, type DivinationCase } from './case-core.js'
+import { compareZiweiRules, compareZiweiSolarTime, type CompareRow, type ZiweiLeapCompare, type ZiweiSolarCompare } from './ziwei-compare.js'
 import type { CheckInState } from './checkin-core.js'
 import { dailyQuote } from './quotes.js'
 import { digestOf } from './render.js'
@@ -978,6 +980,403 @@ function AskModelButton({ prompt }: { prompt: string }): ReactElement {
         cursor: 'pointer',
       }}
     >{label}</button>
+  )
+}
+
+// —— 卦例库（0.28.0）：本机手动存的占卜案例（只存输入参数，不存盘面） ——
+
+const CASES_KEY = 'dsh-almanac-cases-v1'
+
+function readCasesFromStorage(): DivinationCase[] {
+  try { return parseCases(window.localStorage.getItem(CASES_KEY)) } catch { return [] }
+}
+
+let caseList: DivinationCase[] = readCasesFromStorage()
+const caseListeners = new Set<() => void>()
+const caseStore = {
+  subscribe(listener: () => void): () => void {
+    caseListeners.add(listener)
+    return () => { caseListeners.delete(listener) }
+  },
+  getSnapshot(): DivinationCase[] { return caseList },
+  replace(next: DivinationCase[]): void {
+    caseList = next
+    try { window.localStorage.setItem(CASES_KEY, serializeCases(next)) } catch { /* 配额满/隐私模式：仅本次会话 */ }
+    for (const listener of caseListeners) listener()
+  },
+  add(entry: DivinationCase): void { caseStore.replace(addCase(caseList, entry)) },
+  setStatus(id: string, status: CaseStatus): void { caseStore.replace(setCaseStatus(caseList, id, status)) },
+  setNote(id: string, note: string): void { caseStore.replace(setCaseNote(caseList, id, note)) },
+  remove(id: string): void { caseStore.replace(removeCase(caseList, id)) },
+}
+
+let caseLibraryOpen = false
+const caseLibraryListeners = new Set<() => void>()
+const caseLibraryStore = {
+  subscribe(listener: () => void): () => void {
+    caseLibraryListeners.add(listener)
+    return () => { caseLibraryListeners.delete(listener) }
+  },
+  getSnapshot(): boolean { return caseLibraryOpen },
+}
+function setCaseLibraryOpen(open: boolean): void {
+  if (caseLibraryOpen === open) return
+  caseLibraryOpen = open
+  for (const listener of caseLibraryListeners) listener()
+}
+
+/** 卦例重排请求：卦例库点「重排」时写这里，占卜视图切到对应面板并回填参数。 */
+interface ReplayRequest {
+  kind: CaseKind
+  params: Record<string, string>
+  nonce: number
+}
+let replayRequest: ReplayRequest | null = null
+const replayListeners = new Set<() => void>()
+const replayStore = {
+  subscribe(listener: () => void): () => void {
+    replayListeners.add(listener)
+    return () => { replayListeners.delete(listener) }
+  },
+  getSnapshot(): ReplayRequest | null { return replayRequest },
+}
+function requestReplay(kind: CaseKind, params: Record<string, string>): void {
+  replayRequest = { kind, params, nonce: Date.now() + Math.random() }
+  for (const listener of replayListeners) listener()
+}
+
+/** 下载文本文件（Blob + a.download）；失败返回 false，由调用方兜底复制。 */
+function downloadText(filename: string, text: string, mime: string): boolean {
+  try {
+    const blob = new Blob([text], { type: mime })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = filename
+    anchor.style.display = 'none'
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    window.setTimeout(() => { URL.revokeObjectURL(url) }, 1000)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 结果区的「存入卦例库」按钮：手动点才记一条（不自动收），只存输入参数。 */
+function SaveCaseButton({ draft }: {
+  draft: {
+    kind: CaseKind
+    label: string
+    question: string
+    direction?: string
+    params: Record<string, string>
+  }
+}): ReactElement {
+  const [saved, setSaved] = useState(false)
+  const draftKey = JSON.stringify(draft)
+  useEffect(() => { setSaved(false) }, [draftKey])
+  return (
+    <button
+      type="button"
+      title="把这次起卦的输入参数存进本机卦例库（不存盘面，可回看、标应验、导出 JSONL）"
+      onClick={() => {
+        const entry: DivinationCase = {
+          id: makeCaseId(),
+          at: new Date().toISOString(),
+          kind: draft.kind,
+          label: draft.label,
+          question: draft.question,
+          status: 'pending',
+          params: draft.params,
+          ...(draft.direction !== undefined && draft.direction !== '' ? { direction: draft.direction } : {}),
+        }
+        caseStore.add(entry)
+        setSaved(true)
+      }}
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 4,
+        padding: '3px 10px', fontSize: 12, lineHeight: 1.5,
+        borderRadius: 'var(--dsw-radius-sm, 8px)',
+        border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))',
+        background: 'transparent',
+        color: 'var(--dsw-alias-label-primary, #1f2328)',
+        cursor: 'pointer',
+      }}
+    >{saved ? '已存入 ✓' : '存入卦例库'}</button>
+  )
+}
+
+/** 卦例库弹层：筛选状态、改应验状态/备注、删除、重排、导出 JSONL。 */
+function CaseLibraryModal(): ReactElement | null {
+  const open = useSyncExternalStore(caseLibraryStore.subscribe, caseLibraryStore.getSnapshot)
+  const cases = useSyncExternalStore(caseStore.subscribe, caseStore.getSnapshot)
+  const [filter, setFilter] = useState<CaseStatus | 'all'>('all')
+  const [exported, setExported] = useState<'idle' | 'done' | 'copied' | 'failed'>('idle')
+  if (!open) return null
+
+  const counts: Record<CaseStatus | 'all', number> = { all: cases.length, pending: 0, hit: 0, miss: 0, void: 0 }
+  for (const entry of cases) counts[entry.status] += 1
+  const visible = filterCases(cases, filter)
+  const gold = 'var(--dsh-almanac-paper-gold, #96762e)'
+  const ink = 'var(--dsw-alias-label-primary, #1f2328)'
+  const ink2 = 'var(--dsw-alias-label-secondary, #6b7280)'
+  const ink3 = 'var(--dsw-alias-label-tertiary, #9ca3af)'
+  const line = 'var(--dsw-alias-border-l1, rgba(128,128,128,0.22))'
+
+  const exportJsonl = (): void => {
+    const jsonl = casesToJsonl(visible)
+    if (jsonl === '') {
+      setExported('failed')
+      window.setTimeout(() => setExported('idle'), 1800)
+      return
+    }
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+    if (downloadText(`dsh-almanac-cases-${stamp}.jsonl`, jsonl, 'application/x-ndjson')) {
+      setExported('done')
+    } else if (navigator.clipboard !== undefined) {
+      navigator.clipboard.writeText(jsonl).then(() => setExported('copied')).catch(() => setExported('failed'))
+    } else {
+      setExported('failed')
+    }
+    window.setTimeout(() => setExported('idle'), 2000)
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="卦例库"
+      onMouseDown={event => { if (event.target === event.currentTarget) setCaseLibraryOpen(false) }}
+      style={{
+        position: 'fixed', inset: 0, zIndex: 200000, padding: 16, boxSizing: 'border-box',
+        background: 'rgba(0, 0, 0, 0.48)', display: 'flex', alignItems: 'center', justifyContent: 'center',
+      }}
+    >
+      <div style={{
+        width: 'min(760px, 100%)', maxHeight: '84vh', display: 'flex', flexDirection: 'column',
+        background: 'var(--dsh-almanac-paper-bg, #f8f2e4)',
+        color: ink, fontFamily: 'inherit',
+        borderRadius: 14, border: `1px solid var(--dsw-alias-border-l2, rgba(120,95,40,0.4))`,
+        boxShadow: '0 14px 40px rgba(0, 0, 0, 0.35)',
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 16px 8px' }}>
+          <span style={{ fontSize: 14, fontWeight: 600 }}>卦例库</span>
+          <span style={{ fontSize: 11, color: ink3 }}>共 {cases.length} 条 · 当前显示 {visible.length} 条</span>
+          <span style={{ flex: 1 }} />
+          <button
+            type="button"
+            onClick={exportJsonl}
+            disabled={visible.length === 0}
+            title={visible.length === 0 ? '当前筛选下没有卦例可导出' : '把当前筛选结果导出为 JSONL（每行一条）'}
+            style={{
+              padding: '3px 10px', fontSize: 11, borderRadius: 8,
+              border: `1px solid color-mix(in srgb, ${gold} 55%, transparent)`,
+              background: `color-mix(in srgb, ${gold} 10%, transparent)`, color: ink,
+              cursor: visible.length === 0 ? 'default' : 'pointer', opacity: visible.length === 0 ? 0.5 : 1,
+            }}
+          >{exported === 'done' ? '已导出 JSONL ✓' : exported === 'copied' ? '已复制 JSONL ✓' : exported === 'failed' ? '导出失败' : '导出 JSONL'}</button>
+          <button
+            type="button"
+            onClick={() => { setCaseLibraryOpen(false) }}
+            title="关闭"
+            style={{ border: 'none', background: 'transparent', color: ink2, fontSize: 16, lineHeight: 1, cursor: 'pointer', padding: '2px 6px' }}
+          >×</button>
+        </div>
+        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', padding: '0 16px 8px' }}>
+          {(['all', ...CASE_STATUSES] as const).map(value => {
+            const selected = filter === value
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => { setFilter(value) }}
+                style={{
+                  padding: '3px 10px', fontSize: 11, borderRadius: 999,
+                  border: `1px solid ${selected ? `color-mix(in srgb, ${gold} 55%, transparent)` : line}`,
+                  background: selected ? `color-mix(in srgb, ${gold} 14%, transparent)` : 'transparent',
+                  color: selected ? gold : ink2, fontWeight: selected ? 600 : 400, cursor: 'pointer',
+                }}
+              >{value === 'all' ? '全部' : CASE_STATUS_LABELS[value]} {counts[value]}</button>
+            )
+          })}
+        </div>
+        <div style={{ flex: 1, overflowY: 'auto', padding: '0 16px 10px' }}>
+          {cases.length === 0 && (
+            <div style={{ padding: '24px 8px', textAlign: 'center', fontSize: 12, lineHeight: 1.9, color: ink3 }}>
+              还没有卦例。起一卦后在结果下方点「存入卦例库」，这里才会记一条（不会自动收集）。
+            </div>
+          )}
+          {cases.length > 0 && visible.length === 0 && (
+            <div style={{ padding: '20px 8px', textAlign: 'center', fontSize: 12, color: ink3 }}>这个状态下还没有卦例。</div>
+          )}
+          {visible.map(entry => (
+            <div key={entry.id} style={{
+              border: `1px solid ${line}`, borderRadius: 10, padding: '9px 11px', marginBottom: 8,
+              background: `color-mix(in srgb, ${gold} 4%, transparent)`,
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{
+                  fontSize: 10, padding: '1px 6px', borderRadius: 999, color: gold,
+                  border: `1px solid color-mix(in srgb, ${gold} 45%, transparent)`,
+                }}>{CASE_KIND_LABELS[entry.kind]}</span>
+                <span style={{ fontSize: 12, fontWeight: 600 }}>{entry.label}</span>
+                <span style={{ fontSize: 10, color: ink3 }}>{entry.at.slice(0, 16).replace('T', ' ')}</span>
+                <span style={{ flex: 1 }} />
+                <PaperSelect
+                  value={entry.status}
+                  options={CASE_STATUSES.map(status => ({ value: status, label: CASE_STATUS_LABELS[status] }))}
+                  onChange={value => { caseStore.setStatus(entry.id, value as CaseStatus) }}
+                  ariaLabel="应验状态"
+                  style={{ width: 86, padding: '2px 6px', fontSize: 11, borderRadius: 6, background: 'transparent' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    requestReplay(entry.kind, entry.params)
+                    setCaseLibraryOpen(false)
+                  }}
+                  title={entry.kind === 'lingqian' ? '用同一所问重摇一支签（签号随机，不能复现原签）' : '用同一组参数重新排一次（不重新摇卦/起课）'}
+                  style={{ padding: '2px 8px', fontSize: 11, borderRadius: 6, border: `1px solid color-mix(in srgb, ${gold} 50%, transparent)`, background: 'transparent', color: gold, cursor: 'pointer' }}
+                >{entry.kind === 'lingqian' ? '重摇' : '重排'}</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm('删除这条卦例？删除后不可恢复。')) caseStore.remove(entry.id)
+                  }}
+                  title="删除这条卦例"
+                  style={{ padding: '2px 8px', fontSize: 11, borderRadius: 6, border: `1px solid ${line}`, background: 'transparent', color: ink2, cursor: 'pointer' }}
+                >删除</button>
+              </div>
+              {(entry.question !== '' || entry.direction !== undefined) && (
+                <div style={{ marginTop: 4, fontSize: 11, lineHeight: 1.7, color: ink2 }}>
+                  {entry.question !== '' ? `所问：${entry.question}` : '所问：（未填写）'}
+                  {entry.direction !== undefined ? `　方向：${entry.direction}` : ''}
+                </div>
+              )}
+              <input
+                defaultValue={entry.note ?? ''}
+                placeholder="备注（可选，如应验经过；失焦保存）"
+                maxLength={200}
+                onBlur={event => { caseStore.setNote(entry.id, event.target.value) }}
+                style={{
+                  marginTop: 6, width: '100%', boxSizing: 'border-box',
+                  padding: '4px 8px', fontSize: 11, borderRadius: 6, fontFamily: 'inherit',
+                  border: `1px solid ${line}`, background: 'transparent', color: ink,
+                }}
+              />
+            </div>
+          ))}
+        </div>
+        <div style={{ padding: '8px 16px 12px', borderTop: `1px dashed ${line}`, fontSize: 10, lineHeight: 1.7, color: ink3 }}>
+          只存本机、只存输入参数不存盘面；重排时用同一组参数重算。最多 480 条，超出淘汰最旧。灵签签号随机，只能重摇。
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// —— 紫微口径对照（0.28.0） ——
+
+function CompareTable({ columnLabels, rows, currentIndex }: {
+  columnLabels: string[]
+  rows: readonly CompareRow[]
+  currentIndex?: number
+}): ReactElement {
+  const gold = 'var(--dsh-almanac-paper-gold, #96762e)'
+  const line = 'var(--dsw-alias-border-l1, rgba(128,128,128,0.22))'
+  const th: CSSProperties = { padding: '4px 6px', borderBottom: `1px solid ${line}`, fontWeight: 600, textAlign: 'left', fontSize: 11, whiteSpace: 'nowrap' }
+  const td: CSSProperties = { padding: '4px 6px', borderBottom: `1px solid ${line}`, fontSize: 11, verticalAlign: 'top' }
+  return (
+    <table style={{ borderCollapse: 'collapse', width: '100%', marginTop: 4, fontSize: 11 }}>
+      <thead>
+        <tr>
+          <th style={{ ...th, width: 84 }}>字段</th>
+          {columnLabels.map((label, index) => (
+            <th key={label} style={{ ...th, ...(index === currentIndex ? { color: gold } : {}) }}>
+              {label}{index === currentIndex ? '（当前）' : ''}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(row => (
+          <tr key={row.label}>
+            <td style={{ ...td, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>{row.label}</td>
+            {row.values.map((value, index) => (
+              <td key={index} style={{ ...td, ...(index === currentIndex ? { background: `color-mix(in srgb, ${gold} 10%, transparent)` } : {}) }}>{value}</td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+/** 紫微盘下方「口径对照」折叠区：闰月三口径 + 真太阳时，只列差异。 */
+function ZiweiComparePanel({ leap, solar }: { leap: ZiweiLeapCompare | null; solar: ZiweiSolarCompare | null }): ReactElement | null {
+  const [open, setOpen] = useState(false)
+  if (leap === null && solar === null) return null
+  const gold = 'var(--dsh-almanac-paper-gold, #96762e)'
+  return (
+    <div style={{ marginTop: 10, maxWidth: 660 }}>
+      <button
+        type="button"
+        onClick={() => { setOpen(value => !value) }}
+        aria-expanded={open}
+        title="同一个盘只换一个开关，只列差异，不判哪套更准；盘面本身不改"
+        style={{
+          display: 'inline-flex', alignItems: 'center', gap: 4,
+          padding: '3px 10px', fontSize: 12, lineHeight: 1.5,
+          borderRadius: 'var(--dsw-radius-sm, 8px)',
+          border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))',
+          background: open ? `color-mix(in srgb, ${gold} 10%, transparent)` : 'transparent',
+          color: 'var(--dsw-alias-label-primary, #1f2328)', cursor: 'pointer',
+        }}
+      >{open ? '▾' : '▸'} 口径对照（只列差异，不判哪套更准）</button>
+      {open && (
+        <div style={{
+          marginTop: 8, padding: '10px 12px', borderRadius: 'var(--dsw-radius-sm, 8px)',
+          border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
+          borderLeft: `3px solid ${gold}`,
+          background: `color-mix(in srgb, ${gold} 5%, transparent)`,
+          fontSize: 11, lineHeight: 1.8, color: 'var(--dsw-alias-label-secondary, #6b7280)',
+        }}>
+          {leap !== null && (
+            <div>
+              <div style={{ fontWeight: 600, color: 'var(--dsw-alias-label-primary, #1f2328)' }}>闰月口径对照</div>
+              {leap.identical
+                ? <div>三种闰月口径结果一致（本盘不受闰月口径影响）。</div>
+                : (
+                  <>
+                    <CompareTable columnLabels={leap.columnLabels} rows={leap.rows} currentIndex={leap.currentIndex} />
+                    {leap.palaceRows.length > 0 && (
+                      <>
+                        <div style={{ marginTop: 8, fontWeight: 600, color: 'var(--dsw-alias-label-primary, #1f2328)' }}>十二宫星曜差异</div>
+                        <CompareTable columnLabels={leap.columnLabels} rows={leap.palaceRows} currentIndex={leap.currentIndex} />
+                      </>
+                    )}
+                  </>
+                )}
+              <div style={{ marginTop: 4, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>只列变化项；不判哪套更准，盘面本身不改。</div>
+            </div>
+          )}
+          {solar !== null && (
+            <div style={{
+              marginTop: leap !== null ? 10 : 0, paddingTop: leap !== null ? 10 : 0,
+              borderTop: leap !== null ? '1px dashed var(--dsw-alias-border-l1, rgba(128,128,128,0.24))' : 'none',
+            }}>
+              <div style={{ fontWeight: 600, color: 'var(--dsw-alias-label-primary, #1f2328)' }}>真太阳时对照</div>
+              {solar.identical
+                ? <div>经度校正前后盘面一致（本时刻未跨时辰）。</div>
+                : <CompareTable columnLabels={solar.columnLabels} rows={solar.rows} />}
+              <div style={{ marginTop: 4, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>只列关键字段差异；盘面本身不改。</div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -3013,13 +3412,27 @@ function yaoName(line: LiuyaoLine): string {
 }
 
 /** 六爻盘面：自上而下六行，动爻描色、世应标注。 */
-function LiuyaoBoard({ result, question, direction }: { result: LiuyaoResult; question?: string; direction?: string }): ReactElement {
+function LiuyaoBoard({ result, question, direction, longitude }: { result: LiuyaoResult; question?: string; direction?: string; longitude?: string }): ReactElement {
   const [showTrace, setShowTrace] = useState(false)
   // trace 是 0.14.0 新增的可选字段：旧结果没有时按空数组处理
   const trace = Array.isArray(result.trace) ? result.trace : []
   // 0.25.0 / 0.26.0：生成发给模型的提问文本（含所问/方向），并登记为「占卜问」的最近一次结果
   const askPrompt = liuyaoAskPrompt(result, { question, direction })
   useEffect(() => { setLastAskPrompt(askPrompt) }, [askPrompt])
+  // 0.28.0：卦例库草稿（只存参数：六爻值 + 日干 + 经度 + 所问/方向，重排时还原同一卦）
+  const caseDraft = {
+    kind: 'liuyao' as const,
+    label: `六爻 · ${result.original.name}${result.changed !== undefined ? ` → ${result.changed.name}` : ''}`,
+    question: question ?? '',
+    direction: direction ?? '综合',
+    params: {
+      manual: result.lines.map(line => String(line.value)).join(''),
+      dayGan: result.dayGan,
+      longitude: longitude ?? '',
+      question: question ?? '',
+      direction: direction ?? '综合',
+    },
+  }
   return (
     <div>
       <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 4 }}>
@@ -3094,7 +3507,7 @@ function LiuyaoBoard({ result, question, direction }: { result: LiuyaoResult; qu
           )}
         </div>
       )}
-      <ReadingGuide sections={liuyaoGuide(result, { question, direction })} extra={<AskModelButton prompt={askPrompt} />} />
+      <ReadingGuide sections={liuyaoGuide(result, { question, direction })} extra={<><AskModelButton prompt={askPrompt} /><SaveCaseButton draft={caseDraft} /></>} />
       <div style={{ marginTop: 8, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
         六亲以本卦宫为准，变卦以其自身宫为准。断卦（用神、旺衰、应期）不做，只给盘面。
       </div>
@@ -3243,7 +3656,7 @@ function parseLongitude(raw: string): { value?: number; error?: string } {
   return { value: parsed }
 }
 
-function LiuyaoPanel(): ReactElement {
+function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<string, string> } }): ReactElement {
   const [result, setResult] = useState<LiuyaoResult | null>(null)
   const [tossing, setTossing] = useState(false)
   const [manual, setManual] = useState('')
@@ -3317,6 +3730,28 @@ function LiuyaoPanel(): ReactElement {
       params: { manual: compact, longitude: lngText, question: q, direction: dir },
     })
   }
+
+  // 0.28.0：卦例库「重排」回填：用存下的六爻值与日干还原同一卦（含六神），不重摇
+  useEffect(() => {
+    if (replay === undefined) return
+    const p = replay.params
+    const compact = (p.manual ?? '').replace(/[\s,，、]+/g, '')
+    const q = p.question ?? ''
+    const dir = normalizeDirection(p.direction)
+    setManual(compact)
+    setLongitude(p.longitude ?? '')
+    setQuestion(q)
+    setDirection(dir)
+    if (!/^[6-9]{6}$/.test(compact)) return
+    const dayGan = p.dayGan !== undefined && p.dayGan !== '' ? p.dayGan : undefined
+    const next = buildLiuyao([...compact].map(Number), dayGan)
+    setResult(next)
+    remember({
+      key: `${compact}|${p.longitude ?? ''}`,
+      label: `${compact}${(p.longitude ?? '') === '' ? '' : ` · 经度 ${p.longitude ?? ''}`} · ${next.original.name}${next.changed !== undefined ? ` → ${next.changed.name}` : ''}`,
+      params: { manual: compact, longitude: p.longitude ?? '', question: q, direction: dir },
+    })
+  }, [replay?.nonce])
 
   return (
     <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
@@ -3424,7 +3859,7 @@ function LiuyaoPanel(): ReactElement {
               </div>
             </div>
           )
-          : <LiuyaoBoard result={result} question={question} direction={direction} />}
+          : <LiuyaoBoard result={result} question={question} direction={direction} longitude={longitude} />}
       </div>
     </div>
   )
@@ -3433,7 +3868,7 @@ function LiuyaoPanel(): ReactElement {
 // ============ 梅花易数 ============
 
 /** 梅花盘面：本卦/互卦/变卦并列，附体用与起卦数。 */
-function MeihuaBoard({ result, question, direction }: { result: MeihuaResult; question?: string; direction?: string }): ReactElement {
+function MeihuaBoard({ result, question, direction, caseParams }: { result: MeihuaResult; question?: string; direction?: string; caseParams?: Record<string, string> }): ReactElement {
   const hexes = [
     { label: '本卦', hex: result.original },
     { label: '互卦', hex: result.mutual },
@@ -3442,6 +3877,14 @@ function MeihuaBoard({ result, question, direction }: { result: MeihuaResult; qu
   // 0.25.0 / 0.26.0：生成发给模型的提问文本（含所问/方向），并登记为「占卜问」的最近一次结果
   const askPrompt = meihuaAskPrompt(result, { question, direction })
   useEffect(() => { setLastAskPrompt(askPrompt) }, [askPrompt])
+  // 0.28.0：卦例库草稿（只存起卦输入参数 + 所问/方向）
+  const caseDraft = {
+    kind: 'meihua' as const,
+    label: `梅花 · ${result.original.name}`,
+    question: question ?? '',
+    direction: direction ?? '综合',
+    params: caseParams ?? {},
+  }
   return (
     <div>
       {/* 三卦卡片：本卦为主（放大、品牌底、左竖线），互卦/变卦为次（缩小、降透明度）
@@ -3520,7 +3963,7 @@ function MeihuaBoard({ result, question, direction }: { result: MeihuaResult; qu
         )}
       </div>
 
-      <ReadingGuide sections={meihuaGuide(result, { question, direction })} extra={<AskModelButton prompt={askPrompt} />} />
+      <ReadingGuide sections={meihuaGuide(result, { question, direction })} extra={<><AskModelButton prompt={askPrompt} /><SaveCaseButton draft={caseDraft} /></>} />
       <div style={{ marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
         体用只给五行关系，吉凶断语不做。
       </div>
@@ -3529,7 +3972,7 @@ function MeihuaBoard({ result, question, direction }: { result: MeihuaResult; qu
 }
 
 /** 梅花交互：默认按当前时刻起卦，也可指定日期时辰复盘。 */
-function MeihuaPanel(): ReactElement {
+function MeihuaPanel({ replay }: { replay?: { nonce: number; params: Record<string, string> } }): ReactElement {
   const [result, setResult] = useState<MeihuaResult | null>(null)
   const [date, setDate] = useState('')
   const [hour, setHour] = useState('')
@@ -3579,6 +4022,17 @@ function MeihuaPanel(): ReactElement {
   }
 
   const cast = (): void => { runCast(date, hour, longitude) }
+
+  // 0.28.0：卦例库「重排」回填（梅花按时间起卦，同参数重算即同一卦）
+  useEffect(() => {
+    if (replay === undefined) return
+    const p = replay.params
+    const q = p.question ?? ''
+    const dir = normalizeDirection(p.direction)
+    setQuestion(q)
+    setDirection(dir)
+    runCast(p.date ?? '', p.hour ?? '', p.longitude ?? '', { question: q, direction: dir })
+  }, [replay?.nonce])
 
   const FIELD: CSSProperties = {
     padding: '8px 10px', fontSize: 12, boxSizing: 'border-box', width: '100%',
@@ -3650,7 +4104,7 @@ function MeihuaPanel(): ReactElement {
                 </div>
               </div>
             )
-            : <MeihuaBoard result={result} question={question} direction={direction} />}
+            : <MeihuaBoard result={result} question={question} direction={direction} caseParams={{ date, hour, longitude, question, direction }} />}
         </div>
       </div>
     </div>
@@ -3664,6 +4118,14 @@ function LingqianBoard({ sign, question, direction }: { sign: FortuneSign; quest
   // 0.25.0 / 0.26.0：生成发给模型的提问文本（含所问/方向），并登记为「占卜问」的最近一次结果
   const askPrompt = lingqianAskPrompt(sign, question, direction)
   useEffect(() => { setLastAskPrompt(askPrompt) }, [askPrompt])
+  // 0.28.0：卦例库草稿（灵签签号随机，只存所问/方向；重摇不可复现原签）
+  const caseDraft = {
+    kind: 'lingqian' as const,
+    label: `灵签 · 第${sign.number}签 ${sign.title}`,
+    question: question ?? '',
+    direction: direction ?? '综合',
+    params: { question: question ?? '', direction: direction ?? '综合' },
+  }
   return (
     <div style={{
       position: 'relative',
@@ -3717,6 +4179,7 @@ function LingqianBoard({ sign, question, direction }: { sign: FortuneSign; quest
       <div style={{ marginTop: 14, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <CopyTextButton text={lingqianShareText(sign, question)} label="复制分享文案" />
         <AskModelButton prompt={askPrompt} />
+        <SaveCaseButton draft={caseDraft} />
         <span style={{ fontSize: 10, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>含签号、签诗、浅释与娱乐提示</span>
       </div>
 
@@ -3737,7 +4200,7 @@ function LingqianBoard({ sign, question, direction }: { sign: FortuneSign; quest
 }
 
 /** 灵签交互：输入所问之事，摇出一签。 */
-function LingqianPanel(): ReactElement {
+function LingqianPanel({ replay }: { replay?: { nonce: number; params: Record<string, string> } }): ReactElement {
   const [sign, setSign] = useState<FortuneSign | null>(null)
   const [question, setQuestion] = useState('')
   // 0.26.0：询问方向（改方向不重摇签，只影响解读与提问文本）
@@ -3770,6 +4233,13 @@ function LingqianPanel(): ReactElement {
       })
     }, 900)
   }
+
+  // 0.28.0：卦例库「重摇」回填（签号随机，不能复现原签，只能按同一所问/方向重摇一支）
+  useEffect(() => {
+    if (replay === undefined) return
+    const p = replay.params
+    draw(p.question ?? '', p.direction)
+  }, [replay?.nonce])
 
   return (
     <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
@@ -3854,10 +4324,18 @@ function LingqianPanel(): ReactElement {
 const XLR_DEITIES = ['大安', '留连', '速喜', '赤口', '小吉', '空亡'] as const
 
 /** 小六壬盘面：六宫横排、落宫高亮，下附三步推演轨迹。 */
-function XiaoLiuRenBoard({ result, question, direction }: { result: XiaoLiuRenResult; question?: string; direction?: string }): ReactElement {
+function XiaoLiuRenBoard({ result, question, direction, caseParams }: { result: XiaoLiuRenResult; question?: string; direction?: string; caseParams?: Record<string, string> }): ReactElement {
   // 0.25.0 / 0.26.0：生成发给模型的提问文本（含所问/方向），并登记为「占卜问」的最近一次结果
   const askPrompt = xiaoliurenAskPrompt(result, { question, direction })
   useEffect(() => { setLastAskPrompt(askPrompt) }, [askPrompt])
+  // 0.28.0：卦例库草稿（只存起课输入参数 + 所问/方向）
+  const caseDraft = {
+    kind: 'xiaoliuren' as const,
+    label: `小六壬 · ${result.result.name}`,
+    question: question ?? '',
+    direction: direction ?? '综合',
+    params: caseParams ?? {},
+  }
   return (
     <div>
       <div style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap' }}>
@@ -3909,7 +4387,7 @@ function XiaoLiuRenBoard({ result, question, direction }: { result: XiaoLiuRenRe
         ))}
       </div>
 
-      <ReadingGuide sections={xiaoliurenGuide(result, { question, direction })} extra={<AskModelButton prompt={askPrompt} />} />
+      <ReadingGuide sections={xiaoliurenGuide(result, { question, direction })} extra={<><AskModelButton prompt={askPrompt} /><SaveCaseButton draft={caseDraft} /></>} />
       <div style={{ marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
         {result.solarText} · {result.lunarText} · {result.shiChen}
         {result.solarTime !== undefined && result.solarTime.notes.length > 0 && (
@@ -3921,7 +4399,7 @@ function XiaoLiuRenBoard({ result, question, direction }: { result: XiaoLiuRenRe
 }
 
 /** 小六壬交互：默认按当前时刻起课，也可指定日期时辰复盘。 */
-function XiaoLiuRenPanel(): ReactElement {
+function XiaoLiuRenPanel({ replay }: { replay?: { nonce: number; params: Record<string, string> } }): ReactElement {
   const [result, setResult] = useState<XiaoLiuRenResult | null>(null)
   const [date, setDate] = useState('')
   const [hour, setHour] = useState('')
@@ -3971,6 +4449,17 @@ function XiaoLiuRenPanel(): ReactElement {
   }
 
   const cast = (): void => { runCast(date, hour, longitude) }
+
+  // 0.28.0：卦例库「重排」回填（小六壬按时间起课，同参数重算即同一课）
+  useEffect(() => {
+    if (replay === undefined) return
+    const p = replay.params
+    const q = p.question ?? ''
+    const dir = normalizeDirection(p.direction)
+    setQuestion(q)
+    setDirection(dir)
+    runCast(p.date ?? '', p.hour ?? '', p.longitude ?? '', { question: q, direction: dir })
+  }, [replay?.nonce])
 
   const FIELD: CSSProperties = {
     padding: '8px 10px', fontSize: 12, boxSizing: 'border-box', width: '100%',
@@ -4040,7 +4529,7 @@ function XiaoLiuRenPanel(): ReactElement {
               </div>
             </div>
           )
-          : <XiaoLiuRenBoard result={result} question={question} direction={direction} />}
+          : <XiaoLiuRenBoard result={result} question={question} direction={direction} caseParams={{ date, hour, longitude, question, direction }} />}
       </div>
     </div>
   )
@@ -4172,11 +4661,18 @@ function ZiweiCell({ palace }: { palace: ZiweiPalace }): ReactElement {
 }
 
 /** 紫微盘面：4×4 宫格，中宫放五行局与命身主。 */
-function ZiweiBoard({ chart }: { chart: ZiweiChart }): ReactElement {
+function ZiweiBoard({ chart, leapCompare, solarCompare, caseParams }: { chart: ZiweiChart; leapCompare?: ZiweiLeapCompare | null; solarCompare?: ZiweiSolarCompare | null; caseParams?: Record<string, string> }): ReactElement {
   const [showLegend, setShowLegend] = useState(false)
   // 0.25.0：生成发给模型的提问文本，并登记为「占卜问」的最近一次结果
   const askPrompt = ziweiAskPrompt(chart)
   useEffect(() => { setLastAskPrompt(askPrompt) }, [askPrompt])
+  // 0.28.0：卦例库草稿（紫微为命盘，只存出生输入与口径参数）
+  const caseDraft = {
+    kind: 'ziwei' as const,
+    label: `紫微 · 命宫${chart.mingGong} · ${chart.wuXingJu}`,
+    question: '',
+    params: caseParams ?? {},
+  }
 
   // 「要点」摘要：把用户最常问的三件事直接写出来（命宫坐哪、主星是什么、身宫在哪），不做吉凶判断
   const mingPalace = chart.palaces.find(palace => palace.name === '命宫')
@@ -4256,7 +4752,8 @@ function ZiweiBoard({ chart }: { chart: ZiweiChart }): ReactElement {
         </div>
       </div>
 
-      <ReadingGuide sections={ziweiGuide(chart)} extra={<AskModelButton prompt={askPrompt} />} />
+      <ReadingGuide sections={ziweiGuide(chart)} extra={<><AskModelButton prompt={askPrompt} /><SaveCaseButton draft={caseDraft} /></>} />
+      <ZiweiComparePanel leap={leapCompare ?? null} solar={solarCompare ?? null} />
 
       <div style={{ marginTop: 10 }}>
         <button
@@ -4280,7 +4777,7 @@ function ZiweiBoard({ chart }: { chart: ZiweiChart }): ReactElement {
 }
 
 /** 紫微交互：输入公历生辰（日期 + 时辰）。 */
-function ZiweiPanel(): ReactElement {
+function ZiweiPanel({ replay }: { replay?: { nonce: number; params: Record<string, string> } }): ReactElement {
   const [chart, setChart] = useState<ZiweiChart | null>(null)
   const [date, setDate] = useState('')
   const [hour, setHour] = useState('')
@@ -4335,6 +4832,31 @@ function ZiweiPanel(): ReactElement {
   }
 
   const cast = (): void => { runCast(date, hour, longitude, leapRule) }
+
+  // 0.28.0：卦例库「重排」回填（同一出生时间 + 经度 + 闰月口径重算）
+  useEffect(() => {
+    if (replay === undefined) return
+    const p = replay.params
+    runCast(p.date ?? '', p.hour ?? '', p.longitude ?? '', p.leapRule)
+  }, [replay?.nonce])
+
+  // 0.28.0：紫微口径对照（只列差异，不判哪套更准）——按当前输入现算，不另存
+  const leapCompare = useMemo(() => {
+    if (chart === null) return null
+    const hourNum = Number(hour)
+    if (!Number.isFinite(hourNum)) return null
+    const lng = parseLongitude(longitude)
+    const lngValue = lng.error === undefined ? lng.value : undefined
+    return compareZiweiRules({ date, hour: hourNum, longitude: lngValue, currentRule: leapRule })
+  }, [chart, date, hour, longitude, leapRule])
+  const solarCompare = useMemo(() => {
+    if (chart === null) return null
+    const hourNum = Number(hour)
+    if (!Number.isFinite(hourNum)) return null
+    const lng = parseLongitude(longitude)
+    if (lng.error !== undefined || lng.value === undefined) return null
+    return compareZiweiSolarTime({ date, hour: hourNum, longitude: lng.value, currentRule: leapRule })
+  }, [chart, date, hour, longitude, leapRule])
 
   const FIELD: CSSProperties = {
     padding: '8px 10px', fontSize: 12, boxSizing: 'border-box', width: '100%',
@@ -4419,7 +4941,7 @@ function ZiweiPanel(): ReactElement {
               </div>
             </div>
           )
-          : <ZiweiBoard chart={chart} />}
+          : <ZiweiBoard chart={chart} leapCompare={leapCompare} solarCompare={solarCompare} caseParams={{ date, hour, longitude, leapRule }} />}
       </div>
     </div>
   )
@@ -4548,6 +5070,12 @@ function DivinationView(): ReactElement {
   const [method, setMethod] = useState<DivinationMethod>('liuyao')
   const paper = isDarkTheme() ? PAPER_DARK : PAPER_LIGHT
   const seatsMode = useSyncExternalStore(seatsStore.subscribe, seatsStore.getSnapshot)
+  const cases = useSyncExternalStore(caseStore.subscribe, caseStore.getSnapshot)
+  const replay = useSyncExternalStore(replayStore.subscribe, replayStore.getSnapshot)
+  // 卦例库点「重排」：切到对应面板（面板内用 replay 回填参数）
+  useEffect(() => {
+    if (replay !== null) setMethod(replay.kind)
+  }, [replay?.nonce])
 
   return (
     <div style={{
@@ -4582,7 +5110,7 @@ function DivinationView(): ReactElement {
       </div>
       {/* 方法切换 */}
       <div style={{
-        display: 'flex', gap: 4, padding: '10px 20px', flexShrink: 0,
+        display: 'flex', gap: 4, padding: '10px 20px', flexShrink: 0, flexWrap: 'wrap', alignItems: 'center',
         borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
         position: 'relative', zIndex: 1,
       }}>
@@ -4611,8 +5139,22 @@ function DivinationView(): ReactElement {
             {item.label}{item.ready ? '' : ' · 待'}
           </button>
         ))}
-        {/* 对话座位开关（0.26.0）：控制输入框旁「占卜问」chip 的三档状态 */}
+        {/* 卦例库入口（0.28.0）：本机手动存的案例，可标应验/导出 JSONL/重排 */}
         <span style={{ flex: 1 }} />
+        <button
+          type="button"
+          onClick={() => { setCaseLibraryOpen(true) }}
+          title="本机卦例库：手动存下的卦例，可标应验、加备注、导出 JSONL、按原参数重排"
+          style={{
+            alignSelf: 'center', padding: '3px 8px', fontSize: 11, lineHeight: 1.4,
+            borderRadius: 'var(--dsw-radius-sm, 8px)',
+            border: '1px solid color-mix(in srgb, var(--dsh-almanac-paper-gold, #96762e) 45%, transparent)',
+            background: 'color-mix(in srgb, var(--dsh-almanac-paper-gold, #96762e) 8%, transparent)',
+            color: 'var(--dsw-alias-label-primary, #1f2328)',
+            cursor: 'pointer', whiteSpace: 'nowrap',
+          }}
+        >卦例库 {cases.length}</button>
+        {/* 对话座位开关（0.26.0）：控制输入框旁「占卜问」chip 的三档状态 */}
         <button
           type="button"
           onClick={() => { setSeatsMode(seatsMode === 'on' ? 'quiet' : seatsMode === 'quiet' ? 'off' : 'on') }}
@@ -4630,12 +5172,13 @@ function DivinationView(): ReactElement {
 
       {/* 主体：按方法渲染对应面板（内容层压在装饰层之上） */}
       <div style={{ position: 'relative', zIndex: 1, flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-        {method === 'liuyao' && <LiuyaoPanel />}
-        {method === 'meihua' && <MeihuaPanel />}
-        {method === 'lingqian' && <LingqianPanel />}
-        {method === 'xiaoliuren' && <XiaoLiuRenPanel />}
-        {method === 'ziwei' && <ZiweiPanel />}
+        {method === 'liuyao' && <LiuyaoPanel replay={replay?.kind === 'liuyao' ? replay : undefined} />}
+        {method === 'meihua' && <MeihuaPanel replay={replay?.kind === 'meihua' ? replay : undefined} />}
+        {method === 'lingqian' && <LingqianPanel replay={replay?.kind === 'lingqian' ? replay : undefined} />}
+        {method === 'xiaoliuren' && <XiaoLiuRenPanel replay={replay?.kind === 'xiaoliuren' ? replay : undefined} />}
+        {method === 'ziwei' && <ZiweiPanel replay={replay?.kind === 'ziwei' ? replay : undefined} />}
       </div>
+      <CaseLibraryModal />
     </div>
   )
 }
