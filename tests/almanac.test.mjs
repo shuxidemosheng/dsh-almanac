@@ -41,6 +41,7 @@ import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide } from '../lib/re
 import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, DIVINATION_DIRECTIONS } from '../lib/ask-prompt.js'
 import { CASE_STATUSES, CASES_LIMIT, addCase, casesToJsonl, filterCases, makeCaseId, parseCases, removeCase, serializeCases, setCaseNote, setCaseStatus, validateCase } from '../lib/case-core.js'
 import { compareZiweiRules, compareZiweiSolarTime } from '../lib/ziwei-compare.js'
+import { shortHexagramName, zhouyiEntry, zhouyiReading, zhouyiReadingText, zhouyiSource } from '../lib/zhouyi.js'
 
 // —— 今日黄历 ——
 
@@ -2129,4 +2130,94 @@ test('紫微口径对照（0.28.0）：真太阳时对照（未填经度返回 n
   assert.equal(diff.columnLabels[0], '钟表时间')
   assert.ok(diff.columnLabels[1].includes('真太阳时'))
   assert.ok(diff.rows.every(row => row.changed && row.values.length === 2))
+})
+
+// —— 0.29.0：《周易》卦辞爻辞原文 ——
+
+test('周易经文数据（0.29.0）：64 卦 / 384 爻 / 用九用六齐全，爻题与卦的阴阳一致', () => {
+  assert.ok(zhouyiSource().includes('维基文库'))
+  const posNames = ['初', '二', '三', '四', '五', '上']
+  const seen = new Set()
+  let totalLines = 0
+  for (const upper of TRIGRAMS) {
+    for (const lower of TRIGRAMS) {
+      const hex = makeHexagram(upper, lower)
+      const short = shortHexagramName(hex.name)
+      const found = zhouyiEntry(hex.name)
+      assert.ok(found !== null, 'missing zhouyi entry for ' + hex.name + ' (' + short + ')')
+      assert.equal(found.name, short)
+      assert.ok(found.entry.judgment.length > 0, short + ' judgment empty')
+      assert.equal(found.entry.lines.length, 6, short + ' should have 6 lines')
+      seen.add(short)
+      totalLines += found.entry.lines.length
+      hex.lines.forEach((line, index) => {
+        const num = line === 1 ? '九' : '六'
+        const expected = index === 0 ? `初${num}` : index === 5 ? `上${num}` : `${num}${posNames[index]}`
+        assert.equal(found.entry.lines[index].label, expected, `${short} 第 ${index + 1} 爻题`)
+        assert.ok(found.entry.lines[index].text.length > 0)
+      })
+      if (short === '乾') assert.equal(found.entry.extra?.label, '用九')
+      else if (short === '坤') assert.equal(found.entry.extra?.label, '用六')
+      else assert.equal(found.entry.extra, undefined, short + ' should not have 用九/用六')
+    }
+  }
+  assert.equal(seen.size, 64)
+  assert.equal(totalLines, 384)
+})
+
+test('周易经文查询（0.29.0）：静卦只录卦辞、动爻取爻辞、乾坤六爻皆变给用九用六', () => {
+  const qianStill = zhouyiReading('乾为天', [])
+  assert.ok(qianStill !== null)
+  assert.equal(qianStill.judgment, '元亨。利贞。')
+  assert.deepEqual(qianStill.moving, [])
+  assert.equal(qianStill.yong, undefined)
+  assert.ok(zhouyiReadingText('乾为天', []).includes('六爻皆静'))
+
+  const qianAll = zhouyiReading('乾为天', [1, 2, 3, 4, 5, 6])
+  assert.equal(qianAll.yong?.label, '用九')
+  assert.ok(qianAll.yong?.text.includes('见群龙无首'))
+  assert.deepEqual(qianAll.moving, [])
+  assert.equal(qianAll.allMoving, true)
+
+  const kunAll = zhouyiReading('坤为地', [6, 5, 4, 3, 2, 1])
+  assert.equal(kunAll.yong?.label, '用六')
+  assert.ok(kunAll.yong?.text.includes('利永贞'))
+
+  const kunTop = zhouyiReading('坤为地', [6])
+  assert.equal(kunTop.moving.length, 1)
+  assert.equal(kunTop.moving[0].label, '上六')
+  assert.ok(kunTop.moving[0].text.includes('龙战于野'))
+
+  const feng = zhouyiReading('雷火丰', [3])
+  assert.equal(feng.name, '丰')
+  assert.equal(feng.moving.length, 1)
+  assert.equal(feng.moving[0].label, '九三')
+  assert.ok(feng.moving[0].text.length > 0)
+  assert.ok(feng.judgment.includes('王假之'))
+
+  const tun = zhouyiReading('水雷屯', [])
+  assert.ok(tun.judgment.includes('元亨'))
+  assert.ok(zhouyiReadingText('水雷屯', []).includes('屯卦卦辞'))
+
+  assert.equal(zhouyiReading('不存在卦', []), null)
+  assert.equal(zhouyiReadingText('不存在卦', []), '')
+})
+
+test('周易经文进模型提问（0.29.0）：六爻 / 梅花 prompt 带卦辞与动爻爻辞', () => {
+  const liuyao = buildLiuyao([9, 7, 8, 6, 7, 8])
+  const l = liuyaoAskPrompt(liuyao)
+  assert.ok(l.includes('周易经文：'))
+  assert.ok(l.includes('卦辞：'))
+  assert.ok(l.includes('六爻皆静') || l.includes('：') )
+  // 静卦：只录卦辞
+  const still = buildLiuyao([7, 7, 8, 8, 7, 8])
+  assert.ok(liuyaoAskPrompt(still).includes('六爻皆静'))
+
+  const meihua = buildMeihua('2026-12-18', 14)
+  const m = meihuaAskPrompt(meihua)
+  assert.ok(m.includes('周易经文：'))
+  assert.ok(m.includes('卦辞：'))
+  const zy = zhouyiReading(meihua.original.name, [meihua.movingLine])
+  assert.ok(zy !== null)
+  assert.ok(m.includes(zy.moving[0].label))
 })

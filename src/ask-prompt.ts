@@ -9,6 +9,7 @@
  * 与 SKILL / reading-guide 的边界一致。
  */
 import type { FortuneSign, LiuyaoResult, MeihuaResult, XiaoLiuRenResult, ZiweiChart } from './types.js'
+import { zhouyiReadingText } from './zhouyi.js'
 
 /** 询问方向选项（界面下拉与 prompt 共用一份，不两处维护）。 */
 export const DIVINATION_DIRECTIONS = ['综合', '财运', '事业', '感情', '健康', '学业', '出行'] as const
@@ -59,6 +60,11 @@ export function liuyaoAskPrompt(result: LiuyaoResult, context?: AskContext): str
       lines.push(`  ${index + 1}. ${line.ganZhi} ${line.wuXing} ${line.liuQin}`)
     })
   }
+  const zhouyi = zhouyiReadingText(result.original.name, result.movingLines)
+  if (zhouyi !== '') {
+    lines.push('周易经文：')
+    for (const line of zhouyi.split('\n')) lines.push(`  ${line}`)
+  }
   if (result.solarTime !== undefined && result.solarTime.notes.length > 0) {
     lines.push(`真太阳时校正：${result.solarTime.notes.join('；')}`)
   }
@@ -78,6 +84,11 @@ export function meihuaAskPrompt(result: MeihuaResult, context?: AskContext): str
   lines.push(`变卦：${result.changed.name}（上${result.changed.upper}下${result.changed.lower}）`)
   lines.push(`动爻：第 ${result.movingLine} 爻`)
   lines.push(`体用：体卦 ${result.ti}（${result.tiWuXing}），用卦 ${result.yong}（${result.yongWuXing}），体用关系：${result.relation}`)
+  const zhouyi = zhouyiReadingText(result.original.name, [result.movingLine])
+  if (zhouyi !== '') {
+    lines.push('周易经文：')
+    for (const line of zhouyi.split('\n')) lines.push(`  ${line}`)
+  }
   if (result.solarTime !== undefined && result.solarTime.notes.length > 0) {
     lines.push(`真太阳时校正：${result.solarTime.notes.join('；')}`)
   }

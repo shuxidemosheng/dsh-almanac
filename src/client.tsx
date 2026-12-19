@@ -54,6 +54,7 @@ import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide, type GuideSectio
 import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, DIVINATION_DIRECTIONS, type DivinationDirection } from './ask-prompt.js'
 import { CASE_KIND_LABELS, CASE_STATUSES, CASE_STATUS_LABELS, addCase, casesToJsonl, filterCases, makeCaseId, parseCases, removeCase, serializeCases, setCaseNote, setCaseStatus, type CaseKind, type CaseStatus, type DivinationCase } from './case-core.js'
 import { compareZiweiRules, compareZiweiSolarTime, type CompareRow, type ZiweiLeapCompare, type ZiweiSolarCompare } from './ziwei-compare.js'
+import { zhouyiReading, type ZhouyiReading } from './zhouyi.js'
 import type { CheckInState } from './checkin-core.js'
 import { dailyQuote } from './quotes.js'
 import { digestOf } from './render.js'
@@ -1374,6 +1375,62 @@ function ZiweiComparePanel({ leap, solar }: { leap: ZiweiLeapCompare | null; sol
               <div style={{ marginTop: 4, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>只列关键字段差异；盘面本身不改。</div>
             </div>
           )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 六爻/梅花盘面的「周易经文」折叠区（0.29.0）：卦辞 + 动爻爻辞（乾坤六爻皆变给用九/用六）。 */
+function ZhouyiPanel({ reading }: { reading: ZhouyiReading | null }): ReactElement | null {
+  const [open, setOpen] = useState(false)
+  if (reading === null) return null
+  const gold = 'var(--dsh-almanac-paper-gold, #96762e)'
+  const tag = { color: 'var(--dsw-alias-label-tertiary, #9ca3af)' } as CSSProperties
+  const lineLabel = reading.yong !== undefined
+    ? reading.yong.label
+    : reading.moving.length > 0
+      ? '动爻爻辞'
+      : '静卦只录卦辞'
+  return (
+    <div style={{ marginTop: 8, maxWidth: 660 }}>
+      <button
+        type="button"
+        onClick={() => { setOpen(value => !value) }}
+        aria-expanded={open}
+        title="《周易》卦辞与动爻爻辞原文（公版底本，只作阅读参考）"
+        style={{
+          display: 'inline-flex', alignItems: 'center', gap: 4,
+          padding: '3px 10px', fontSize: 12, lineHeight: 1.5,
+          borderRadius: 'var(--dsw-radius-sm, 8px)',
+          border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))',
+          background: open ? `color-mix(in srgb, ${gold} 10%, transparent)` : 'transparent',
+          color: 'var(--dsw-alias-label-primary, #1f2328)', cursor: 'pointer',
+        }}
+      >{open ? '▾' : '▸'} 周易经文（卦辞 · {lineLabel}）</button>
+      {open && (
+        <div style={{
+          marginTop: 8, padding: '10px 12px', borderRadius: 'var(--dsw-radius-sm, 8px)',
+          border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
+          borderLeft: `3px solid ${gold}`,
+          background: `color-mix(in srgb, ${gold} 5%, transparent)`,
+          fontSize: 12, lineHeight: 1.9,
+          color: 'var(--dsw-alias-label-primary, #1f2328)',
+        }}>
+          <div style={{ marginBottom: 2 }}><span style={tag}>本卦　</span><span style={{ fontWeight: 600 }}>{reading.name}</span></div>
+          <div><span style={tag}>卦辞　</span>{reading.judgment}</div>
+          {reading.yong !== undefined && (
+            <div style={{ marginTop: 2 }}><span style={tag}>{reading.yong.label}　</span>{reading.yong.text}</div>
+          )}
+          {reading.moving.map(line => (
+            <div key={line.label} style={{ marginTop: 2 }}><span style={tag}>{line.label}　</span>{line.text}</div>
+          ))}
+          {reading.yong === undefined && reading.moving.length === 0 && (
+            <div style={{ marginTop: 2, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>六爻皆静，依传统只录卦辞。</div>
+          )}
+          <div style={{ marginTop: 6, fontSize: 10, lineHeight: 1.7, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+            经文依公版《周易》底本简体转写（维基文库，2026-12-19 取）；异文与标点各本略异，只作阅读参考，不代替解读。
+          </div>
         </div>
       )}
     </div>
@@ -3508,6 +3565,7 @@ function LiuyaoBoard({ result, question, direction, longitude }: { result: Liuya
         </div>
       )}
       <ReadingGuide sections={liuyaoGuide(result, { question, direction })} extra={<><AskModelButton prompt={askPrompt} /><SaveCaseButton draft={caseDraft} /></>} />
+      <ZhouyiPanel reading={zhouyiReading(result.original.name, result.movingLines)} />
       <div style={{ marginTop: 8, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
         六亲以本卦宫为准，变卦以其自身宫为准。断卦（用神、旺衰、应期）不做，只给盘面。
       </div>
@@ -3964,6 +4022,7 @@ function MeihuaBoard({ result, question, direction, caseParams }: { result: Meih
       </div>
 
       <ReadingGuide sections={meihuaGuide(result, { question, direction })} extra={<><AskModelButton prompt={askPrompt} /><SaveCaseButton draft={caseDraft} /></>} />
+      <ZhouyiPanel reading={zhouyiReading(result.original.name, [result.movingLine])} />
       <div style={{ marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
         体用只给五行关系，吉凶断语不做。
       </div>
