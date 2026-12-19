@@ -2918,18 +2918,19 @@ function EventsView({ palette, snapshot, onBack }: {
               ariaLabel="提前提醒"
               style={{ padding: '3px 7px', fontSize: 11, borderRadius: 6, background: 'transparent' }}
             />
-            {repeat === 'yearly-lunar' && (
-              <PaperSelect
-                value={lunarLeap}
-                options={[
+            <PaperSelect
+              value={repeat === 'yearly-lunar' ? lunarLeap : 'same'}
+              options={repeat === 'yearly-lunar'
+                ? [
                   { value: 'same', label: '闰月按本月提醒（默认）' },
                   { value: 'skip', label: '闰月跳过不提醒' },
-                ]}
-                onChange={value => { setLunarLeap(value as LunarLeapMode) }}
-                ariaLabel="闰月规则"
-                style={{ gridColumn: '1 / -1', padding: '3px 7px', fontSize: 11, borderRadius: 6, background: 'transparent' }}
-              />
-            )}
+                ]
+                : [{ value: 'same', label: '闰月规则（先选「每年农历」）' }]}
+              onChange={value => { setLunarLeap(value as LunarLeapMode) }}
+              ariaLabel="闰月规则"
+              disabled={repeat !== 'yearly-lunar'}
+              style={{ gridColumn: '1 / -1', padding: '3px 7px', fontSize: 11, borderRadius: 6, background: 'transparent', opacity: repeat === 'yearly-lunar' ? 1 : 0.55 }}
+            />
             <input
               style={{ ...eventFieldStyle, gridColumn: '1 / -1' }}
               placeholder="备注（可选）"
