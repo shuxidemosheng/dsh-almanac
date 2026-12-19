@@ -2987,50 +2987,48 @@ function EventsView({ palette, snapshot, onBack }: {
           <div style={{ marginTop: 2, fontSize: 10, lineHeight: 1.6, color: secondary }}>
             后台提醒：宿主进程每 20 秒检查一次，窗口关闭到托盘后仍会弹系统通知；彻底退出应用后不提醒（重新打开时 24 小时内错过提醒补一次）。
           </div>
-          {snapshot.events.length > 0 && (
-            <div style={{ marginTop: 8 }}>
-              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
-                <input
-                  style={{ ...eventFieldStyle, flex: '1 1 110px', width: 'auto', minWidth: 88 }}
-                  placeholder="搜索标题 / 备注"
-                  value={filterText}
-                  maxLength={60}
-                  aria-label="搜索日程"
-                  onChange={event => setFilterText(event.target.value)}
-                />
-                <input
-                  style={{ ...eventFieldStyle, flex: '0 0 116px', width: 'auto' }}
-                  placeholder="日期筛选 YYYY-MM-DD"
-                  value={filterDate}
-                  maxLength={10}
-                  aria-label="按日期筛选"
-                  onChange={event => setFilterDate(event.target.value)}
-                />
+          <div style={{ marginTop: 8 }}>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                style={{ ...eventFieldStyle, flex: '1 1 110px', width: 'auto', minWidth: 88 }}
+                placeholder="搜索标题 / 备注"
+                value={filterText}
+                maxLength={60}
+                aria-label="搜索日程"
+                onChange={event => setFilterText(event.target.value)}
+              />
+              <input
+                style={{ ...eventFieldStyle, flex: '0 0 116px', width: 'auto' }}
+                placeholder="日期筛选 YYYY-MM-DD"
+                value={filterDate}
+                maxLength={10}
+                aria-label="按日期筛选"
+                onChange={event => setFilterDate(event.target.value)}
+              />
+              <button
+                onClick={() => setFilterDate(todayYmd())}
+                title="筛选今天发生的日程（含农历周年）"
+                style={{ border: `1px solid ${palette.revealBorder}`, background: 'transparent', color: secondary, borderRadius: 6, padding: '2px 6px', fontSize: 10, cursor: 'pointer' }}
+              >今天</button>
+              {hasFilter && (
                 <button
-                  onClick={() => setFilterDate(todayYmd())}
-                  title="筛选今天发生的日程（含农历周年）"
-                  style={{ border: `1px solid ${palette.revealBorder}`, background: 'transparent', color: secondary, borderRadius: 6, padding: '2px 6px', fontSize: 10, cursor: 'pointer' }}
-                >今天</button>
-                {hasFilter && (
-                  <button
-                    onClick={() => { setFilterText(''); setFilterDate('') }}
-                    title="清除筛选条件"
-                    style={{ border: 'none', background: 'transparent', color: palette.seal, borderRadius: 6, padding: '2px 4px', fontSize: 10, cursor: 'pointer' }}
-                  >清除筛选</button>
-                )}
-              </div>
-              {!dateFilterValid && (
-                <div style={{ marginTop: 2, color: palette.ji, fontSize: 10 }}>日期格式应为 YYYY-MM-DD</div>
-              )}
-              {hasFilter && dateFilterValid && (
-                <div style={{ marginTop: 2, color: secondary, fontSize: 10 }}>
-                  筛选结果 {filtered.length} / {sorted.length} 条
-                  {keyword !== '' && ` · 关键词「${filterText.trim()}」`}
-                  {dateFilterText !== '' && ` · 日期 ${dateFilterText}`}
-                </div>
+                  onClick={() => { setFilterText(''); setFilterDate('') }}
+                  title="清除筛选条件"
+                  style={{ border: 'none', background: 'transparent', color: palette.seal, borderRadius: 6, padding: '2px 4px', fontSize: 10, cursor: 'pointer' }}
+                >清除筛选</button>
               )}
             </div>
-          )}
+            {!dateFilterValid && (
+              <div style={{ marginTop: 2, color: palette.ji, fontSize: 10 }}>日期格式应为 YYYY-MM-DD</div>
+            )}
+            {hasFilter && dateFilterValid && (
+              <div style={{ marginTop: 2, color: secondary, fontSize: 10 }}>
+                筛选结果 {filtered.length} / {sorted.length} 条
+                {keyword !== '' && ` · 关键词「${filterText.trim()}」`}
+                {dateFilterText !== '' && ` · 日期 ${dateFilterText}`}
+              </div>
+            )}
+          </div>
           <div style={{ marginTop: 8 }}>
             {snapshot.events.length === 0
               ? <div style={{ color: secondary, fontSize: 10 }}>还没有日程。添加后会在月历格子里显示 • 标记，到点在应用内提醒。</div>
