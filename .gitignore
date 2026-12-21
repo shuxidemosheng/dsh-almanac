@@ -3,5 +3,7 @@ node_modules/
 *.tgz
 *.log
 .mimosa/
-assets/
+assets/*
+!assets/screenshots/
+!assets/icon-512.png
 HANDOFF.md

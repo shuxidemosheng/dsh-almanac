@@ -110,7 +110,9 @@
     "locale-skill",
     "icon.svg",
     "cordis.patch.yml",
-    "assets",
+    "assets/art",
+    "assets/CREDITS.md",
+    "assets/icon-512.png",
     "!lib/art-assets.js",
     "!lib/art-assets.d.ts"
   ],
