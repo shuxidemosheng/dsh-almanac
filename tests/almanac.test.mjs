@@ -2312,9 +2312,19 @@ test('后台提醒调度与 RPC（0.30.0）：到点入队 + 通知一次 + 客�
   try {
     const calendarFile = join(dir, 'almanac-calendar.json')
     const stateFile = join(dir, 'almanac-reminders.json')
-    const added = addCalendarEvent({ title: '体检', date: '2026-12-20', time: '09:00', remindBefore: 60 }, calendarFile)
+    // 测试修复：日期取「明天 / 后天」相对真实时钟。
+    // 原先写死 2026-12-20：reminders-pending 会用真实 Date.now() 做 pending 24h 过期清理，
+    // 过了 2026-12-21 08:00 后这条 pending 被当作过期清掉，测试便断言失败（时间炸弹）。
+    const baseDay = new Date()
+    baseDay.setHours(0, 0, 0, 0)
+    baseDay.setDate(baseDay.getDate() + 1)
+    const nextDay = new Date(baseDay)
+    nextDay.setDate(nextDay.getDate() + 1)
+    const baseYmd = ymdOfLocalDate(baseDay)
+    const nextYmd = ymdOfLocalDate(nextDay)
+    const added = addCalendarEvent({ title: '体检', date: baseYmd, time: '09:00', remindBefore: 60 }, calendarFile)
     assert.equal(added.ok, true)
-    const nowMs = new Date(2026, 11, 20, 8, 0, 0).getTime()
+    const nowMs = new Date(baseDay.getFullYear(), baseDay.getMonth(), baseDay.getDate(), 8, 0, 0).getTime()
     const sent = []
     const first = runReminderTick({ calendarFile, stateFile, now: () => nowMs, notify: (title, body) => { sent.push({ title, body }) } })
     assert.equal(first.fired, 1)
@@ -2341,22 +2351,22 @@ test('后台提醒调度与 RPC（0.30.0）：到点入队 + 通知一次 + 客�
     // 跨天 + 启动时补提醒：错过 2 小时仍补一次（24h 回看），且标补提醒
     const cal2 = join(dir, 'cal2.json')
     const st2 = join(dir, 'st2.json')
-    addCalendarEvent({ title: '跨天事件', date: '2026-12-21', time: '00:05', remindBefore: 0 }, cal2)
+    addCalendarEvent({ title: '跨天事件', date: nextYmd, time: '00:05', remindBefore: 0 }, cal2)
     // 模拟前一晚 23:59 检查过（有 lastCheck），之后应用关到 02:00 才再检查 → 24h 回看内补提醒
-    saveReminderState({ ...emptyReminderState(), lastCheck: new Date(2026, 11, 20, 23, 59, 0).getTime() }, st2)
-    const lateNow = new Date(2026, 11, 21, 2, 0, 0).getTime()
+    saveReminderState({ ...emptyReminderState(), lastCheck: new Date(baseDay.getFullYear(), baseDay.getMonth(), baseDay.getDate(), 23, 59, 0).getTime() }, st2)
+    const lateNow = new Date(nextDay.getFullYear(), nextDay.getMonth(), nextDay.getDate(), 2, 0, 0).getTime()
     const lateSent = []
     const lateTick = runReminderTick({ calendarFile: cal2, stateFile: st2, now: () => lateNow, notify: (title, body) => { lateSent.push(body) } })
     assert.equal(lateTick.fired, 1)
     assert.ok(lateSent[0].startsWith('补提醒 · '))
-    assert.ok(lateSent[0].includes('2026-12-21 00:05 · 跨天事件'))
+    assert.ok(lateSent[0].includes(`${nextYmd} 00:05 · 跨天事件`))
 
     // startReminderScheduler：立即检查并返回停止函数
     const cal3 = join(dir, 'cal3.json')
     const st3 = join(dir, 'st3.json')
-    addCalendarEvent({ title: '立即提醒', date: '2026-12-22', time: '10:00', remindBefore: 0 }, cal3)
+    addCalendarEvent({ title: '立即提醒', date: nextYmd, time: '10:00', remindBefore: 0 }, cal3)
     const tickSent = []
-    const stop = startReminderScheduler({ calendarFile: cal3, stateFile: st3, intervalMs: 30, now: () => new Date(2026, 11, 22, 10, 0, 0).getTime(), notify: (title, body) => { tickSent.push(body) } })
+    const stop = startReminderScheduler({ calendarFile: cal3, stateFile: st3, intervalMs: 30, now: () => new Date(nextDay.getFullYear(), nextDay.getMonth(), nextDay.getDate(), 10, 0, 0).getTime(), notify: (title, body) => { tickSent.push(body) } })
     assert.equal(typeof stop, 'function')
     assert.equal(tickSent.length, 1)
     stop()
