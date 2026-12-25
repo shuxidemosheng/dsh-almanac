@@ -708,15 +708,15 @@ const titleStyle: CSSProperties = {
 }
 
 /**
- * 黄历图标（0.35.0 引入，0.36.0 改为朱文印·隶书「历」）：
+ * 黄历图标（0.35.0 引入，0.36.0 改朱文印，0.36.1 起改为自绘太极阴阳鱼）：
  * 自绘内联 SVG，无第三方素材/许可义务。
  *
- * 造型：24×24 视口，圆角方形**朱文印（阳文印）**——米白印面 + 朱红边框 + 朱红隶书「历」。
- * 0.36.0 调整原因：0.35 的红底白字「历」字面偏小、字位略偏、黑体字感单薄；
- * 现改为隶书（LiSu/STLiti，回退楷体/宋体）、字号 14.8（占印面约 77% 并视觉居中）、
- * 去掉内细框让印面更干净；印色仍取纸本主题 palette.seal / paper.red，随明暗切换。
+ * 造型：24×24 视口，朱红/米白双鱼 + 两个鱼眼（红 = palette.seal / paper.red，
+ * 米白 = #f6ecd7），随明暗主题自动换印色。
+ * 为何用太极：无字体依赖（不依赖系统安装隶书/楷体/宋体，跨平台字形一致），
+ * 是通用的玄学/民俗符号，16px 下外圆与双鱼轮廓仍清晰。
  */
-function AlmanacGlyph({ size = 15, color, fill = '#f5ebd5' }: { size?: number; color: string; fill?: string }): ReactElement {
+function AlmanacGlyph({ size = 15, color, fill = '#f6ecd7' }: { size?: number; color: string; fill?: string }): ReactElement {
   return (
     <svg
       width={size}
@@ -726,16 +726,13 @@ function AlmanacGlyph({ size = 15, color, fill = '#f5ebd5' }: { size?: number; c
       focusable="false"
       style={{ display: 'inline-block', verticalAlign: '-2.5px', flexShrink: 0 }}
     >
-      <rect x="2.4" y="2.4" width="19.2" height="19.2" rx="4.2" fill={fill} stroke={color} strokeWidth="1.9" />
-      <text
-        x="12"
-        y="17.5"
-        textAnchor="middle"
-        fontSize="14.8"
-        fontWeight="700"
-        fill={color}
-        fontFamily="'LiSu','STLiti','STKaiti','KaiTi','Kaiti SC','Songti SC','SimSun',serif"
-      >历</text>
+      {/* 外圆朱红底 */}
+      <circle cx="12" cy="12" r="9.4" fill={color} />
+      {/* 米白鱼：右半圆 + 上小半圆（S 曲线），形成阴阳双鱼 */}
+      <path d="M12 2.6a9.4 9.4 0 0 1 0 18.8a4.7 4.7 0 0 1 0-9.4a4.7 4.7 0 0 0 0-9.4z" fill={fill} />
+      {/* 鱼眼与所在鱼身反色：上眼米白（落在朱红鱼身）、下眼朱红（落在米白鱼身） */}
+      <circle cx="12" cy="7.3" r="1.5" fill={fill} />
+      <circle cx="12" cy="16.7" r="1.5" fill={color} />
     </svg>
   )
 }
