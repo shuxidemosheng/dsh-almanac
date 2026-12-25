@@ -10,6 +10,7 @@
  */
 import type { FortuneSign, LiuyaoResult, MeihuaResult, XiaoLiuRenResult, ZiweiChart } from './types.js';
 import type { PersonalDayInsight } from './my-almanac-core.js';
+import type { PickPlanResult } from './pick-workbench-core.js';
 /** 询问方向选项（界面下拉与 prompt 共用一份，不两处维护）。 */
 export declare const DIVINATION_DIRECTIONS: readonly ["综合", "财运", "事业", "感情", "健康", "学业", "出行"];
 export type DivinationDirection = typeof DIVINATION_DIRECTIONS[number];
@@ -30,3 +31,5 @@ export declare function ziweiAskPrompt(chart: ZiweiChart): string;
 export declare function lingqianAskPrompt(sign: FortuneSign, question?: string, direction?: string): string;
 /** 我的黄历（0.32.0）：把某日与本人/亲友的关系事实整理成发给模型的提问文本。 */
 export declare function myAlmanacPrompt(insight: PersonalDayInsight): string;
+/** 大事择日工作台（0.33.0）：把候选日与透明打分依据整理成发给模型的对比提问文本。 */
+export declare function pickPlanAskPrompt(result: PickPlanResult): string;

@@ -575,3 +575,70 @@ export function renderMyAlmanac(value: {
   if (typeof value.disclaimer === 'string' && value.disclaimer !== '') lines.push(disclaimerLine(value.disclaimer))
   return lines.join('\n')
 }
+
+// —— almanac_pick_plan（大事择日工作台，0.33.0）渲染：容错不抛错 ——
+
+interface PlanCandidateLike {
+  date: string
+  weekday: string
+  dayGanZhi?: string
+  lunarText?: string
+  zhiXing?: string
+  tianShen?: string
+  tianShenType?: string
+  score: number
+  factors?: { label: string; points: number }[]
+  luckyHours?: { label: string }[]
+  notes?: string[]
+}
+
+export function renderPickPlan(value: {
+  ok?: boolean
+  message: string
+  matchedEvent?: boolean
+  event?: string
+  resolvedTerms?: string[]
+  rangeStart?: string
+  rangeEnd?: string
+  totalDays?: number
+  participants?: { label: string; branch: string }[]
+  excluded?: { scanned?: number; byEventJi?: number; notYi?: number; byClash?: number; byWeekend?: number; manualExcluded?: number; kept?: number }
+  totalCandidates?: number
+  candidates?: PlanCandidateLike[]
+  scoringNotes?: string[]
+  notes?: string[]
+  availableTerms?: string[]
+  disclaimer?: string
+}): string {
+  const lines: string[] = [typeof value?.message === 'string' ? value.message : '择日方案']
+  if (Array.isArray(value.participants) && value.participants.length > 0) {
+    lines.push(`参与者（避冲）：${value.participants.map(p => `${p.label}（${p.branch}）`).join('、')}`)
+  }
+  if (value.excluded !== undefined) {
+    const e = value.excluded
+    lines.push(`扫描 ${e.scanned ?? 0} 天：黄历忌/不宜 ${e.byEventJi ?? 0}、未明确 ${e.notYi ?? 0}、冲生肖 ${e.byClash ?? 0}、非周末 ${e.byWeekend ?? 0}、手动排除 ${e.manualExcluded ?? 0}、进入打分 ${e.kept ?? 0} 天`)
+  }
+  if (Array.isArray(value.candidates) && value.candidates.length > 0) {
+    value.candidates.forEach((c, i) => {
+      lines.push(`${i + 1}. ${c.date} ${c.weekday} · ${c.dayGanZhi ?? ''}日 · 建除${c.zhiXing ?? '?'} · ${c.tianShenType ?? ''}（${c.tianShen ?? ''}）· ${c.score} 分`)
+      if (Array.isArray(c.factors)) {
+        lines.push(`   依据：${c.factors.map(f => `${f.label}（${f.points >= 0 ? '+' : ''}${f.points}）`).join('；')}`)
+      }
+      if (Array.isArray(c.luckyHours) && c.luckyHours.length > 0) {
+        lines.push(`   传统吉时：${c.luckyHours.map(h => h.label).join('、')}`)
+      }
+      if (Array.isArray(c.notes) && c.notes.length > 0) {
+        lines.push(`   注意：${c.notes.join('；')}`)
+      }
+    })
+  }
+  if (Array.isArray(value.scoringNotes) && value.scoringNotes.length > 0) {
+    lines.push(`打分规则（透明）：${value.scoringNotes.join('；')}`)
+  }
+  if (Array.isArray(value.notes)) for (const n of value.notes) lines.push(`说明：${n}`)
+  if (Array.isArray(value.availableTerms) && value.availableTerms.length > 0) {
+    lines.push(`可用事项词条（前 40）：${value.availableTerms.slice(0, 40).join('、')}`)
+  }
+  if (typeof value.disclaimer === 'string' && value.disclaimer !== '') lines.push(disclaimerLine(value.disclaimer))
+  return lines.join('\n')
+}

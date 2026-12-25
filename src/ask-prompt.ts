@@ -10,6 +10,7 @@
  */
 import type { FortuneSign, LiuyaoResult, MeihuaResult, XiaoLiuRenResult, ZiweiChart } from './types.js'
 import type { PersonalDayInsight } from './my-almanac-core.js'
+import type { PickPlanResult } from './pick-workbench-core.js'
 import { zhouyiReadingText } from './zhouyi.js'
 
 /** 询问方向选项（界面下拉与 prompt 共用一份，不两处维护）。 */
@@ -171,6 +172,29 @@ export function myAlmanacPrompt(insight: PersonalDayInsight): string {
     lines.push(`亲友关系：${insight.relatives.map(r => `${r.label}（肖${r.zodiac}）${r.relation ?? '无特殊冲合'}`).join('；')}`)
   }
   lines.push('补充说明：生肖按立春换年柱口径；若解释喜用神请说明流派差异，不要把十神或六冲直接翻译成“必凶/必吉”。')
+  lines.push(COMMON_TAIL)
+  return lines.join('\n')
+}
+
+
+/** 大事择日工作台（0.33.0）：把候选日与透明打分依据整理成发给模型的对比提问文本。 */
+export function pickPlanAskPrompt(result: PickPlanResult): string {
+  const lines: string[] = []
+  lines.push('请帮我对比这几个择日候选日，按传统黄历依据讲清各自适合/需注意的点，给一个偏向建议即可，不要断言“一定吉/一定凶”。')
+  lines.push(`事项：${result.event}（黄历词条：${result.resolvedTerms.join(' / ')}）`)
+  lines.push(`范围：${result.rangeStart} 至 ${result.rangeEnd}（共 ${result.totalDays} 天，进入打分 ${result.totalCandidates} 天）`)
+  if (result.participants.length > 0) {
+    lines.push(`参与者：${result.participants.map(p => `${p.label}（${p.branch}）`).join('、')}`)
+  }
+  lines.push(`硬条件：${result.options.avoidClash ? '避开冲参与者生肖' : '不剔除冲生肖日'}；${result.options.requireYi ? '只要黄历宜该事项' : '允许黄历未明确日'}；${result.options.weekendOnly ? '只要周末' : result.options.preferWeekend ? '偏好周末' : '不限周末'}`)
+  lines.push('候选日（按透明分值降序）：')
+  result.candidates.slice(0, 3).forEach((c, i) => {
+    lines.push(`${i + 1}. ${c.date} ${c.weekday} · ${c.dayGanZhi}日 · 建除${c.zhiXing} · ${c.tianShenType}（${c.tianShen}）· ${c.score} 分`)
+    lines.push(`   依据：${c.factors.map(f => `${f.label}（${f.points >= 0 ? '+' : ''}${f.points}）`).join('；')}`)
+    if (c.luckyHours.length > 0) lines.push(`   传统吉时：${c.luckyHours.map(h => h.label).join('、')}`)
+    if (c.notes.length > 0) lines.push(`   注意：${c.notes.join('；')}`)
+  })
+  lines.push('说明：分值只是本插件列出的传统依据加权（黄历宜忌、黄道黑道、建除口诀、吉时、周末与生肖冲合），不是概率或保证；生肖按立春口径；请结合我的实际安排给出取舍建议，并提醒哪些只是传统说法。')
   lines.push(COMMON_TAIL)
   return lines.join('\n')
 }

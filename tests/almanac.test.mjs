@@ -42,7 +42,9 @@ import { runReminderTick, startReminderScheduler } from '../lib/reminders-server
 import { buildNotifyCommand } from '../lib/notify.js'
 import { clashTargetsForDay, computePersonChart, monthPersonalMark, normalizeProfile, personalDayInsight, WU_XING_LIST } from '../lib/my-almanac-core.js'
 import { createProfileRpcHandler, loadProfile, updateProfile } from '../lib/my-almanac-store.js'
-import { myAlmanacPrompt } from '../lib/ask-prompt.js'
+import { myAlmanacPrompt, pickPlanAskPrompt } from '../lib/ask-prompt.js'
+import { PLAN_SCORING_NOTES, participantsFromProfile, planPickDays } from '../lib/pick-workbench-core.js'
+import { ALMANAC_TERMS } from '../lib/lunar-core.js'
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from '../lib/ritual-core.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide } from '../lib/reading-guide.js'
 import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, DIVINATION_DIRECTIONS } from '../lib/ask-prompt.js'
@@ -2663,6 +2665,166 @@ test('my_almanac 工具（0.32.0）：四个 action 的返回严格符合 output
     assert.equal(wideRange.ok, false)
     const badSave = await run({ action: 'save', self: { birthDate: '2023-02-30' } })
     assert.equal(badSave.ok, false)
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// —— 0.33.0：大事择日工作台 ——
+
+test('择日工作台（0.33.0）：硬条件过滤计数自洽、透明分值=因素之和、避冲与周末/时段/排除日期', () => {
+  const r = planPickDays({
+    event: '搬家入宅', startDate: '2026-12-20', endDate: '2027-01-10',
+    participants: [{ label: '妈妈', branch: '卯' }, { label: '本人（我）', branch: '午' }],
+  })
+  assert.equal(r.matchedEvent, true)
+  assert.deepEqual(r.resolvedTerms, ['移徙', '入宅'])
+  assert.equal(r.totalDays, 22)
+  assert.equal(r.excluded.scanned, 22)
+  const sum = r.excluded.byEventJi + r.excluded.notYi + r.excluded.byClash + r.excluded.byWeekend + r.excluded.manualExcluded + r.excluded.kept
+  assert.equal(sum, 22, '排除计数 + 进入打分 = 扫描总数')
+  assert.equal(r.excluded.kept, r.totalCandidates)
+  assert.equal(r.totalCandidates, 8)
+  assert.equal(r.candidates[0].date, '2027-01-08')
+  assert.equal(r.candidates[0].score, 62)
+  for (const c of r.candidates) {
+    assert.equal(c.verdict, '宜')
+    const factorSum = c.factors.reduce((n, f) => n + f.points, 0)
+    assert.equal(c.score, factorSum, `${c.date} 分值应等于因素之和`)
+    assert.ok(c.factors.some(f => f.label.includes('黄历宜')))
+    assert.ok(Array.isArray(c.luckyHours))
+  }
+  // 降序（同分按日期升序）
+  for (let i = 1; i < r.candidates.length; i += 1) {
+    const a = r.candidates[i - 1]
+    const b = r.candidates[i]
+    assert.ok(a.score > b.score || (a.score === b.score && a.date < b.date))
+  }
+  assert.ok(r.scoringNotes.length === PLAN_SCORING_NOTES.length)
+
+  // 冲参与者生肖：属寅者遇申日（12-24 / 01-05）应被剔除
+  const clash = planPickDays({
+    event: '搬家入宅', startDate: '2026-12-20', endDate: '2027-01-10',
+    participants: [{ label: '妈妈', branch: '寅' }],
+  })
+  assert.ok(clash.excluded.byClash >= 2)
+  assert.ok(clash.candidates.every(c => c.dayGanZhi.slice(1) !== '申'))
+
+  // 只周末
+  const wk = planPickDays({ event: '搬家入宅', startDate: '2026-12-20', endDate: '2027-01-10', weekendOnly: true })
+  assert.ok(wk.excluded.byWeekend > 0)
+  assert.ok(wk.candidates.every(c => c.weekday === '周六' || c.weekday === '周日'))
+
+  // 手动排除
+  const ex = planPickDays({ event: '搬家入宅', startDate: '2026-12-20', endDate: '2027-01-10', excludeDates: ['2027-01-08'] })
+  assert.equal(ex.excluded.manualExcluded, 1)
+  assert.ok(ex.candidates.every(c => c.date !== '2027-01-08'))
+
+  // 不硬剔除冲生肖：保留并 -20 分
+  const soft = planPickDays({
+    event: '搬家入宅', startDate: '2026-12-20', endDate: '2027-01-10',
+    participants: [{ label: '妈妈', branch: '寅' }], avoidClash: false, limit: 12,
+  })
+  assert.equal(soft.excluded.byClash, 0)
+  const keptClash = soft.candidates.find(c => c.factors.some(f => f.points === -20))
+  assert.ok(keptClash !== undefined, '应保留冲生肖候选并标 -20')
+  assert.ok(keptClash.notes.some(n => n.includes('六冲')))
+
+  // 允许未明确日
+  const loose = planPickDays({ event: '搬家入宅', startDate: '2026-12-20', endDate: '2027-01-10', requireYi: false, limit: 12 })
+  assert.equal(loose.excluded.notYi, 0)
+  assert.ok(loose.candidates.some(c => c.verdict === '未明确'))
+
+  // 时段偏好：上午只取 07-12 点起始的吉时
+  const morning = planPickDays({ event: '搬家入宅', startDate: '2026-12-20', endDate: '2027-01-10', timeWindow: 'morning', limit: 6 })
+  for (const c of morning.candidates) {
+    for (const h of c.luckyHours) {
+      const hour = Number(h.start.slice(0, 2))
+      assert.ok(hour >= 7 && hour < 12, `${c.date} ${h.start} 应在上午窗口`)
+    }
+  }
+})
+
+test('择日工作台（0.33.0）：开市词条补齐、未收录事项给可选词条、非法范围抛错', () => {
+  assert.ok(ALMANAC_TERMS.includes('开市'))
+  const open = planPickDays({ event: '开业', startDate: '2026-12-20', endDate: '2027-01-10' })
+  assert.deepEqual(open.resolvedTerms, ['开市'])
+  assert.ok(open.candidates.length > 0)
+
+  const none = planPickDays({ event: 'xyzzy', startDate: '2026-12-20', endDate: '2027-01-10' })
+  assert.equal(none.matchedEvent, false)
+  assert.equal(none.candidates.length, 0)
+  assert.ok(Array.isArray(none.availableTerms) && none.availableTerms.includes('开市'))
+  assert.ok(!none.availableTerms.includes('诸事不宜'))
+  assert.ok(none.notes.some(n => n.includes('未匹配')))
+
+  assert.throws(() => planPickDays({ event: '搬家', startDate: '2027-01-10', endDate: '2026-12-20' }))
+  assert.throws(() => planPickDays({ event: '搬家', startDate: '2026-01-01', endDate: '2027-12-31' }))
+  assert.throws(() => planPickDays({ event: '搬家', startDate: '2026-12-20', days: 0 }))
+})
+
+test('择日工作台（0.33.0）：参与者由档案生成、提问文本与 almanac_pick_plan 工具 schema 校验', async () => {
+  const profile = normalizeProfile({
+    self: { birthDate: '1990-01-20' },
+    relatives: [{ id: 'r1', label: '妈妈', zodiac: '兔' }, { id: 'r2', label: '龙哥', zodiac: '龙' }],
+  }).value
+  assert.deepEqual(participantsFromProfile(profile), [
+    { label: '本人（我）', branch: '巳' },
+    { label: '妈妈', branch: '卯' },
+    { label: '龙哥', branch: '辰' },
+  ])
+  assert.equal(participantsFromProfile(profile, { includeSelf: false }).length, 2)
+  assert.deepEqual(participantsFromProfile(profile, { relativeIds: ['r1'] }).map(p => p.label), ['本人（我）', '妈妈'])
+  assert.deepEqual(participantsFromProfile(profile, { includeSelf: false, relativeIds: [] }), [])
+
+  const r = planPickDays({ event: '搬家入宅', startDate: '2026-12-20', endDate: '2027-01-10', participants: participantsFromProfile(profile) })
+  const prompt = pickPlanAskPrompt(r)
+  assert.ok(prompt.includes('事项：搬家入宅'))
+  assert.ok(prompt.includes('参与者：'))
+  assert.ok(prompt.includes('不要断言'))
+  assert.ok(prompt.includes('立春'))
+
+  // 工具级校验（隔离 DSH_HOME）
+  const dir = mkdtempSync(join(tmpdir(), 'almanac-plan-home-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    updateProfile({ self: { birthDate: '1990-01-20' }, relatives: [{ id: 'r1', label: '妈妈', zodiac: '兔' }] })
+    const mod = await import('../lib/index.js')
+    const tools = new Map()
+    mod.apply({ tools: { get: n => tools.get(n), register: t => tools.set(t.name, t) }, logger: { info() {}, warn() {}, error() {} }, inject() {} }, undefined)
+    const tool = tools.get('almanac_pick_plan')
+    assert.ok(tool, 'almanac_pick_plan registered')
+    const run = async (args) => {
+      const out = await tool.execute(args)
+      const err = checkSchema(tool.output.schema, out)
+      assert.equal(err, null, `schema error for ${JSON.stringify(args)}: ${err}`)
+      const blocks = tool.output.render(args, out)
+      assert.equal(blocks[0].type, 'text')
+      assert.ok(blocks[0].text.length > 20)
+      return { out, text: blocks[0].text }
+    }
+    const base = await run({ event: '搬家入宅', startDate: '2026-12-20', endDate: '2027-01-10' })
+    assert.equal(base.out.ok, true)
+    assert.equal(base.out.participants.length, 2)
+    assert.ok(base.out.participants.some(p => p.label === '妈妈' && p.branch === '卯'))
+    assert.ok(base.text.includes('参与者'))
+
+    const extra = await run({
+      event: '开业', startDate: '2026-12-20', endDate: '2027-01-10',
+      participants: [{ label: '合伙人', zodiac: '虎' }], weekendOnly: true, preferWeekend: true, timeWindow: 'morning',
+      excludeDates: ['2026-12-26'], limit: 3,
+    })
+    assert.equal(extra.out.ok, true)
+    assert.ok(extra.out.participants.some(p => p.label === '合伙人' && p.branch === '寅'))
+
+    const unmatched = await run({ event: 'xyzzy', startDate: '2026-12-20', endDate: '2026-12-25' })
+    assert.equal(unmatched.out.matchedEvent, false)
+    assert.ok(unmatched.out.availableTerms.includes('开市'))
+
+    await assert.rejects(async () => tool.execute({ event: '搬家', participants: [{ label: '甲', zodiac: '龙龙' }] }))
   } finally {
     if (prevHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = prevHome

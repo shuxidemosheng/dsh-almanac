@@ -26,6 +26,8 @@ export interface AlmanacConfig {
     calendarEvent?: string
     /** 我的黄历工具名（0.32.0） */
     myAlmanac?: string
+    /** 大事择日工作台工具名（0.33.0） */
+    pickPlan?: string
   }
   /**
    * 程序员视角（0.5.0）：开启后 almanac_today 的输出多一个 devHints 字段，

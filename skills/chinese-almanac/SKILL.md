@@ -1,13 +1,13 @@
 ---
 name: chinese-almanac
 description: "Use when the user asks about 玄学/算命/占卜/民俗/命理/传统文化, 黄历/老黄历/万年历/宜忌/农历/干支/节气, 八字/生辰/四柱排盘/称骨/合婚, 紫微斗数/紫微盘, 六爻/梅花易数/起卦, 小六壬/马前课, 择吉日/黄道吉日 (choosing auspicious days for 搬家/结婚/开业/签约 etc.), 抽签/解签/观音灵签/每日运势, 民俗节日/传统节日/法定节假日, or 记日程/提醒我某天/农历生日纪念日 (local calendar events with reminders). Route the request to the dsh-almanac tools and collect missing birth info before calling bazi_chart."
-when_to_use: 玄学、算命、占卜、民俗、命理、黄历宜忌、老黄历、万年历、农历日期、八字排盘、紫微斗数、六爻、梅花易数、小六壬、称骨、合婚、择吉日、抽签解签、观音灵签、每日运势、民俗节日、日程与农历生日提醒、我的黄历（今天跟我合不合/今日十神/家人避冲）类请求
+when_to_use: 玄学、算命、占卜、民俗、命理、黄历宜忌、老黄历、万年历、农历日期、八字排盘、紫微斗数、六爻、梅花易数、小六壬、称骨、合婚、择吉日、大事择日工作台（搬家/结婚/开业挑日子、避冲家人属相、选吉时）、抽签解签、观音灵签、每日运势、民俗节日、日程与农历生日提醒、我的黄历（今天跟我合不合/今日十神/家人避冲）类请求
 user-invocable: true
 ---
 
 # 黄历与八字工具箱（dsh-almanac）
 
-本技能配套九个已注册的模型工具，全部离线计算。按下面的路由使用，不要心算农历或干支——
+本技能配套十个已注册的模型工具，全部离线计算。按下面的路由使用，不要心算农历或干支——
 任何历法换算都必须走工具，保证与用户看到的黄历一致。
 
 用户也可以直接敲斜杠命令 `/huangli` `/bazi` `/zeji` `/lingqian` `/liuren` `/gua` `/liuyao`（插件直接计算展示，不经过你）；
@@ -21,6 +21,7 @@ user-invocable: true
 | 今天/某天宜什么忌什么、农历、干支、节气、冲煞 | `almanac_today` | `date` 缺省即今天；展示宜忌时保留原文词条；用户问"几点好/什么时辰吉"用 `hour` 参数或读 `times` 吉时格；输出附 `jiShen`/`xiongSha`（吉神宜趋/凶神宜忌，0.17.0）、`wuHou`（今日物候，0.16.0）与 `quote`（今日一句古语，0.15.0），可原文引用 |
 | 某天适合做某事吗（"明天适合签约吗"） | `almanac_today` + `event` | 带 `event` 参数直接得五档判定（宜/忌/不宜/未明确/未收录）；同时问时辰就再带 `hour`，`eventVerdict.hourCheck` 会复核该时辰；判定原文（reason）直接转述，不要绕开判定自己比对宜忌列表 |
 | 某段时间里哪天适合搬家/结婚/开业… | `almanac_pick_day` | `event` 直接用用户的口语词即可（内置别名映射）；用户没给日期范围就**两个日期都不传**（从今天向后扫，返回前几个命中）；婚嫁等要亲友到场的加 `weekendOnly`；**为个人择日务必带 `zodiac`**（用户生肖），自动剔除冲煞日 |
+| 大事择日：挑搬家/结婚/开业/签约等日子，要考虑我和家人/合伙人属相避冲、只要周末或偏好周末、上午/下午吉时，或要吉时与透明依据 | `almanac_pick_plan` | 0.33.0。自动带入 `my_almanac` 档案里的本人与亲友生肖（`useProfile` 默认 true，可 `includeSelf`/`relativeIds` 选人，或 `participants: [{label, zodiac}]` 临时加人）；剔除黄历忌/不宜、默认只留黄历宜该事项（`requireYi`）、默认剔除冲参与者生肖日（`avoidClash`）、可选 `weekendOnly`/`preferWeekend`/`timeWindow`（morning/afternoon）/`excludeDates`/`limit`；每个候选带透明 `score` 与逐项 `factors`、`luckyHours`、排除计数 `excluded`。把 Top 3 的依据讲给用户，让用户选；**用户明确选定前不要用 `calendar_event` 自动建日程** |
 | 这周/连续几天整体怎么样、横向比较 | `almanac_range` | `startDate` + `days`（1–7）；每天只给宜忌前 6 项、冲煞与黄黑道，比多次调 `almanac_today` 省 token；不要用它替代择吉日（它不做筛选） |
 | 排八字（出生年月日时） | `bazi_chart` | 见下方"生辰信息收集"；大运需要 `gender` |
 | 抽签 / 每日运势 | `fortune_draw` | 抽签用 `mode=draw` 可带 `question`；每日运势用 `mode=daily` + `zodiac`（输出附 `quote` 今日一句古语，0.15.0） |
@@ -308,6 +309,16 @@ user-invocable: true
 - **十神与地支关系**：十神与 `bazi_chart` 同源；只讲传统象征（如正财对应稳定收入/实务），**不要把「十神日」或「六冲」翻译成「今天必发财/今天必倒霉」**。
 - **喜用神绝不自动断**：喜用各流派分歧大，只有用户明确说自己喜用某五行时才传 `xiYongWuXing`，否则不要替用户猜一个喜用五行写进档案。
 - 若 `my_almanac` 未注册（同名让位等），引导用户改配置 `toolNames.myAlmanac` 或在卡片标题栏点「我」设置。
+
+## 0.33.0：大事择日工作台（almanac_pick_plan 工具 + 卡片「择日 ›」）
+
+用户说「帮我挑个搬家的好日子，最好周末，别冲我妈」「下个月开业哪几天好，要上午吉时」时：
+
+1. 先看 `my_almanac` 档案是否已有本人/亲友（没有就问生肖或让用户在卡片「我」页填；也可用 `participants` 临时传入）。
+2. 调 `almanac_pick_plan`（事项用用户口语即可，如 搬家/搬家入宅/结婚/开业/签约/出行/装修/求医；未匹配时看 `availableTerms` 让用户换说法）。
+3. 输出解读纪律：只列候选日的**可核对依据**（黄历宜、黄道黑道、建除、吉时、生肖六合/三合/冲、周末），说明排除原因（`excluded` 计数），**不要说“这天一定大吉”“那天肯定不行”**，分值是透明加权不是概率；传统吉时也只是传统说法。
+4. 用户选定某天后，再用 `calendar_event` 建日程（带 `remindBefore`）；**不要在用户没选之前擅自替用户定日子并写日程**。
+5. 卡片里工作台在月历底部「择日 ›」：可一键「设为日程」，结果也可「发给模型对比」。
 
 ## 边界与免责
 

@@ -27,7 +27,7 @@ import { castClockOf, dayGanOf } from './lunar-core.js'
 import type { SolarCorrectionOptions } from './solar-time.js'
 import { fortuneDraw } from './fortune.js'
 import { dailyQuote } from './quotes.js'
-import { renderAlmanac, renderBazi, renderCalendarEvent, renderFortune, renderMyAlmanac, renderPick, renderRange, renderXiaoLiuRen, renderGua } from './render.js'
+import { renderAlmanac, renderBazi, renderCalendarEvent, renderFortune, renderMyAlmanac, renderPick, renderPickPlan, renderRange, renderXiaoLiuRen, renderGua } from './render.js'
 import { registerCommands } from './commands.js'
 import {
   addCalendarEvent, createCalendarRpcHandler, listCalendarEvents,
@@ -36,7 +36,8 @@ import {
 import { describeCalendarEvent } from './calendar-core.js'
 import { startReminderScheduler } from './reminders-server.js'
 import { createProfileRpcHandler, loadProfile, updateProfile } from './my-almanac-store.js'
-import { computePersonChart, normalizeProfile, personalDayInsight, WU_XING_LIST, MAX_RELATIVES } from './my-almanac-core.js'
+import { branchOfZodiac, computePersonChart, normalizeProfile, personalDayInsight, WU_XING_LIST, MAX_RELATIVES } from './my-almanac-core.js'
+import { participantsFromProfile, planPickDays } from './pick-workbench-core.js'
 import type { AlmanacConfig } from './types.js'
 import type { BaziInput } from './lunar-core.js'
 
@@ -58,6 +59,7 @@ const DEFAULT_NAMES = {
   gua: 'gua_divine',
   calendarEvent: 'calendar_event',
   myAlmanac: 'my_almanac',
+  pickPlan: 'almanac_pick_plan',
 } as const
 
 /** 手写配置校验：未知键直接抛错，让部署笔误启动时就炸出来。 */
@@ -65,7 +67,7 @@ function resolveConfig(
   config: AlmanacConfig | undefined,
 ): {
   today: string; pickDay: string; bazi: string; fortune: string
-  range: string; liuRen: string; gua: string; calendarEvent: string; myAlmanac: string
+  range: string; liuRen: string; gua: string; calendarEvent: string; myAlmanac: string; pickPlan: string
   developerView: boolean
   backgroundReminders: boolean
 } {
@@ -88,7 +90,7 @@ function resolveConfig(
   const names = config.toolNames ?? {}
   const unknownNames = Object.keys(names).filter(
     key => key !== 'today' && key !== 'pickDay' && key !== 'bazi' && key !== 'fortune'
-      && key !== 'range' && key !== 'liuRen' && key !== 'gua' && key !== 'calendarEvent' && key !== 'myAlmanac',
+      && key !== 'range' && key !== 'liuRen' && key !== 'gua' && key !== 'calendarEvent' && key !== 'myAlmanac' && key !== 'pickPlan',
   )
   if (unknownNames.length > 0) {
     throw new Error(
@@ -110,6 +112,7 @@ function resolveConfig(
     gua: names.gua?.trim() ?? DEFAULT_NAMES.gua,
     calendarEvent: names.calendarEvent?.trim() ?? DEFAULT_NAMES.calendarEvent,
     myAlmanac: names.myAlmanac?.trim() ?? DEFAULT_NAMES.myAlmanac,
+    pickPlan: names.pickPlan?.trim() ?? DEFAULT_NAMES.pickPlan,
     developerView: config.developerView === true,
     backgroundReminders: config.backgroundReminders !== false,
   }
@@ -208,6 +211,7 @@ const CARD_TITLES = {
   gua: 'Gua divination (梅花/六爻)',
   calendar: 'Calendar events (日程)',
   myAlmanac: 'My almanac (我的黄历)',
+  pickPlan: 'Pick-day workbench (大事择日工作台)',
 } as const
 
 /** 真太阳时/夏令时校正摘要的 output schema（0.14.0，梅花/六爻/小六壬共用）。 */
@@ -1903,6 +1907,209 @@ function buildMyAlmanacTool(toolName: string) {
   })
 }
 
+// —— almanac_pick_plan：大事择日工作台（0.33.0） ——
+
+const DESCRIBE_PICK_PLAN =
+  'Big-day picker workbench ("大事择日工作台"): find candidate dates for an important event (搬家/结婚/开业/签约/出行/装修...) '
+  + 'with transparent rules: filters out days where the almanac says 忌/不宜 (and by default days not marked 宜 for the event), '
+  + 'filters out days whose day branch 六冲 clashes with any participant zodiac (auto-loads self + relatives from the saved my_almanac profile when useProfile=true), '
+  + 'optional weekendOnly / preferWeekend / timeWindow (morning 07:00-12:00, afternoon 12:00-18:00) / excludeDates, '
+  + 'then scores each remaining day with a published rule set (宜 +30; 黄道 +10 / 黑道 -5; 建除口诀 成开+10 除定执+6 危+3 建满平收闭破-3; '
+  + '吉时≥2 +8 / 1 +4 excluding hours clashing participants; preferWeekend +8; 六合/三合 with participants +4 each up to +8) '
+  + 'and returns lucky hour windows. Every excluded count and every score factor is reported — no black-box weights. '
+  + 'Use almanac_pick_day for a quick simple list; use this tool when the user wants a plan that avoids clashing with family/partners, '
+  + 'prefers weekends or time windows, or wants lucky hours. Never claim a date is guaranteed good/bad; let the user decide. '
+  + 'Do NOT create calendar events automatically — ask the user to pick a candidate, then call calendar_event. '
+  + 'Zodiac uses the BaZi LiChun year-pillar boundary. Pure local computation, no network.'
+
+const PICK_PLAN_FACTOR_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    label: { type: 'string', required: true },
+    points: { type: 'integer', required: true },
+  },
+} as const
+
+const PICK_PLAN_HOUR_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    start: { type: 'string', required: true },
+    name: { type: 'string', required: true },
+    ganZhi: { type: 'string', required: true },
+    label: { type: 'string', required: true },
+  },
+} as const
+
+const PICK_PLAN_CANDIDATE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    date: { type: 'string', required: true },
+    weekday: { type: 'string', required: true },
+    lunarText: { type: 'string', required: true },
+    dayGanZhi: { type: 'string', required: true },
+    zhiXing: { type: 'string', required: true },
+    tianShen: { type: 'string', required: true },
+    tianShenType: { type: 'string', required: true },
+    chongZodiac: { type: 'string', required: true },
+    verdict: { type: 'string', required: true, enum: ['宜', '未明确'] },
+    score: { type: 'integer', required: true },
+    factors: { type: 'array', required: true, items: PICK_PLAN_FACTOR_SCHEMA },
+    luckyHours: { type: 'array', required: true, items: PICK_PLAN_HOUR_SCHEMA },
+    notes: { type: 'array', required: true, items: { type: 'string' } },
+  },
+} as const
+
+function buildPickPlanTool(toolName: string) {
+  return defineTool({
+    name: toolName,
+    description: DESCRIBE_PICK_PLAN,
+    parameters: {
+      event: {
+        type: 'string',
+        required: true,
+        description: 'Activity to plan for. Colloquial Chinese (搬家/搬家入宅/结婚/开业/签约/出行/装修...) or a standard almanac term (移徙/入宅/嫁娶/开市/立券/出行/修造...).',
+      },
+      startDate: { type: 'string', description: 'Scan start, Gregorian "YYYY-MM-DD" (default today).' },
+      endDate: { type: 'string', description: 'Scan end (inclusive), "YYYY-MM-DD". Omit to scan `days` days forward from startDate.' },
+      days: { type: 'integer', description: 'Days to scan when endDate is omitted, 1-180, default 60.' },
+      participants: {
+        type: 'array',
+        description: 'Extra participants beyond the saved profile (e.g. a friend without a saved relative entry). Each item needs label + zodiac.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            label: { type: 'string', required: true, description: 'Display label, e.g. 新郎, 新娘, 合伙人.' },
+            zodiac: { type: 'string', required: true, enum: [...ZODIAC_LIST], description: 'Zodiac short name (鼠..猪), LiChun year-pillar convention.' },
+          },
+        },
+      },
+      useProfile: { type: 'boolean', description: 'Default true: auto-include self and relatives from the saved my_almanac profile as participants.' },
+      includeSelf: { type: 'boolean', description: 'With useProfile=true: include self (default true).' },
+      relativeIds: {
+        type: 'array',
+        description: 'With useProfile=true: only include these relative ids (from my_almanac get). Omit = all saved relatives.',
+        items: { type: 'string' },
+      },
+      avoidClash: { type: 'boolean', description: 'Default true: hard-exclude days whose day branch 六冲 clashes with any participant zodiac.' },
+      requireYi: { type: 'boolean', description: 'Default true: only keep days the almanac marks 宜 for the event (未明确 excluded; 忌/不宜 always excluded). Set false to allow 未明确 days.' },
+      weekendOnly: { type: 'boolean', description: 'Default false: keep 周六/周日 only.' },
+      preferWeekend: { type: 'boolean', description: 'Default false: add +8 to weekend candidates (soft preference).' },
+      timeWindow: { type: 'string', enum: ['any', 'morning', 'afternoon'], description: 'Lucky-hour window preference: any (default), morning 07:00-12:00, afternoon 12:00-18:00.' },
+      excludeDates: {
+        type: 'array',
+        description: 'Dates to exclude manually, "YYYY-MM-DD" strings.',
+        items: { type: 'string' },
+      },
+      limit: { type: 'integer', description: 'Max candidates to return, 1-12, default 6.' },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          ok: { type: 'boolean', required: true },
+          message: { type: 'string', required: true },
+          event: { type: 'string', required: true },
+          matchedEvent: { type: 'boolean', required: true },
+          resolvedTerms: { type: 'array', required: true, items: { type: 'string' } },
+          availableTerms: { type: 'array', items: { type: 'string' } },
+          rangeStart: { type: 'string', required: true },
+          rangeEnd: { type: 'string', required: true },
+          totalDays: { type: 'integer', required: true },
+          participants: {
+            type: 'array',
+            required: true,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                label: { type: 'string', required: true },
+                branch: { type: 'string', required: true },
+              },
+            },
+          },
+          options: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              avoidClash: { type: 'boolean', required: true },
+              requireYi: { type: 'boolean', required: true },
+              weekendOnly: { type: 'boolean', required: true },
+              preferWeekend: { type: 'boolean', required: true },
+              timeWindow: { type: 'string', required: true, enum: ['any', 'morning', 'afternoon'] },
+              limit: { type: 'integer', required: true },
+            },
+          },
+          excluded: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              scanned: { type: 'integer', required: true },
+              byEventJi: { type: 'integer', required: true },
+              notYi: { type: 'integer', required: true },
+              byClash: { type: 'integer', required: true },
+              byWeekend: { type: 'integer', required: true },
+              manualExcluded: { type: 'integer', required: true },
+              kept: { type: 'integer', required: true },
+            },
+          },
+          totalCandidates: { type: 'integer', required: true },
+          candidates: { type: 'array', required: true, items: PICK_PLAN_CANDIDATE_SCHEMA },
+          scoringNotes: { type: 'array', required: true, items: { type: 'string' } },
+          notes: { type: 'array', required: true, items: { type: 'string' } },
+          disclaimer: { type: 'string', required: true },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: renderPickPlan(value) }],
+    },
+    execute(args) {
+      const profile = args.useProfile !== false ? loadProfile() : { relatives: [] }
+      const baseParticipants = args.useProfile !== false
+        ? participantsFromProfile(profile, { includeSelf: args.includeSelf, relativeIds: args.relativeIds ?? null })
+        : []
+      const extraParticipants: { label: string; branch: string }[] = []
+      for (const p of args.participants ?? []) {
+        const branch = branchOfZodiac(p.zodiac)
+        if (branch === undefined) {
+          throw new Error(`参与者「${p.label}」的生肖「${p.zodiac}」无效，应为 ${ZODIAC_LIST.join('/')} 之一`)
+        }
+        extraParticipants.push({ label: p.label, branch })
+      }
+      const participants = [...baseParticipants, ...extraParticipants]
+      const result = planPickDays({
+        event: args.event,
+        ...(args.startDate !== undefined ? { startDate: args.startDate } : {}),
+        ...(args.endDate !== undefined ? { endDate: args.endDate } : {}),
+        ...(args.days !== undefined ? { days: args.days } : {}),
+        participants,
+        ...(args.avoidClash !== undefined ? { avoidClash: args.avoidClash } : {}),
+        ...(args.requireYi !== undefined ? { requireYi: args.requireYi } : {}),
+        ...(args.weekendOnly !== undefined ? { weekendOnly: args.weekendOnly } : {}),
+        ...(args.preferWeekend !== undefined ? { preferWeekend: args.preferWeekend } : {}),
+        ...(args.timeWindow !== undefined ? { timeWindow: args.timeWindow } : {}),
+        ...(args.excludeDates !== undefined ? { excludeDates: args.excludeDates } : {}),
+        ...(args.limit !== undefined ? { limit: args.limit } : {}),
+      })
+      let message: string
+      if (!result.matchedEvent) {
+        message = `事项「${result.event}」未匹配黄历词条`
+      } else if (result.candidates.length === 0) {
+        message = `范围内 ${result.totalDays} 天没有满足全部硬条件的候选`
+      } else {
+        message = `共扫描 ${result.totalDays} 天，进入打分 ${result.totalCandidates} 天，按透明分值列出前 ${result.candidates.length} 天`
+      }
+      return Promise.resolve({ ok: true as const, message, ...result })
+    },
+    presentCall: () => ({ card: 'generic', title: CARD_TITLES.pickPlan, kind: 'other' }),
+  })
+}
+
 // —— apply：注册入口 ——
 
 /**
@@ -1923,6 +2130,7 @@ export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
     buildGuaTool(names.gua),
     buildCalendarTool(names.calendarEvent),
     buildMyAlmanacTool(names.myAlmanac),
+    buildPickPlanTool(names.pickPlan),
   ]
 
   // 每个工具独立注册：同名让位（warn 后跳过），注册失败降级（error 后继续），

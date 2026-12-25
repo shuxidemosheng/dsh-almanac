@@ -52,8 +52,9 @@ import { collectDueReminders, computeSinceMs, formatRemindBefore, trimNotified }
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from './ritual-core.js'
 import { ART_IMAGES } from './art-assets.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide, type GuideSection } from './reading-guide.js'
-import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, myAlmanacPrompt, DIVINATION_DIRECTIONS, type DivinationDirection } from './ask-prompt.js'
+import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, myAlmanacPrompt, pickPlanAskPrompt, DIVINATION_DIRECTIONS, type DivinationDirection } from './ask-prompt.js'
 import { computePersonChart, monthPersonalMark, personalDayInsight, WU_XING_LIST, type MyProfile, type WuXing } from './my-almanac-core.js'
+import { planPickDays, timeWindowLabel, type PickPlanResult, type PlanCandidate, type PlanTimeWindow } from './pick-workbench-core.js'
 import { CASE_KIND_LABELS, CASE_STATUSES, CASE_STATUS_LABELS, addCase, casesToJsonl, filterCases, makeCaseId, parseCases, removeCase, serializeCases, setCaseNote, setCaseStatus, type CaseKind, type CaseStatus, type DivinationCase } from './case-core.js'
 import { compareZiweiRules, compareZiweiSolarTime, type CompareRow, type ZiweiLeapCompare, type ZiweiSolarCompare } from './ziwei-compare.js'
 import { zhouyiReading, type ZhouyiReading } from './zhouyi.js'
@@ -126,7 +127,7 @@ interface UiState {
   /** 开发者视角（0.5.0）：卡片是否展示宜忌的开发语义翻译，默认关，记在本机。 */
   developerView: boolean
   /** 视图（0.5.0 日/月；0.16.0 加年度回顾；0.18.0 加日程；0.20.0 加月度小结/年度信；0.32.0 加「与我」）：日卡 / 月历 / 年度回顾 / 日程 / 月度小结 / 年度信 / 我的黄历。 */
-  view: 'day' | 'month' | 'year' | 'events' | 'summary' | 'letter' | 'me'
+  view: 'day' | 'month' | 'year' | 'events' | 'summary' | 'letter' | 'me' | 'pick'
 }
 
 const DEF_GEOM: Geom = { x: null, y: null, w: null, h: null }
@@ -147,7 +148,8 @@ function loadState(): UiState {
               : parsed.view === 'summary' ? 'summary'
                 : parsed.view === 'letter' ? 'letter'
                   : parsed.view === 'me' ? 'me'
-                    : 'day',
+                    : parsed.view === 'pick' ? 'pick'
+                      : 'day',
         revealCollapsedDate: typeof parsed.revealCollapsedDate === 'string' && parsed.revealCollapsedDate !== ''
           ? parsed.revealCollapsedDate
           : undefined,
@@ -2315,7 +2317,9 @@ function AlmanacPanel(): ReactElement {
         onPointerUp={onHeaderPointerUp}
       >
         <span style={titleStyle}>
-          {view === 'me'
+          {view === 'pick'
+            ? '🧧 黄历 · 择日工作台'
+            : view === 'me'
             ? '🧧 黄历 · 我的黄历'
             : view === 'events'
             ? '🧧 黄历 · 日程'
@@ -2355,7 +2359,7 @@ function AlmanacPanel(): ReactElement {
         >我</button>
         <button
           style={iconBtnStyle}
-          title={view === 'month' ? '回到今日' : (view === 'year' || view === 'events' || view === 'summary' || view === 'letter') ? '返回月历' : '查看月历'}
+          title={view === 'month' ? '回到今日' : (view === 'year' || view === 'events' || view === 'summary' || view === 'letter' || view === 'pick') ? '返回月历' : '查看月历'}
           onClick={(event) => {
             event.stopPropagation()
             uiStore.set({ view: view === 'month' ? 'day' : 'month' }, { persist: true })
@@ -2404,7 +2408,16 @@ function AlmanacPanel(): ReactElement {
         <div style={view === 'day'
           ? { ...bodyStyle, flex: '1 1 auto', minHeight: 40, overflowY: 'auto', position: 'relative', zIndex: 1 }
           : { flex: '1 1 auto', minHeight: 40, overflowY: 'auto', position: 'relative', zIndex: 1 }}>
-          {view === 'me'
+          {view === 'pick'
+            ? (
+              <PickWorkbenchView
+                palette={palette}
+                myProfile={myProfileState.profile}
+                onBack={() => uiStore.set({ view: 'month' }, { persist: false })}
+                onOpenProfile={() => uiStore.set({ view: 'me' }, { persist: false })}
+              />
+            )
+            : view === 'me'
             ? (
               <MyAlmanacView
                 palette={palette}
@@ -2466,6 +2479,7 @@ function AlmanacPanel(): ReactElement {
                         }}
                         onOpenSummary={() => uiStore.set({ view: 'summary' }, { persist: false })}
                         onOpenEvents={() => uiStore.set({ view: 'events' }, { persist: false })}
+                        onOpenPick={() => uiStore.set({ view: 'pick' }, { persist: false })}
                         palette={palette}
                         today={todayYmd()}
                         checkinDates={checkinDates}
@@ -2682,7 +2696,7 @@ const monthNavBtnStyle: CSSProperties = {
  *
  * 0.6.0 起可点选：点任意格 → 切回日视图并展示该日完整黄历（由 almanacStore.select 驱动）。
  */
-function MonthView({ cursor, onShift, onPick, onOpenYear, onOpenEvents, onOpenSummary, palette, today, checkinDates, events, myProfile }: {
+function MonthView({ cursor, onShift, onPick, onOpenYear, onOpenEvents, onOpenSummary, onOpenPick, palette, today, checkinDates, events, myProfile }: {
   cursor: { year: number; month: number }
   onShift: (delta: number) => void
   /** 点选某日（YYYY-MM-DD） */
@@ -2693,6 +2707,8 @@ function MonthView({ cursor, onShift, onPick, onOpenYear, onOpenEvents, onOpenSu
   onOpenEvents: () => void
   /** 打开本月小结（0.20.0） */
   onOpenSummary: () => void
+  /** 打开大事择日工作台（0.33.0） */
+  onOpenPick: () => void
   palette: Palette
   today: string
   /** 已打卡日期集合（0.15.0）：格内右下角标 ✓，图例说明 */
@@ -2859,6 +2875,21 @@ function MonthView({ cursor, onShift, onPick, onOpenYear, onOpenEvents, onOpenSu
               cursor: 'pointer',
             }}
           >月度小结 ›</button>
+          {/* 大事择日工作台入口（0.33.0） */}
+          <button
+            onClick={onOpenPick}
+            title="大事择日工作台：按事项、相关人避冲与偏好挑日子和吉时"
+            style={{
+              border: `1px solid ${palette.revealBorder}`,
+              background: 'transparent',
+              color: palette.ink,
+              borderRadius: 6,
+              padding: '2px 7px',
+              fontSize: 10,
+              lineHeight: 1.4,
+              cursor: 'pointer',
+            }}
+          >择日 ›</button>
           {/* 日程入口（0.18.0） */}
           <button
             onClick={onOpenEvents}
@@ -3221,6 +3252,424 @@ function MyAlmanacView({ palette, snapshot, onBack }: {
 /** 亲友生肖合法性小检查（与 core 的 ZODIAC_TO_BRANCH 一致）。 */
 function branchOfZodiacOption(zodiac: string): string | undefined {
   return ({ 鼠: '子', 牛: '丑', 虎: '寅', 兔: '卯', 龙: '辰', 蛇: '巳', 马: '午', 羊: '未', 猴: '申', 鸡: '酉', 狗: '戌', 猪: '亥' } as Record<string, string>)[zodiac]
+}
+
+/**
+ * 大事择日工作台（0.33.0）：
+ * 按「事项 + 参与者（自动带入我的档案里的本人/亲友）+ 硬条件 + 时段偏好」筛选并透明打分，
+ * 输出候选日与吉时；每个候选日可一键「设为日程」（带提醒），Top 3 可「发给模型对比」。
+ * 计算全部在本地同步完成（planPickDays 纯函数），不联网。
+ */
+const PICK_EVENT_CHIPS = ['搬家入宅', '结婚', '订婚', '开业', '签约', '出行', '装修', '求医', '买房', '赴任'] as const
+
+function PickWorkbenchView({ palette, myProfile, onBack, onOpenProfile }: {
+  palette: Palette
+  myProfile: MyProfile
+  onBack: () => void
+  onOpenProfile: () => void
+}): ReactElement {
+  const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
+  const [eventInput, setEventInput] = useState('搬家入宅')
+  const [startDate, setStartDate] = useState(() => todayYmd())
+  const [spanDays, setSpanDays] = useState('60')
+  const [weekendOnly, setWeekendOnly] = useState(false)
+  const [preferWeekend, setPreferWeekend] = useState(false)
+  const [timeWindow, setTimeWindow] = useState<PlanTimeWindow>('any')
+  const [avoidClash, setAvoidClash] = useState(true)
+  const [requireYi, setRequireYi] = useState(true)
+  const [excludeText, setExcludeText] = useState('')
+  const [showMore, setShowMore] = useState(false)
+  const [useSelf, setUseSelf] = useState(true)
+  // 亲友勾选：id → false 表示本次不参与避冲（缺省参与）
+  const [relSel, setRelSel] = useState<Record<string, boolean>>({})
+  // 临时加人（不写入档案）
+  const [extraPeople, setExtraPeople] = useState<{ id: string; label: string; zodiac: string }[]>([])
+  const [extraLabel, setExtraLabel] = useState('')
+  const [extraZodiac, setExtraZodiac] = useState('马')
+  const [result, setResult] = useState<PickPlanResult | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [showRules, setShowRules] = useState(false)
+  // 候选日内联「设为日程」表单
+  const [schedDate, setSchedDate] = useState<string | null>(null)
+  const [schedTitle, setSchedTitle] = useState('')
+  const [schedTime, setSchedTime] = useState('')
+  const [schedRemind, setSchedRemind] = useState('0')
+  const [schedFeedback, setSchedFeedback] = useState<string | null>(null)
+
+  const fieldStyle: CSSProperties = {
+    ...eventFieldStyle,
+    background: `color-mix(in srgb, ${palette.gold} 4%, transparent)`,
+  }
+  const chipStyle = (active: boolean, activeColor: string): CSSProperties => ({
+    padding: '2px 7px', fontSize: 10, lineHeight: 1.5, borderRadius: 6, cursor: 'pointer',
+    border: `1px solid ${active ? activeColor : palette.revealBorder}`,
+    background: active ? `color-mix(in srgb, ${activeColor} 14%, transparent)` : 'transparent',
+    color: active ? activeColor : palette.ink,
+  })
+  const plainBtn: CSSProperties = {
+    padding: '2px 7px', fontSize: 10, borderRadius: 6, cursor: 'pointer',
+    border: `1px solid ${palette.revealBorder}`, color: secondary, background: 'transparent',
+  }
+  const primaryBtn: CSSProperties = {
+    padding: '5px 14px', fontSize: 11, fontWeight: 600, borderRadius: 6, cursor: 'pointer',
+    border: `1px solid ${palette.seal}`, color: palette.seal, background: `color-mix(in srgb, ${palette.seal} 8%, transparent)`,
+  }
+
+  // 本次参与者（本人 + 勾选亲友 + 临时加人）→ 地支列表；档案变化时自动跟随
+  const participants = useMemo(() => {
+    const out: { label: string; branch: string }[] = []
+    if (useSelf && myProfile.self !== undefined) {
+      try { out.push({ label: '本人（我）', branch: computePersonChart(myProfile.self).yearBranch }) } catch { /* 档案异常忽略 */ }
+    }
+    for (const rel of myProfile.relatives) {
+      if (relSel[rel.id] === false) continue
+      const branch = branchOfZodiacOption(rel.zodiac)
+      if (branch !== undefined) out.push({ label: rel.label, branch })
+    }
+    for (const p of extraPeople) {
+      const branch = branchOfZodiacOption(p.zodiac)
+      if (branch !== undefined) out.push({ label: p.label, branch })
+    }
+    return out
+  }, [useSelf, myProfile, relSel, extraPeople])
+
+  const addExtraPerson = (): void => {
+    const label = extraLabel.trim()
+    if (label === '') return
+    setExtraPeople(prev => [...prev, { id: `x-${Date.now().toString(36)}`, label, zodiac: extraZodiac }])
+    setExtraLabel('')
+  }
+
+  const run = (): void => {
+    setSchedDate(null); setSchedFeedback(null)
+    try {
+      const excludeDates = excludeText.split(/[\s,，、]+/).map(s => s.trim()).filter(s => s !== '')
+      const res = planPickDays({
+        event: eventInput,
+        ...(startDate.trim() !== '' ? { startDate: startDate.trim() } : {}),
+        days: Number(spanDays),
+        participants,
+        avoidClash,
+        requireYi,
+        weekendOnly,
+        preferWeekend: weekendOnly ? false : preferWeekend,
+        timeWindow,
+        excludeDates,
+        limit: 6,
+      })
+      setResult(res); setError(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e)); setResult(null)
+    }
+  }
+
+  const openSchedule = (c: PlanCandidate): void => {
+    setSchedDate(c.date)
+    setSchedTitle(`${eventInput.trim() !== '' ? eventInput.trim() : '重要事项'}（择日）`)
+    // 默认全天：吉时常在凌晨/清晨（如寅时 03:00），默认落到吉时会让人意外；需要时从下拉里挑吉时
+    setSchedTime('')
+    setSchedRemind('0')
+    setSchedFeedback(null)
+  }
+
+  const confirmSchedule = (c: PlanCandidate): void => {
+    const title = schedTitle.trim()
+    if (title === '') { setSchedFeedback('请填写日程标题'); return }
+    void calendarStore.add({
+      title,
+      date: c.date,
+      ...(schedTime !== '' ? { time: schedTime } : {}),
+      repeat: 'none',
+      remindBefore: Number(schedRemind),
+    }).then(message => {
+      if (message === null) {
+        setSchedFeedback('已添加日程 ✓（到点会提醒）')
+        setSchedDate(null)
+      } else {
+        setSchedFeedback(message)
+      }
+    })
+  }
+
+  const hasProfilePeople = myProfile.self !== undefined || myProfile.relatives.length > 0
+
+  return (
+    <div style={{ padding: '8px 12px 12px', fontSize: 11, lineHeight: 1.55, color: palette.ink }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+        <button type="button" style={plainBtn} onClick={onBack}>‹ 返回月历</button>
+        <span style={{ fontWeight: 600, fontSize: 12 }}>大事择日工作台</span>
+        <span style={{ flex: 1 }} />
+        <button type="button" style={plainBtn} onClick={onOpenProfile} title="编辑本人与亲友档案（择日避冲自动带入）">我的档案 ›</button>
+      </div>
+
+      {/* 1. 事项 */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <input
+          aria-label="择日事项"
+          placeholder="事项（如 搬家入宅 / 结婚 / 开业 / 签约）"
+          value={eventInput}
+          maxLength={20}
+          onChange={e => setEventInput(e.target.value)}
+          style={fieldStyle}
+        />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
+          {PICK_EVENT_CHIPS.map(chip => (
+            <button
+              key={chip}
+              type="button"
+              style={chipStyle(eventInput.trim() === chip, palette.seal)}
+              onClick={() => setEventInput(chip)}
+            >{chip}</button>
+          ))}
+        </div>
+      </div>
+
+      {/* 2. 范围 */}
+      <div style={{ marginTop: 6, display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
+        <span style={{ color: secondary, fontSize: 10 }}>从</span>
+        <input
+          aria-label="择日开始日期"
+          value={startDate}
+          maxLength={10}
+          onChange={e => setStartDate(e.target.value)}
+          style={{ ...fieldStyle, width: 96, padding: '3px 6px', fontSize: 11 }}
+        />
+        <button type="button" style={plainBtn} onClick={() => setStartDate(todayYmd())}>今天</button>
+        <span style={{ color: secondary, fontSize: 10 }}>往后</span>
+        <div style={{ width: 86 }}>
+          <PaperSelect
+            value={spanDays}
+            options={[30, 60, 90, 120, 180].map(n => ({ value: String(n), label: `${n} 天` }))}
+            onChange={value => setSpanDays(value)}
+            ariaLabel="择日范围天数"
+            style={{ padding: '2px 6px', fontSize: 10, borderRadius: 6, background: 'transparent' }}
+          />
+        </div>
+      </div>
+
+      {/* 3. 参与者（避冲） */}
+      <div style={{ marginTop: 8 }}>
+        <div style={{ fontSize: 10, color: secondary, marginBottom: 3 }}>
+          参与者生肖避冲（立春口径，已选 {participants.length} 人）
+        </div>
+        {!hasProfilePeople && (
+          <div style={{ fontSize: 10, color: secondary, marginBottom: 3 }}>
+            尚未填写本人/亲友档案：只按通用黄历择日。
+            <button type="button" onClick={onOpenProfile} style={{ border: 'none', background: 'transparent', color: palette.seal, fontSize: 10, cursor: 'pointer', padding: '0 2px', textDecoration: 'underline' }}>去填档案</button>
+          </div>
+        )}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'center' }}>
+          {myProfile.self !== undefined && (
+            <button type="button" style={chipStyle(useSelf, palette.gold)} title="点击切换是否纳入避冲" onClick={() => setUseSelf(v => !v)}>
+              本人{useSelf ? ' ✓' : ''}
+            </button>
+          )}
+          {myProfile.relatives.map(rel => {
+            const on = relSel[rel.id] !== false
+            return (
+              <button key={rel.id} type="button" style={chipStyle(on, palette.gold)} title="点击切换是否纳入避冲" onClick={() => setRelSel(prev => ({ ...prev, [rel.id]: !on }))}>
+                {rel.label}·{rel.zodiac}{on ? ' ✓' : ''}
+              </button>
+            )
+          })}
+          {extraPeople.map(p => (
+            <button key={p.id} type="button" style={chipStyle(true, palette.gold)} title="临时加人（不写入档案），点击移除" onClick={() => setExtraPeople(prev => prev.filter(x => x.id !== p.id))}>
+              {p.label}·{p.zodiac} ×
+            </button>
+          ))}
+        </div>
+        <div style={{ marginTop: 4, display: 'flex', gap: 4, alignItems: 'center' }}>
+          <input
+            aria-label="临时加人称呼"
+            placeholder="临时加人称呼（可选）"
+            value={extraLabel}
+            maxLength={12}
+            onChange={e => setExtraLabel(e.target.value)}
+            style={{ ...fieldStyle, flex: 1, minWidth: 0, padding: '3px 6px', fontSize: 10 }}
+          />
+          <div style={{ width: 68 }}>
+            <PaperSelect
+              value={extraZodiac}
+              options={['鼠', '牛', '虎', '兔', '龙', '蛇', '马', '羊', '猴', '鸡', '狗', '猪'].map(z => ({ value: z, label: `肖${z}` }))}
+              onChange={value => setExtraZodiac(value)}
+              ariaLabel="临时加人生肖"
+              style={{ padding: '2px 6px', fontSize: 10, borderRadius: 6, background: 'transparent' }}
+            />
+          </div>
+          <button type="button" style={plainBtn} onClick={addExtraPerson} disabled={extraLabel.trim() === ''}>+ 加人</button>
+        </div>
+      </div>
+
+      {/* 4. 偏好与硬条件 */}
+      <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+        <button type="button" style={chipStyle(weekendOnly, palette.seal)} title="硬条件：只保留周六/周日" onClick={() => setWeekendOnly(v => !v)}>只要周末</button>
+        {!weekendOnly && (
+          <button type="button" style={chipStyle(preferWeekend, palette.gold)} title="软偏好：周末候选 +8 分" onClick={() => setPreferWeekend(v => !v)}>偏好周末</button>
+        )}
+        <button type="button" style={chipStyle(avoidClash, palette.seal)} title="默认剔除当日日支与任何参与者生肖六冲的日子；关闭则保留并扣 20 分" onClick={() => setAvoidClash(v => !v)}>避开冲生肖</button>
+        <button type="button" style={chipStyle(requireYi, palette.seal)} title="默认只保留黄历宜该事项的日子；关闭则黄历未明确的日子也进入打分（0 分）" onClick={() => setRequireYi(v => !v)}>只要黄历宜</button>
+        <div style={{ width: 124 }}>
+          <PaperSelect
+            value={timeWindow}
+            options={[
+              { value: 'any', label: '时段：不限' },
+              { value: 'morning', label: '时段：上午' },
+              { value: 'afternoon', label: '时段：下午' },
+            ]}
+            onChange={value => setTimeWindow(value as PlanTimeWindow)}
+            ariaLabel="时段偏好"
+            style={{ padding: '2px 6px', fontSize: 10, borderRadius: 6, background: 'transparent' }}
+          />
+        </div>
+        <button type="button" style={plainBtn} onClick={() => setShowMore(v => !v)}>{showMore ? '收起 ▴' : '更多 ▾'}</button>
+      </div>
+      {showMore && (
+        <div style={{ marginTop: 4 }}>
+          <input
+            aria-label="排除日期"
+            placeholder="手动排除日期（YYYY-MM-DD，逗号/空格分隔，可空）"
+            value={excludeText}
+            onChange={e => setExcludeText(e.target.value)}
+            style={{ ...fieldStyle, padding: '3px 6px', fontSize: 10 }}
+          />
+          <div style={{ marginTop: 2, fontSize: 10, color: secondary }}>
+            时段偏好：{timeWindowLabel(timeWindow)}（上午按 07:00–12:00、下午按 12:00–18:00 的时辰起始时刻判定）
+          </div>
+        </div>
+      )}
+
+      <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
+        <button type="button" style={primaryBtn} onClick={run}>开始择日</button>
+        <span style={{ fontSize: 10, color: secondary }}>本地计算 · 透明打分 · 不联网</span>
+      </div>
+      {error !== null && <div style={{ marginTop: 5, fontSize: 10, color: palette.ji }}>{error}</div>}
+
+      {/* 5. 结果 */}
+      {result !== null && (
+        <div style={{ marginTop: 10, borderTop: `1px dashed ${palette.revealBorder}`, paddingTop: 8 }}>
+          {!result.matchedEvent ? (
+            <div>
+              <div style={{ fontSize: 10, color: palette.ji, marginBottom: 4 }}>事项「{result.event}」未匹配到黄历词条，请从下面选一个标准说法（或改输入）：</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
+                {(result.availableTerms ?? []).slice(0, 16).map(term => (
+                  <button key={term} type="button" style={chipStyle(false, palette.gold)} onClick={() => setEventInput(term)}>{term}</button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 11, fontWeight: 600 }}>共扫 {result.totalDays} 天 · 进入打分 {result.totalCandidates} 天 · 列出前 {result.candidates.length} 天</span>
+                <span style={{ flex: 1 }} />
+                {result.candidates.length > 0 && <AskModelButton prompt={pickPlanAskPrompt(result)} />}
+              </div>
+              <div style={{ marginTop: 2, fontSize: 10, color: secondary }}>
+                剔除：黄历忌/不宜 {result.excluded.byEventJi} · 未明确 {result.excluded.notYi} · 冲生肖 {result.excluded.byClash} · 非周末 {result.excluded.byWeekend} · 手动排除 {result.excluded.manualExcluded}
+                <button type="button" onClick={() => setShowRules(v => !v)} style={{ border: 'none', background: 'transparent', color: palette.gold, fontSize: 10, cursor: 'pointer', padding: '0 4px' }}>
+                  {showRules ? '收起打分规则 ▴' : '打分规则 ▾'}
+                </button>
+              </div>
+              {showRules && (
+                <div style={{ marginTop: 3, padding: '4px 7px', borderRadius: 6, background: `color-mix(in srgb, ${palette.gold} 6%, transparent)`, fontSize: 10, color: secondary, lineHeight: 1.6 }}>
+                  {result.scoringNotes.map((line, i) => <div key={i}>· {line}</div>)}
+                </div>
+              )}
+              {schedFeedback !== null && (
+                <div style={{ marginTop: 4, fontSize: 10, color: schedFeedback.includes('✓') ? palette.seal : palette.ji }}>{schedFeedback}</div>
+              )}
+              {result.candidates.length === 0 ? (
+                <div style={{ marginTop: 6, fontSize: 10, color: secondary, lineHeight: 1.6 }}>
+                  {result.notes.map((n, i) => <div key={i}>{n}</div>)}
+                </div>
+              ) : (
+                <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {result.candidates.map((c, idx) => {
+                    const isSched = schedDate === c.date
+                    return (
+                      <div key={c.date} style={{
+                        padding: '6px 8px', borderRadius: 8,
+                        border: `1px solid ${idx === 0 ? `color-mix(in srgb, ${palette.gold} 55%, transparent)` : palette.revealBorder}`,
+                        background: idx === 0 ? `color-mix(in srgb, ${palette.gold} 7%, transparent)` : 'transparent',
+                      }}>
+                        <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
+                          <strong style={{ fontSize: 12 }}>#{idx + 1} {c.date.slice(5)} {c.weekday}</strong>
+                          <span style={{ color: secondary, fontSize: 10 }}>{c.dayGanZhi}日 · {c.lunarText}</span>
+                          <span style={{ flex: 1 }} />
+                          <span style={{ color: palette.gold, fontWeight: 700, fontSize: 12 }}>{c.score} 分</span>
+                        </div>
+                        <div style={{ marginTop: 2, display: 'flex', flexWrap: 'wrap', gap: 3 }}>
+                          {c.factors.map((f, i) => (
+                            <span key={i} style={{
+                              fontSize: 10, padding: '0 5px', borderRadius: 4,
+                              color: f.points > 0 ? palette.gold : f.points < 0 ? palette.ji : secondary,
+                              background: `color-mix(in srgb, ${f.points > 0 ? palette.gold : f.points < 0 ? palette.ji : secondary} 10%, transparent)`,
+                            }}>{f.label}{f.points !== 0 ? `（${f.points > 0 ? '+' : ''}${f.points}）` : ''}</span>
+                          ))}
+                        </div>
+                        <div style={{ marginTop: 3, fontSize: 10, color: secondary }}>
+                          {c.luckyHours.length > 0
+                            ? `传统吉时：${c.luckyHours.map(h => h.label).join('、')}`
+                            : '所选时段内无黄道吉时（或不冲参与者生肖的吉时）'}
+                        </div>
+                        {c.notes.map((n, i) => <div key={i} style={{ marginTop: 2, fontSize: 10, color: palette.ji }}>{n}</div>)}
+                        <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <button type="button" style={plainBtn} onClick={() => openSchedule(c)}>设为日程</button>
+                          <span style={{ fontSize: 10, color: secondary }}>冲{c.chongZodiac} · {c.tianShenType}（{c.tianShen}）· 建除{c.zhiXing}</span>
+                        </div>
+                        {isSched && (
+                          <div style={{ marginTop: 5, padding: '5px 7px', borderRadius: 6, border: `1px solid ${palette.revealBorder}`, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <input
+                              aria-label="日程标题"
+                              placeholder="日程标题"
+                              value={schedTitle}
+                              maxLength={40}
+                              onChange={e => setSchedTitle(e.target.value)}
+                              style={{ ...fieldStyle, padding: '3px 6px', fontSize: 11 }}
+                            />
+                            <div style={{ display: 'flex', gap: 4 }}>
+                              <div style={{ flex: 1 }}>
+                                <PaperSelect
+                                  value={schedTime}
+                                  options={[
+                                    { value: '', label: '全天' },
+                                    ...c.luckyHours.map(h => ({ value: h.start, label: `吉时 ${h.start}（${h.name}时）` })),
+                                  ]}
+                                  onChange={value => setSchedTime(value)}
+                                  ariaLabel="日程时间"
+                                  style={{ padding: '2px 6px', fontSize: 10, borderRadius: 6, background: 'transparent' }}
+                                />
+                              </div>
+                              <div style={{ flex: 1 }}>
+                                <PaperSelect
+                                  value={schedRemind}
+                                  options={[0, 10, 60, 1440].map(m => ({ value: String(m), label: formatRemindBefore(m) }))}
+                                  onChange={value => setSchedRemind(value)}
+                                  ariaLabel="提前提醒"
+                                  style={{ padding: '2px 6px', fontSize: 10, borderRadius: 6, background: 'transparent' }}
+                                />
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                              <button type="button" style={primaryBtn} onClick={() => confirmSchedule(c)}>确认添加日程</button>
+                              <button type="button" style={plainBtn} onClick={() => setSchedDate(null)}>取消</button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                  <div style={{ fontSize: 10, color: secondary, lineHeight: 1.6 }}>
+                    {result.notes.filter(n => !n.startsWith('共扫描')).map((n, i) => <div key={i}>· {n}</div>)}
+                    <div>· 分值只是本插件列出的传统依据加权，不是概率或保证；最终由你决定。</div>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
 }
 
 function EventsView({ palette, snapshot, onBack }: {

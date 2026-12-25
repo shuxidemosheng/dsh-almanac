@@ -98,4 +98,51 @@ export declare function renderMyAlmanac(value: {
     notes?: string[];
     disclaimer?: string;
 }): string;
+interface PlanCandidateLike {
+    date: string;
+    weekday: string;
+    dayGanZhi?: string;
+    lunarText?: string;
+    zhiXing?: string;
+    tianShen?: string;
+    tianShenType?: string;
+    score: number;
+    factors?: {
+        label: string;
+        points: number;
+    }[];
+    luckyHours?: {
+        label: string;
+    }[];
+    notes?: string[];
+}
+export declare function renderPickPlan(value: {
+    ok?: boolean;
+    message: string;
+    matchedEvent?: boolean;
+    event?: string;
+    resolvedTerms?: string[];
+    rangeStart?: string;
+    rangeEnd?: string;
+    totalDays?: number;
+    participants?: {
+        label: string;
+        branch: string;
+    }[];
+    excluded?: {
+        scanned?: number;
+        byEventJi?: number;
+        notYi?: number;
+        byClash?: number;
+        byWeekend?: number;
+        manualExcluded?: number;
+        kept?: number;
+    };
+    totalCandidates?: number;
+    candidates?: PlanCandidateLike[];
+    scoringNotes?: string[];
+    notes?: string[];
+    availableTerms?: string[];
+    disclaimer?: string;
+}): string;
 export {};
