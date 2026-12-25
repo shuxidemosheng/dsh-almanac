@@ -8,7 +8,7 @@
  *     └─ DockMarker：零尺寸锚点（初始定位参照）+ 会话界面活跃标记
  *
  *   conversation.session.header.actions 槽位
- *     └─ HeaderAction：卡片隐藏后的 🧧 再入口
+ *     └─ HeaderAction：卡片隐藏后的「黄历」再入口（自绘朱印图标）
  *
  *   独立 React 根（body 下 fixed 全幅容器，pointer-events 只落在面板上）
  *     └─ AlmanacOverlay：可拖动（标题栏按住拖）、可改大小（右下角握把）、

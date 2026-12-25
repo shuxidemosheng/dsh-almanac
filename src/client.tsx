@@ -8,7 +8,7 @@
  *     └─ DockMarker：零尺寸锚点（初始定位参照）+ 会话界面活跃标记
  *
  *   conversation.session.header.actions 槽位
- *     └─ HeaderAction：卡片隐藏后的 🧧 再入口
+ *     └─ HeaderAction：卡片隐藏后的「黄历」再入口（自绘朱印图标）
  *
  *   独立 React 根（body 下 fixed 全幅容器，pointer-events 只落在面板上）
  *     └─ AlmanacOverlay：可拖动（标题栏按住拖）、可改大小（右下角握把）、
@@ -704,6 +704,42 @@ const titleStyle: CSSProperties = {
   color: 'var(--dsw-alias-label-primary, #e6e6e6)',
   whiteSpace: 'nowrap',
   overflow: 'hidden',
+}
+
+/**
+ * 黄历图标（0.35.0）：自绘朱文印「历」内联 SVG，替换原 🧧 emoji。
+ *
+ * 为什么自绘：
+ * - 🧧 是「红包」emoji，各平台字形不一致，且不能表达黄历/民俗主题；
+ * - 开源图标库（Tabler/Lucide 等）缺少中国民俗题材；emoji 素材库（OpenMoji 等）
+ *   带署名/相同方式共享义务；SVG Repo、iconfont 为逐图标/作者自定授权，风险不透明；
+ * - 自绘 SVG 为插件原创，无第三方许可义务，颜色随纸本主题（印色 = palette.seal 朱红）。
+ *
+ * 造型：24×24 视口，圆角方形朱印 + 内细框（双线印框）+ 暖白「历」字；16px 下仍清晰。
+ */
+function AlmanacGlyph({ size = 15, color }: { size?: number; color: string }): ReactElement {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+      style={{ display: 'inline-block', verticalAlign: '-2.5px', flexShrink: 0 }}
+    >
+      <rect x="2.6" y="2.6" width="18.8" height="18.8" rx="4.4" fill={color} />
+      <rect x="4.9" y="4.9" width="14.2" height="14.2" rx="2.7" fill="none" stroke="#f6ecd7" strokeOpacity="0.55" strokeWidth="1" />
+      <text
+        x="12"
+        y="16.7"
+        textAnchor="middle"
+        fontSize="12.6"
+        fontWeight="700"
+        fill="#f8f0df"
+        fontFamily="'KaiTi','STKaiti','Kaiti SC','Songti SC','SimSun',serif"
+      >历</text>
+    </svg>
+  )
 }
 
 const iconBtnStyle: CSSProperties = {
@@ -2414,7 +2450,10 @@ function AlmanacPanel(): ReactElement {
     return (
       <div ref={panelRef} style={{ ...panelBaseStyle, ...paperChrome, position: 'absolute', left: x, top: y, width: Math.max(width, 200) }}>
         <div style={headerBarStyle} onPointerDown={onHeaderPointerDown} onPointerMove={onHeaderPointerMove} onPointerUp={onHeaderPointerUp}>
-          <span style={titleStyle}>🧧 黄历暂不可用</span>
+          <span style={{ ...titleStyle, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <AlmanacGlyph size={15} color={paper.red} />
+            <span>黄历暂不可用</span>
+          </span>
           <button style={iconBtnStyle} onClick={() => uiStore.set({ hidden: true }, { persist: true })} title="隐藏">×</button>
         </div>
       </div>
@@ -2464,24 +2503,27 @@ function AlmanacPanel(): ReactElement {
         onPointerMove={onHeaderPointerMove}
         onPointerUp={onHeaderPointerUp}
       >
-        <span style={titleStyle}>
-          {view === 'pick'
-            ? '🧧 黄历 · 择日工作台'
-            : view === 'me'
-            ? '🧧 黄历 · 我的黄历'
-            : view === 'events'
-            ? '🧧 黄历 · 日程'
-            : view === 'summary'
-              ? `🧧 黄历 · ${monthCursor.year}年${monthCursor.month}月 小结`
-              : view === 'letter'
-                ? `🧧 黄历 · ${yearCursor}年 年度信`
-                : view === 'year'
-                  ? `🧧 黄历 · ${yearCursor}年 回顾`
-                  : view === 'month'
-                    ? `🧧 黄历 · ${monthCursor.year}年${monthCursor.month}月`
-                    : snap.viewingToday
-                      ? `🧧 今日黄历 · ${snap.data.lunarText.replace(/^[^(]*\(/, '').replace(/\)/, '')}`
-                      : `🧧 黄历 · ${snap.dateText.slice(5)} 回看`}
+        <span style={{ ...titleStyle, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          <AlmanacGlyph size={15} color={palette.seal} />
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {view === 'pick'
+              ? '黄历 · 择日工作台'
+              : view === 'me'
+              ? '黄历 · 我的黄历'
+              : view === 'events'
+              ? '黄历 · 日程'
+              : view === 'summary'
+                ? `黄历 · ${monthCursor.year}年${monthCursor.month}月 小结`
+                : view === 'letter'
+                  ? `黄历 · ${yearCursor}年 年度信`
+                  : view === 'year'
+                    ? `黄历 · ${yearCursor}年 回顾`
+                    : view === 'month'
+                      ? `黄历 · ${monthCursor.year}年${monthCursor.month}月`
+                      : snap.viewingToday
+                        ? `今日黄历 · ${snap.data.lunarText.replace(/^[^(]*\(/, '').replace(/\)/, '')}`
+                        : `黄历 · ${snap.dateText.slice(5)} 回看`}
+          </span>
         </span>
         <span style={{ flex: 1 }} />
         {/* 回看历史日期时才出现"今"按钮，平时不占位 */}
@@ -2525,7 +2567,7 @@ function AlmanacPanel(): ReactElement {
         >{minimized ? '▸' : '▾'}</button>
         <button
           style={iconBtnStyle}
-          title="隐藏（会话标题栏 🧧 可再打开）"
+          title="隐藏（会话标题栏「黄历」按钮可再打开）"
           onClick={(event) => {
             event.stopPropagation()
             uiStore.set({ hidden: true }, { persist: true })
@@ -4436,11 +4478,11 @@ function DockMarker(): ReactElement {
   return <span id={MARKER_ID} aria-hidden style={{ position: 'absolute', width: 0, height: 0 }} />
 }
 
-/** 会话标题栏的 🧧 按钮：卡片被隐藏后的再入口。 */
+/** 会话标题栏的「黄历」按钮（0.35.0 起用自绘朱印图标）：卡片被隐藏后的再入口。 */
 function HeaderAction(): ReactElement | null {
   const state = useSyncExternalStore(uiStore.subscribe, uiStore.getSnapshot)
   if (!state.hidden) return null
-  // 与黄历浮窗同一套纸本配色：卡片收起后，标题栏这个「🧧 黄历」再入口仍是纸签样式
+  // 与黄历浮窗同一套纸本配色：卡片收起后，标题栏这个「黄历」再入口仍是纸签样式
   const paper = isDarkTheme() ? PAPER_DARK : PAPER_LIGHT
   return (
     <button
@@ -4455,7 +4497,7 @@ function HeaderAction(): ReactElement | null {
         border: `1px solid ${paper.line2}`, background: paper.bg,
         color: paper.ink, cursor: 'pointer',
       }}
-    >🧧 黄历</button>
+    ><AlmanacGlyph size={14} color={paper.red} /><span>黄历</span></button>
   )
 }
 
