@@ -128,7 +128,7 @@ interface UiState {
   /** 开发者视角（0.5.0）：卡片是否展示宜忌的开发语义翻译，默认关，记在本机。 */
   developerView: boolean
   /** 视图（0.5.0 日/月；0.16.0 加年度回顾；0.18.0 加日程；0.20.0 加月度小结/年度信；0.32.0 加「与我」）：日卡 / 月历 / 年度回顾 / 日程 / 月度小结 / 年度信 / 我的黄历。 */
-  view: 'day' | 'month' | 'year' | 'events' | 'summary' | 'letter' | 'me' | 'pick'
+  view: 'day' | 'month' | 'year' | 'events' | 'summary' | 'letter' | 'me' | 'pick' | 'checkin'
 }
 
 const DEF_GEOM: Geom = { x: null, y: null, w: null, h: null }
@@ -150,7 +150,8 @@ function loadState(): UiState {
                 : parsed.view === 'letter' ? 'letter'
                   : parsed.view === 'me' ? 'me'
                     : parsed.view === 'pick' ? 'pick'
-                      : 'day',
+                      : parsed.view === 'checkin' ? 'checkin'
+                        : 'day',
         revealCollapsedDate: typeof parsed.revealCollapsedDate === 'string' && parsed.revealCollapsedDate !== ''
           ? parsed.revealCollapsedDate
           : undefined,
@@ -707,17 +708,15 @@ const titleStyle: CSSProperties = {
 }
 
 /**
- * 黄历图标（0.35.0）：自绘朱文印「历」内联 SVG，替换原 🧧 emoji。
+ * 黄历图标（0.35.0 引入，0.36.0 改为朱文印·隶书「历」）：
+ * 自绘内联 SVG，无第三方素材/许可义务。
  *
- * 为什么自绘：
- * - 🧧 是「红包」emoji，各平台字形不一致，且不能表达黄历/民俗主题；
- * - 开源图标库（Tabler/Lucide 等）缺少中国民俗题材；emoji 素材库（OpenMoji 等）
- *   带署名/相同方式共享义务；SVG Repo、iconfont 为逐图标/作者自定授权，风险不透明；
- * - 自绘 SVG 为插件原创，无第三方许可义务，颜色随纸本主题（印色 = palette.seal 朱红）。
- *
- * 造型：24×24 视口，圆角方形朱印 + 内细框（双线印框）+ 暖白「历」字；16px 下仍清晰。
+ * 造型：24×24 视口，圆角方形**朱文印（阳文印）**——米白印面 + 朱红边框 + 朱红隶书「历」。
+ * 0.36.0 调整原因：0.35 的红底白字「历」字面偏小、字位略偏、黑体字感单薄；
+ * 现改为隶书（LiSu/STLiti，回退楷体/宋体）、字号 14.8（占印面约 77% 并视觉居中）、
+ * 去掉内细框让印面更干净；印色仍取纸本主题 palette.seal / paper.red，随明暗切换。
  */
-function AlmanacGlyph({ size = 15, color }: { size?: number; color: string }): ReactElement {
+function AlmanacGlyph({ size = 15, color, fill = '#f5ebd5' }: { size?: number; color: string; fill?: string }): ReactElement {
   return (
     <svg
       width={size}
@@ -727,16 +726,15 @@ function AlmanacGlyph({ size = 15, color }: { size?: number; color: string }): R
       focusable="false"
       style={{ display: 'inline-block', verticalAlign: '-2.5px', flexShrink: 0 }}
     >
-      <rect x="2.6" y="2.6" width="18.8" height="18.8" rx="4.4" fill={color} />
-      <rect x="4.9" y="4.9" width="14.2" height="14.2" rx="2.7" fill="none" stroke="#f6ecd7" strokeOpacity="0.55" strokeWidth="1" />
+      <rect x="2.4" y="2.4" width="19.2" height="19.2" rx="4.2" fill={fill} stroke={color} strokeWidth="1.9" />
       <text
         x="12"
-        y="16.7"
+        y="17.5"
         textAnchor="middle"
-        fontSize="12.6"
+        fontSize="14.8"
         fontWeight="700"
-        fill="#f8f0df"
-        fontFamily="'KaiTi','STKaiti','Kaiti SC','Songti SC','SimSun',serif"
+        fill={color}
+        fontFamily="'LiSu','STLiti','STKaiti','KaiTi','Kaiti SC','Songti SC','SimSun',serif"
       >历</text>
     </svg>
   )
@@ -2506,7 +2504,9 @@ function AlmanacPanel(): ReactElement {
         <span style={{ ...titleStyle, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
           <AlmanacGlyph size={15} color={palette.seal} />
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {view === 'pick'
+            {view === 'checkin'
+              ? '黄历 · 打卡'
+              : view === 'pick'
               ? '黄历 · 择日工作台'
               : view === 'me'
               ? '黄历 · 我的黄历'
@@ -2537,6 +2537,18 @@ function AlmanacPanel(): ReactElement {
             }}
           >今</button>
         )}
+        {/* 打卡页入口（0.36.0）：任意视图（含最小化为标题条时）一键直达；今日未打卡时朱红提示 */}
+        <button
+          style={view === 'checkin'
+            ? { ...iconBtnStyle, color: palette.gold, fontWeight: 700 }
+            : checkinState.lastCheckIn !== todayYmd() ? { ...iconBtnStyle, color: palette.seal, fontWeight: 700 } : iconBtnStyle}
+          title={checkinState.lastCheckIn === todayYmd() ? '今日已打卡 · 打开打卡页' : '今日未打卡 · 打开打卡页'}
+          aria-label="打开打卡页"
+          onClick={(event) => {
+            event.stopPropagation()
+            uiStore.set({ view: view === 'checkin' ? 'day' : 'checkin', minimized: false }, { persist: false })
+          }}
+        >卡</button>
         {/* 我的黄历入口（0.32.0）：查看本人/亲友与今日关系、编辑档案 */}
         <button
           style={view === 'me' ? { ...iconBtnStyle, color: palette.gold, fontWeight: 700 } : iconBtnStyle}
@@ -2549,7 +2561,7 @@ function AlmanacPanel(): ReactElement {
         >我</button>
         <button
           style={iconBtnStyle}
-          title={view === 'month' ? '回到今日' : (view === 'year' || view === 'events' || view === 'summary' || view === 'letter' || view === 'pick') ? '返回月历' : '查看月历'}
+          title={view === 'month' ? '回到今日' : (view === 'year' || view === 'events' || view === 'summary' || view === 'letter' || view === 'pick' || view === 'checkin') ? '返回月历' : '查看月历'}
           onClick={(event) => {
             event.stopPropagation()
             uiStore.set({ view: view === 'month' ? 'day' : 'month' }, { persist: true })
@@ -2598,7 +2610,23 @@ function AlmanacPanel(): ReactElement {
         <div style={view === 'day'
           ? { ...bodyStyle, flex: '1 1 auto', minHeight: 40, overflowY: 'auto', position: 'relative', zIndex: 1 }
           : { flex: '1 1 auto', minHeight: 40, overflowY: 'auto', position: 'relative', zIndex: 1 }}>
-          {view === 'pick'
+          {view === 'checkin'
+            ? (
+              <CheckinView
+                palette={palette}
+                onBack={() => uiStore.set({ view: 'day' }, { persist: false })}
+                onOpenSummary={() => {
+                  const now = new Date()
+                  setMonthCursor({ year: now.getFullYear(), month: now.getMonth() + 1 })
+                  uiStore.set({ view: 'summary' }, { persist: false })
+                }}
+                onOpenYear={() => {
+                  setYearCursor(new Date().getFullYear())
+                  uiStore.set({ view: 'year' }, { persist: false })
+                }}
+              />
+            )
+            : view === 'pick'
             ? (
               <PickWorkbenchView
                 palette={palette}
@@ -2743,15 +2771,20 @@ const revealSecondaryStyle: CSSProperties = {
   color: 'var(--dsw-alias-label-secondary, #9a9a92)',
 }
 
-/** 打卡区：未打卡显示按钮；打卡后翻开运势面，再点按钮可单独收起（三档折叠的中间档）。 */
-function CheckInSection({ almanac, palette }: { almanac: AlmanacDay; palette: Palette }): ReactElement {
+/**
+ * 打卡区：未打卡显示按钮；打卡后翻开运势面，再点按钮可单独收起（三档折叠的中间档）。
+ *
+ * dedicated（0.36.0）：用于独立「打卡」页——已打卡时**始终展示**运势面（不受日卡里的
+ * 「收起运势面」状态影响），按钮只负责打卡、不再折叠；日卡底部保持原有三档折叠行为。
+ */
+function CheckInSection({ almanac, palette, dedicated }: { almanac: AlmanacDay; palette: Palette; dedicated?: boolean }): ReactElement {
   const state = useSyncExternalStore(checkinStore.subscribe, checkinStore.getSnapshot)
   const uiState = useSyncExternalStore(uiStore.subscribe, uiStore.getSnapshot)
   const [editingZodiac, setEditingZodiac] = useState(false)
   const dateStr = almanac.date
   const checked = state.lastCheckIn === dateStr
-  // 翻开面可见性：已打卡且当天未被用户手动收起。
-  const panelOpen = checked && uiState.revealCollapsedDate !== dateStr
+  // 翻开面可见性：独立页已打卡即展开；日卡里已打卡且当天未被用户手动收起。
+  const panelOpen = checked && (dedicated === true || uiState.revealCollapsedDate !== dateStr)
 
   // 面板收起时不计算运势，避免每次渲染都白算一遍完整黄历。
   const fortune = panelOpen ? dailyFortune(undefined, state.zodiac) : null
@@ -2778,18 +2811,20 @@ function CheckInSection({ almanac, palette }: { almanac: AlmanacDay; palette: Pa
       checkinStore.checkIn(dateStr)
       return
     }
-    // 已打卡：按钮变成翻开面的收起/展开开关（跨天自动恢复展开）。
+    // 独立页：已打卡后按钮不再折叠（运势面常显）
+    if (dedicated === true) return
+    // 日卡：已打卡后按钮变成翻开面的收起/展开开关（跨天自动恢复展开）。
     uiStore.set({ revealCollapsedDate: panelOpen ? dateStr : undefined }, { persist: true })
   }
 
   return (
-    <div style={{ borderTop: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.16))', marginTop: 10, paddingTop: 8 }}>
+    <div style={{ borderTop: dedicated === true ? 'none' : '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.16))', marginTop: dedicated === true ? 0 : 10, paddingTop: dedicated === true ? 0 : 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <button
           style={checked ? checkinBtnDoneStyle : checkinBtnStyle}
-          title={checked ? (panelOpen ? '收起运势面' : '展开运势面') : '翻开今日运势'}
+          title={checked ? (dedicated === true ? '今日已打卡' : panelOpen ? '收起运势面' : '展开运势面') : '翻开今日运势'}
           onClick={handleButtonClick}
-        >{checked ? (panelOpen ? '今日已打卡 ✓ ▾' : '今日已打卡 ✓ ▸') : '打 卡'}</button>
+        >{checked ? (dedicated === true ? '今日已打卡 ✓' : panelOpen ? '今日已打卡 ✓ ▾' : '今日已打卡 ✓ ▸') : '打 卡'}</button>
         <span style={{ flex: 1 }} />
         {totalCount > 0 && (
           <span style={revealSecondaryStyle}>
@@ -2861,6 +2896,116 @@ function CheckInSection({ almanac, palette }: { almanac: AlmanacDay; palette: Pa
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+/**
+ * 独立「打卡」页（0.36.0）：让陪伴型打卡不依赖日卡完全展开——
+ * 标题栏「卡」按钮在任意视图（包括卡片最小化为标题条时）都能直接打开本页。
+ * 内容：打卡按钮 + 今日运势签（CheckInSection dedicated 常显）+ 连续/最长/本月/累计 +
+ * 近 14 天打卡条 + 本月小结/年度回顾入口。打卡数据仍只存本机 localStorage。
+ */
+function CheckinView({ palette, onBack, onOpenSummary, onOpenYear }: {
+  palette: Palette
+  onBack: () => void
+  onOpenSummary: () => void
+  onOpenYear: () => void
+}): ReactElement {
+  const state = useSyncExternalStore(checkinStore.subscribe, checkinStore.getSnapshot)
+  const today = todayYmd()
+  const todayAlmanac = useMemo(() => {
+    try { return buildAlmanac(today) } catch { return null }
+  }, [today])
+  const history = state.history ?? []
+  const now = new Date()
+  const streak = effectiveStreak(state, today)
+  const total = totalCheckIns(state)
+  const monthCount = checkInsInMonth(history, now.getFullYear(), now.getMonth() + 1)
+  // 近 14 天打卡条：让连续性可见（陪伴感）
+  const recent = useMemo(() => {
+    const done = new Set(history)
+    const pad = (n: number): string => String(n).padStart(2, '0')
+    const out: { ymd: string; label: string; done: boolean; isToday: boolean }[] = []
+    for (let i = 13; i >= 0; i -= 1) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)
+      const ymd = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+      out.push({ ymd, label: `${d.getMonth() + 1}/${d.getDate()}`, done: done.has(ymd), isToday: ymd === today })
+    }
+    return out
+  }, [history, today])
+  const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
+  const plainBtn: CSSProperties = {
+    padding: '2px 7px', fontSize: 10, borderRadius: 6, cursor: 'pointer',
+    border: `1px solid ${palette.revealBorder}`, color: secondary, background: 'transparent',
+  }
+  const stats: { label: string; value: number }[] = [
+    { label: '连续', value: streak },
+    { label: '最长', value: state.bestStreak },
+    { label: '本月', value: monthCount },
+    { label: '累计', value: total },
+  ]
+  return (
+    <div style={{ padding: '8px 12px 12px', fontSize: 11, lineHeight: 1.55, color: palette.ink }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+        <button type="button" style={plainBtn} onClick={onBack}>‹ 返回今日</button>
+        <span style={{ fontWeight: 600, fontSize: 12 }}>打卡</span>
+        <span style={{ flex: 1 }} />
+        <button type="button" style={plainBtn} onClick={onOpenSummary} title="查看本月打卡小结">月度小结 ›</button>
+        <button type="button" style={plainBtn} onClick={onOpenYear} title="查看年度打卡回顾">年度回顾 ›</button>
+      </div>
+      {/* 统计四格 */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
+        {stats.map(item => (
+          <div key={item.label} style={{
+            textAlign: 'center', padding: '4px 0', borderRadius: 6,
+            border: `1px solid ${palette.revealBorder}`,
+            background: `color-mix(in srgb, ${palette.gold} 5%, transparent)`,
+          }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: palette.gold, lineHeight: 1.2 }}>{item.value}</div>
+            <div style={{ fontSize: 9, color: secondary }}>{item.label}（天）</div>
+          </div>
+        ))}
+      </div>
+      {/* 近 14 天打卡条 */}
+      <div style={{ marginTop: 8 }}>
+        <div style={{ fontSize: 10, color: secondary, marginBottom: 3 }}>近 14 天</div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(14, 1fr)', gap: 2 }}>
+          {recent.map(day => (
+            <div key={day.ymd} title={`${day.ymd} ${day.done ? '已打卡' : '未打卡'}`} style={{ textAlign: 'center' }}>
+              <div style={{
+                height: 14, borderRadius: 3,
+                background: day.done ? palette.seal : 'transparent',
+                border: day.isToday ? `1px solid ${palette.gold}` : `1px solid ${palette.revealBorder}`,
+                opacity: day.done ? 0.9 : 0.7,
+              }} />
+              <div style={{ fontSize: 7, color: day.isToday ? palette.gold : secondary, marginTop: 1 }}>{day.label}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+      {/* 今日打卡 + 运势签（dedicated：已打卡即常显） */}
+      <div style={{
+        marginTop: 8, padding: '8px 10px', borderRadius: 10,
+        border: `1px solid ${palette.revealBorder}`,
+        background: `color-mix(in srgb, ${palette.revealBg} 62%, transparent)`,
+      }}>
+        {todayAlmanac === null ? (
+          <div style={{ color: palette.ji, fontSize: 11 }}>今日黄历计算失败，暂无法打卡</div>
+        ) : (
+          <>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+              <strong style={{ fontSize: 12 }}>{todayAlmanac.date} {todayAlmanac.weekday}</strong>
+              <span style={{ color: secondary }}>{todayAlmanac.lunarText}</span>
+              <span style={{ color: secondary, fontSize: 10 }}>{todayAlmanac.ganzhi.year}年 {todayAlmanac.ganzhi.month}月 {todayAlmanac.ganzhi.day}日</span>
+            </div>
+            <CheckInSection almanac={todayAlmanac} palette={palette} dedicated />
+          </>
+        )}
+      </div>
+      <div style={{ marginTop: 6, fontSize: 9, color: secondary, lineHeight: 1.5 }}>
+        打卡与运势只保存在本机（localStorage），不上传；跨天自动重置「今日已打卡」，连续天数按自然日计算。
+      </div>
     </div>
   )
 }
