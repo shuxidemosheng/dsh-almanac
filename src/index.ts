@@ -19,7 +19,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { buildAlmanac, buildBazi, buildRange, pickDays, ZODIAC_LIST } from './lunar-core.js'
+import { buildAlmanac, buildBazi, buildRange, daysBetween, pickDays, resolveSolar, ZODIAC_LIST, DISCLAIMER } from './lunar-core.js'
 import { buildXiaoLiuRen, hourBranchName } from './xiao-liu-ren.js'
 import { buildMeihua } from './meihua.js'
 import { buildLiuyao } from './liuyao.js'
@@ -27,7 +27,7 @@ import { castClockOf, dayGanOf } from './lunar-core.js'
 import type { SolarCorrectionOptions } from './solar-time.js'
 import { fortuneDraw } from './fortune.js'
 import { dailyQuote } from './quotes.js'
-import { renderAlmanac, renderBazi, renderCalendarEvent, renderFortune, renderPick, renderRange, renderXiaoLiuRen, renderGua } from './render.js'
+import { renderAlmanac, renderBazi, renderCalendarEvent, renderFortune, renderMyAlmanac, renderPick, renderRange, renderXiaoLiuRen, renderGua } from './render.js'
 import { registerCommands } from './commands.js'
 import {
   addCalendarEvent, createCalendarRpcHandler, listCalendarEvents,
@@ -35,6 +35,8 @@ import {
 } from './calendar-store.js'
 import { describeCalendarEvent } from './calendar-core.js'
 import { startReminderScheduler } from './reminders-server.js'
+import { createProfileRpcHandler, loadProfile, updateProfile } from './my-almanac-store.js'
+import { computePersonChart, normalizeProfile, personalDayInsight, WU_XING_LIST, MAX_RELATIVES } from './my-almanac-core.js'
 import type { AlmanacConfig } from './types.js'
 import type { BaziInput } from './lunar-core.js'
 
@@ -55,6 +57,7 @@ const DEFAULT_NAMES = {
   liuRen: 'xiaoliuren',
   gua: 'gua_divine',
   calendarEvent: 'calendar_event',
+  myAlmanac: 'my_almanac',
 } as const
 
 /** 手写配置校验：未知键直接抛错，让部署笔误启动时就炸出来。 */
@@ -62,7 +65,7 @@ function resolveConfig(
   config: AlmanacConfig | undefined,
 ): {
   today: string; pickDay: string; bazi: string; fortune: string
-  range: string; liuRen: string; gua: string; calendarEvent: string
+  range: string; liuRen: string; gua: string; calendarEvent: string; myAlmanac: string
   developerView: boolean
   backgroundReminders: boolean
 } {
@@ -85,7 +88,7 @@ function resolveConfig(
   const names = config.toolNames ?? {}
   const unknownNames = Object.keys(names).filter(
     key => key !== 'today' && key !== 'pickDay' && key !== 'bazi' && key !== 'fortune'
-      && key !== 'range' && key !== 'liuRen' && key !== 'gua' && key !== 'calendarEvent',
+      && key !== 'range' && key !== 'liuRen' && key !== 'gua' && key !== 'calendarEvent' && key !== 'myAlmanac',
   )
   if (unknownNames.length > 0) {
     throw new Error(
@@ -106,6 +109,7 @@ function resolveConfig(
     liuRen: names.liuRen?.trim() ?? DEFAULT_NAMES.liuRen,
     gua: names.gua?.trim() ?? DEFAULT_NAMES.gua,
     calendarEvent: names.calendarEvent?.trim() ?? DEFAULT_NAMES.calendarEvent,
+    myAlmanac: names.myAlmanac?.trim() ?? DEFAULT_NAMES.myAlmanac,
     developerView: config.developerView === true,
     backgroundReminders: config.backgroundReminders !== false,
   }
@@ -203,6 +207,7 @@ const CARD_TITLES = {
   liuRen: 'Xiao Liu Ren (小六壬)',
   gua: 'Gua divination (梅花/六爻)',
   calendar: 'Calendar events (日程)',
+  myAlmanac: 'My almanac (我的黄历)',
 } as const
 
 /** 真太阳时/夏令时校正摘要的 output schema（0.14.0，梅花/六爻/小六壬共用）。 */
@@ -1609,6 +1614,295 @@ function buildCalendarTool(toolName: string) {
   })
 }
 
+// —— my_almanac：我的黄历（0.32.0，个人档案 + 今日与我 + 亲友避冲） ——
+
+const DESCRIBE_MY_ALMANAC =
+  'Personalized almanac ("我的黄历"): save the user\'s own birth info (self) and important people\'s zodiac/birth dates '
+  + '(relatives, e.g. 妈妈/合伙人), and check how a day relates to them. '
+  + 'action: get (read saved profile), save (update profile; omitted self/relatives keep existing values, clearSelf=true clears self, '
+  + 'removeRelativeId deletes one person), day (personal insight for date, default today), range (daily insights over startDate..endDate, max 31 days). '
+  + 'Zodiac uses the BaZi LiChun (立春) year-pillar boundary, NOT Chinese New Year. Ten Gods use the same LunarUtil table as bazi_chart. '
+  + 'XiYong (喜用五行) is NEVER inferred by the plugin — it is only reported when the user explicitly supplies xiYongWuXing. '
+  + 'Output lists verifiable branch relations and Ten God meanings only; never turn them into deterministic good/bad verdicts. '
+  + 'Profile is stored locally in $DSH_HOME/almanac-profile.json and shared with the desktop card. Pure local computation, no network.'
+
+const PROFILE_SELF_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    birthDate: { type: 'string', required: true },
+    birthHour: { type: 'integer' },
+    xiYongWuXing: { type: 'string', enum: [...WU_XING_LIST] },
+  },
+} as const
+
+const PROFILE_RELATIVE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    id: { type: 'string', required: true },
+    label: { type: 'string', required: true },
+    birthDate: { type: 'string' },
+    zodiac: { type: 'string', required: true },
+  },
+} as const
+
+const RELATION_HIT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    subject: { type: 'string', required: true },
+    branch: { type: 'string', required: true },
+    relation: { type: 'string', enum: ['六合', '三合', '六冲', '六害', '相刑', '自刑'] },
+    tone: { type: 'string', required: true, enum: ['harmony', 'clash', 'neutral'] },
+    text: { type: 'string', required: true },
+  },
+} as const
+
+const INSIGHT_ITEM_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    date: { type: 'string', required: true },
+    dayGanZhi: { type: 'string', required: true },
+    dayWuXing: {
+      type: 'object',
+      required: true,
+      additionalProperties: false,
+      properties: {
+        gan: { type: 'string', required: true },
+        zhi: { type: 'string', required: true },
+      },
+    },
+    self: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        zodiac: { type: 'string', required: true },
+        dayMaster: { type: 'string', required: true },
+        dayMasterWuXing: { type: 'string', required: true },
+        tenGod: { type: 'string', required: true },
+        tenGodNote: { type: 'string', required: true },
+        yearRelation: RELATION_HIT_SCHEMA,
+        dayBranchRelation: RELATION_HIT_SCHEMA,
+        xiYongNote: { type: 'string' },
+      },
+    },
+    relatives: {
+      type: 'array',
+      required: true,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          id: { type: 'string', required: true },
+          label: { type: 'string', required: true },
+          zodiac: { type: 'string', required: true },
+          branch: { type: 'string', required: true },
+          relation: { type: 'string', enum: ['六合', '三合', '六冲', '六害', '相刑', '自刑'] },
+          isChong: { type: 'boolean', required: true },
+          note: { type: 'string', required: true },
+        },
+      },
+    },
+    summaryLines: { type: 'array', required: true, items: { type: 'string' } },
+    notes: { type: 'array', required: true, items: { type: 'string' } },
+  },
+} as const
+
+/** 把 computePersonChart 收窄成 selfChart output.schema 声明的字段（防多字段触发 INVALID_TOOL_OUTPUT）。 */
+function toSelfChartBrief(self: { birthDate: string; birthHour?: number }) {
+  const c = computePersonChart(self)
+  return {
+    zodiac: c.zodiac,
+    yearGanZhi: c.yearGanZhi,
+    dayGanZhi: c.dayGanZhi,
+    dayMaster: c.dayMaster,
+    dayBranch: c.dayBranch,
+    timeKnown: c.timeKnown,
+  }
+}
+
+function buildMyAlmanacTool(toolName: string) {
+  return defineTool({
+    name: toolName,
+    description: DESCRIBE_MY_ALMANAC,
+    parameters: {
+      action: {
+        type: 'string',
+        required: true,
+        enum: ['get', 'save', 'day', 'range'],
+        description: 'get = read profile; save = update profile (merge by default); day = personal insight for one day; range = personal insights for startDate..endDate (max 31 days).',
+      },
+      self: {
+        type: 'object',
+        additionalProperties: false,
+        description: 'For save: own birth info. Omit to keep current self. birthDate required when there is no existing self.',
+        properties: {
+          birthDate: { type: 'string', description: 'Gregorian birth date "YYYY-MM-DD" (1920-01-01..2100-12-31).' },
+          birthHour: { type: 'integer', description: 'Birth hour 0-23 (clock time). Omit if unknown; year/day pillars do not depend on it except LiChun boundary instants.' },
+          xiYongWuXing: { type: 'string', enum: [...WU_XING_LIST], description: 'User-specified favorable element (only when the user states it; never guess it for them).' },
+        },
+      },
+      clearSelf: { type: 'boolean', description: 'For save: set true to clear own birth info.' },
+      relatives: {
+        type: 'array',
+        description: `For save: full replacement list of relatives (max ${MAX_RELATIVES}). Omit to keep current list.`,
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            id: { type: 'string', description: 'Keep existing id when editing an item; omit for new people.' },
+            label: { type: 'string', required: true, description: 'Display label, e.g. 妈妈, 合伙人 (1-20 chars).' },
+            birthDate: { type: 'string', description: 'Gregorian birth date "YYYY-MM-DD". If given, zodiac is derived via LiChun rule and overrides zodiac field.' },
+            zodiac: { type: 'string', enum: [...ZODIAC_LIST], description: 'Zodiac short name (鼠..猪), required when birthDate is omitted.' },
+          },
+        },
+      },
+      removeRelativeId: { type: 'string', description: 'For save: delete one relative by id.' },
+      date: { type: 'string', description: 'For day: Gregorian date "YYYY-MM-DD" (default today).' },
+      startDate: { type: 'string', description: 'For range: start date "YYYY-MM-DD" (required for range).' },
+      endDate: { type: 'string', description: 'For range: end date "YYYY-MM-DD" inclusive, within 31 days of startDate (required for range).' },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          action: { type: 'string', required: true, enum: ['get', 'save', 'day', 'range'] },
+          ok: { type: 'boolean', required: true },
+          message: { type: 'string', required: true },
+          profile: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              self: PROFILE_SELF_SCHEMA,
+              relatives: { type: 'array', required: true, items: PROFILE_RELATIVE_SCHEMA },
+            },
+          },
+          selfChart: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              zodiac: { type: 'string', required: true },
+              yearGanZhi: { type: 'string', required: true },
+              dayGanZhi: { type: 'string', required: true },
+              dayMaster: { type: 'string', required: true },
+              dayBranch: { type: 'string', required: true },
+              timeKnown: { type: 'boolean', required: true },
+            },
+          },
+          day: INSIGHT_ITEM_SCHEMA,
+          days: { type: 'array', items: INSIGHT_ITEM_SCHEMA },
+          notes: { type: 'array', items: { type: 'string' } },
+          disclaimer: { type: 'string' },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: renderMyAlmanac(value) }],
+    },
+    execute(args) {
+      if (args.action === 'get') {
+        const profile = loadProfile()
+        const selfChart = profile.self !== undefined ? toSelfChartBrief(profile.self) : undefined
+        return Promise.resolve({
+          action: 'get' as const,
+          ok: true,
+          message: profile.self === undefined && profile.relatives.length === 0 ? '尚未保存我的黄历档案' : '已读取我的黄历档案',
+          profile,
+          ...(selfChart !== undefined ? { selfChart } : {}),
+          disclaimer: DISCLAIMER,
+        })
+      }
+      if (args.action === 'save') {
+        const current = loadProfile()
+        let self = current.self
+        if (args.clearSelf === true) self = undefined
+        else if (args.self !== undefined) {
+          self = {
+            ...(args.self.birthDate !== undefined ? { birthDate: args.self.birthDate } : current.self !== undefined ? { birthDate: current.self.birthDate } : {}),
+            ...(args.self.birthHour !== undefined ? { birthHour: args.self.birthHour } : self?.birthHour !== undefined ? { birthHour: self.birthHour } : {}),
+            ...(args.self.xiYongWuXing !== undefined ? { xiYongWuXing: args.self.xiYongWuXing as (typeof WU_XING_LIST)[number] } : self?.xiYongWuXing !== undefined ? { xiYongWuXing: self.xiYongWuXing } : {}),
+          } as typeof self
+        }
+        let relatives = args.relatives !== undefined
+          ? args.relatives.map(item => ({ ...item, ...(item.zodiac !== undefined ? { zodiac: item.zodiac as string } : {}) }))
+          : current.relatives.slice()
+        if (typeof args.removeRelativeId === 'string' && args.removeRelativeId.trim() !== '') {
+          const before = relatives.length
+          relatives = relatives.filter(item => item.id !== args.removeRelativeId)
+          if (relatives.length === before) {
+            return Promise.resolve({ action: 'save' as const, ok: false, message: `未找到 id 为 ${args.removeRelativeId} 的亲友` })
+          }
+        }
+        const candidate: Record<string, unknown> = { relatives }
+        if (self !== undefined) candidate.self = self
+        // 先用 normalizeProfile 预检一遍，把字段错误以 ok:false + 中文原因返回给模型（方便它自纠）
+        const check = normalizeProfile(candidate)
+        if (!check.ok) {
+          return Promise.resolve({ action: 'save' as const, ok: false, message: check.message })
+        }
+        const result = updateProfile(check.value)
+        if (!result.ok) return Promise.resolve({ action: 'save' as const, ok: false, message: result.message })
+        return Promise.resolve({
+          action: 'save' as const,
+          ok: true,
+          message: '已保存我的黄历档案（桌面卡片刷新后同步显示）',
+          profile: result.profile,
+          ...(result.profile.self !== undefined ? { selfChart: toSelfChartBrief(result.profile.self) } : {}),
+          disclaimer: DISCLAIMER,
+        })
+      }
+      if (args.action === 'day') {
+        const profile = loadProfile()
+        const targetDate = typeof args.date === 'string' && args.date !== '' ? args.date : undefined
+        // 日期非法时 resolveSolar 抛错由宿主包装为工具错误（与 almanac_today 一致）；
+        // 缺省“今天”取本地 Solar.toYmd()，不用 UTC 的 toISOString（避免早上 8 点前差一天）。
+        const targetYmd = resolveSolar(targetDate, 'date').toYmd() as string
+        const insight = personalDayInsight(profile, targetYmd)
+        const selfChart = profile.self !== undefined ? toSelfChartBrief(profile.self) : undefined
+        return Promise.resolve({
+          action: 'day' as const,
+          ok: true,
+          message: `${insight.date} 我的黄历`,
+          profile,
+          ...(selfChart !== undefined ? { selfChart } : {}),
+          day: insight,
+          notes: insight.notes,
+          disclaimer: DISCLAIMER,
+        })
+      }
+      // action === 'range'
+      if (typeof args.startDate !== 'string' || args.startDate === '' || typeof args.endDate !== 'string' || args.endDate === '') {
+        return Promise.resolve({ action: 'range' as const, ok: false, message: 'range 需同时提供 startDate 与 endDate（YYYY-MM-DD）' })
+      }
+      const span = daysBetween(args.startDate, args.endDate) + 1
+      if (span < 1) {
+        return Promise.resolve({ action: 'range' as const, ok: false, message: 'endDate 不能早于 startDate' })
+      }
+      if (span > 31) {
+        return Promise.resolve({ action: 'range' as const, ok: false, message: `范围最多 31 天（当前 ${span} 天）` })
+      }
+      const profile = loadProfile()
+      const startSolar = resolveSolar(args.startDate, 'startDate')
+      const days = []
+      for (let i = 0; i < span; i += 1) {
+        const s = startSolar.next(i)
+        const ymd = `${s.getYear()}-${String(s.getMonth()).padStart(2, '0')}-${String(s.getDay()).padStart(2, '0')}`
+        days.push(personalDayInsight(profile, ymd))
+      }
+      return Promise.resolve({
+        action: 'range' as const,
+        ok: true,
+        message: `${args.startDate} 至 ${args.endDate} 共 ${span} 天我的黄历`,
+        profile,
+        days,
+        disclaimer: DISCLAIMER,
+      })
+    },
+    presentCall: () => ({ card: 'generic', title: CARD_TITLES.myAlmanac, kind: 'other' }),
+  })
+}
+
 // —— apply：注册入口 ——
 
 /**
@@ -1628,6 +1922,7 @@ export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
     buildXiaoLiuRenTool(names.liuRen),
     buildGuaTool(names.gua),
     buildCalendarTool(names.calendarEvent),
+    buildMyAlmanacTool(names.myAlmanac),
   ]
 
   // 每个工具独立注册：同名让位（warn 后跳过），注册失败降级（error 后继续），
@@ -1666,6 +1961,7 @@ export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
             | undefined
           if (connection?.rpc?.handle !== undefined) {
             connection.rpc.handle('/almanac-calendar', createCalendarRpcHandler())
+            connection.rpc.handle('/almanac-profile', createProfileRpcHandler())
           }
         } catch (error) {
           ctx.logger.warn(

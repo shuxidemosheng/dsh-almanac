@@ -52,7 +52,8 @@ import { collectDueReminders, computeSinceMs, formatRemindBefore, trimNotified }
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from './ritual-core.js'
 import { ART_IMAGES } from './art-assets.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide, type GuideSection } from './reading-guide.js'
-import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, DIVINATION_DIRECTIONS, type DivinationDirection } from './ask-prompt.js'
+import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, myAlmanacPrompt, DIVINATION_DIRECTIONS, type DivinationDirection } from './ask-prompt.js'
+import { computePersonChart, monthPersonalMark, personalDayInsight, WU_XING_LIST, type MyProfile, type WuXing } from './my-almanac-core.js'
 import { CASE_KIND_LABELS, CASE_STATUSES, CASE_STATUS_LABELS, addCase, casesToJsonl, filterCases, makeCaseId, parseCases, removeCase, serializeCases, setCaseNote, setCaseStatus, type CaseKind, type CaseStatus, type DivinationCase } from './case-core.js'
 import { compareZiweiRules, compareZiweiSolarTime, type CompareRow, type ZiweiLeapCompare, type ZiweiSolarCompare } from './ziwei-compare.js'
 import { zhouyiReading, type ZhouyiReading } from './zhouyi.js'
@@ -124,8 +125,8 @@ interface UiState {
   revealCollapsedDate?: string
   /** 开发者视角（0.5.0）：卡片是否展示宜忌的开发语义翻译，默认关，记在本机。 */
   developerView: boolean
-  /** 视图（0.5.0 日/月；0.16.0 加年度回顾；0.18.0 加日程；0.20.0 加月度小结/年度信）：日卡 / 月历 / 年度回顾 / 日程 / 月度小结 / 年度信。 */
-  view: 'day' | 'month' | 'year' | 'events' | 'summary' | 'letter'
+  /** 视图（0.5.0 日/月；0.16.0 加年度回顾；0.18.0 加日程；0.20.0 加月度小结/年度信；0.32.0 加「与我」）：日卡 / 月历 / 年度回顾 / 日程 / 月度小结 / 年度信 / 我的黄历。 */
+  view: 'day' | 'month' | 'year' | 'events' | 'summary' | 'letter' | 'me'
 }
 
 const DEF_GEOM: Geom = { x: null, y: null, w: null, h: null }
@@ -145,7 +146,8 @@ function loadState(): UiState {
             : parsed.view === 'events' ? 'events'
               : parsed.view === 'summary' ? 'summary'
                 : parsed.view === 'letter' ? 'letter'
-                  : 'day',
+                  : parsed.view === 'me' ? 'me'
+                    : 'day',
         revealCollapsedDate: typeof parsed.revealCollapsedDate === 'string' && parsed.revealCollapsedDate !== ''
           ? parsed.revealCollapsedDate
           : undefined,
@@ -432,6 +434,77 @@ const calendarStore = (() => {
     add,
     update: updateEvent,
     remove,
+  }
+})()
+
+/**
+ * 「我的黄历」档案 store（0.32.0）：档案存服务端 `$DSH_HOME/almanac-profile.json`
+ * （通过宿主通用 RPC 通道 `/almanac-profile` 读写），与对话里的 my_almanac 工具共用一份；
+ * 干支/十神关系计算在客户端本地同步完成（personalDayInsight），切日期零延迟。
+ */
+interface MyProfileSnapshot {
+  available: boolean
+  loaded: boolean
+  saving: boolean
+  profile: MyProfile
+  error: string | null
+}
+
+const myProfileStore = (() => {
+  let state: MyProfileSnapshot = { available: false, loaded: false, saving: false, profile: { relatives: [] }, error: null }
+  const listeners = new Set<() => void>()
+  function emit(): void { listeners.forEach(listener => listener()) }
+  function update(next: Partial<MyProfileSnapshot>): void { state = { ...state, ...next }; emit() }
+
+  async function refresh(): Promise<void> {
+    const rpc = calendarRpc()
+    if (rpc === null) {
+      update({ available: false, loaded: true })
+      return
+    }
+    try {
+      const res = await rpc.call('/almanac-profile', 'get', {})
+      if (res.ok === true) {
+        const value = res.value as { profile?: MyProfile } | undefined
+        const profile = value?.profile ?? { relatives: [] }
+        if (!state.loaded || state.profile !== profile) {
+          update({ available: true, loaded: true, profile, error: null })
+        } else {
+          update({ available: true, loaded: true, error: null })
+        }
+      } else {
+        update({ available: true, loaded: true, error: res.error?.message ?? '读取我的档案失败' })
+      }
+    } catch (error) {
+      update({ available: true, loaded: true, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  /** 保存完整档案；成功返回 null，失败返回中文错误原因。 */
+  async function save(input: MyProfile): Promise<string | null> {
+    const rpc = calendarRpc()
+    if (rpc === null) return '当前宿主版本不支持档案同步（缺少 RPC 服务）'
+    update({ saving: true })
+    try {
+      const res = await rpc.call('/almanac-profile', 'save', input)
+      update({ saving: false })
+      if (res.ok === true) {
+        const value = res.value as { profile?: MyProfile } | undefined
+        if (value?.profile !== undefined) update({ profile: value.profile, available: true, loaded: true, error: null })
+        return null
+      }
+      return res.error?.message ?? '保存档案失败'
+    } catch (error) {
+      update({ saving: false })
+      return error instanceof Error ? error.message : String(error)
+    }
+  }
+
+  return {
+    getSnapshot(): MyProfileSnapshot { return state },
+    subscribe(listener: () => void): () => void { listeners.add(listener); return () => { listeners.delete(listener) } },
+    refresh,
+    save,
   }
 })()
 
@@ -1754,13 +1827,23 @@ function CopyTextButton({ text, label }: { text: string; label: string }): React
   )
 }
 
-function AlmanacCardBody({ almanac, palette, showDev, events }: {
+function AlmanacCardBody({ almanac, palette, showDev, events, myProfile }: {
   almanac: AlmanacDay
   palette: Palette
   showDev: boolean
   /** 当日日程（0.18.0）：由 AlmanacPanel 按 almanac.date 过滤后传入 */
   events?: readonly CalendarEvent[]
+  /** 我的档案（0.32.0）：有本人或亲友档案时显示「与我」摘要 */
+  myProfile?: MyProfile
 }): ReactNode {
+  // 「与我」摘要（0.32.0）：本地纯函数同步算，切日期不等待 RPC
+  const myInsight = useMemo(() => {
+    if (myProfile === undefined) return null
+    if (myProfile.self === undefined && myProfile.relatives.length === 0) return null
+    try {
+      return personalDayInsight(myProfile, almanac.date)
+    } catch { return null }
+  }, [myProfile, almanac.date])
   const countdown = jieQiCountdown(almanac)
   const coverageHint = holidayCoverageHint(almanac.date)
   // 节气/节日问候卡（0.20.0）：普通日子为 null，不硬造仪式感
@@ -1844,6 +1927,32 @@ function AlmanacCardBody({ almanac, palette, showDev, events }: {
             ? `法定 ${almanac.holiday.label}假期${almanac.holiday.dayIndex !== undefined && almanac.holiday.totalDays !== undefined ? ` 第${almanac.holiday.dayIndex}/${almanac.holiday.totalDays}天` : ''}`
             : `法定 ${almanac.holiday.label}调休上班`}
           {almanac.holiday.source === 'estimated' ? '（预计）' : ''}
+        </div>
+      )}
+      {/* 与我（0.32.0）：本人十神/生肖冲合 + 亲友逢冲摘要；无档案时不占空间 */}
+      {myInsight !== null && (
+        <div style={{
+          marginTop: 3, padding: '4px 8px', borderRadius: 8,
+          border: `1px solid color-mix(in srgb, ${palette.gold} 35%, transparent)`,
+          background: `color-mix(in srgb, ${palette.gold} 6%, transparent)`,
+          fontSize: 11, lineHeight: 1.55,
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span style={{
+              ...rowLabelStyle, display: 'inline-block', padding: '0 5px', borderRadius: 4, fontSize: 10,
+              background: `color-mix(in srgb, ${palette.gold} 20%, transparent)`, color: palette.gold,
+            }}>与我</span>
+            <span style={{ flex: 1 }} />
+            <button
+              type="button"
+              title="打开我的黄历：编辑本人档案、亲友生肖，查看完整关系与发给模型解读"
+              onClick={() => uiStore.set({ view: 'me' }, { persist: false })}
+              style={{ border: 'none', background: 'transparent', color: palette.gold, fontSize: 10, cursor: 'pointer', padding: 0 }}
+            >档案与亲友 ›</button>
+          </div>
+          {myInsight.summaryLines.slice(0, 3).map((line, index) => (
+            <div key={index} style={{ color: palette.ink }}>{line}</div>
+          ))}
         </div>
       )}
       {/* 当日日程（0.18.0）：今天显示「今日日程」，回看其他日期显示「当日日程」 */}
@@ -2001,6 +2110,7 @@ function AlmanacPanel(): ReactElement {
   const checkinDates = useMemo(() => new Set(checkinState.history ?? []), [checkinState.history])
   // 日历事件（0.18.0）：月历事件点、当日日程、日程页与提醒横幅。
   const calendarState = useSyncExternalStore(calendarStore.subscribe, calendarStore.getSnapshot)
+  const myProfileState = useSyncExternalStore(myProfileStore.subscribe, myProfileStore.getSnapshot)
   const reminderBanner = useSyncExternalStore(reminderBannerStore.subscribe, reminderBannerStore.getSnapshot)
   const panelRef = useRef<HTMLDivElement | null>(null)
   // 窗口尺寸变化时锚定位置会变，强制重算一次
@@ -2013,6 +2123,7 @@ function AlmanacPanel(): ReactElement {
   // 面板挂载时刷新一次日程：插件激活瞬间 connection 服务可能还没就绪。
   useEffect(() => {
     void calendarStore.refresh().then(() => { pollCalendarReminders() })
+    void myProfileStore.refresh()
   }, [])
 
   const minimized = state.minimized
@@ -2204,7 +2315,9 @@ function AlmanacPanel(): ReactElement {
         onPointerUp={onHeaderPointerUp}
       >
         <span style={titleStyle}>
-          {view === 'events'
+          {view === 'me'
+            ? '🧧 黄历 · 我的黄历'
+            : view === 'events'
             ? '🧧 黄历 · 日程'
             : view === 'summary'
               ? `🧧 黄历 · ${monthCursor.year}年${monthCursor.month}月 小结`
@@ -2230,6 +2343,16 @@ function AlmanacPanel(): ReactElement {
             }}
           >今</button>
         )}
+        {/* 我的黄历入口（0.32.0）：查看本人/亲友与今日关系、编辑档案 */}
+        <button
+          style={view === 'me' ? { ...iconBtnStyle, color: palette.gold, fontWeight: 700 } : iconBtnStyle}
+          title="我的黄历：设置本人出生信息与亲友生肖，查看每日与你的关系"
+          aria-label="打开我的黄历"
+          onClick={(event) => {
+            event.stopPropagation()
+            uiStore.set({ view: view === 'me' ? 'day' : 'me', minimized: false }, { persist: false })
+          }}
+        >我</button>
         <button
           style={iconBtnStyle}
           title={view === 'month' ? '回到今日' : (view === 'year' || view === 'events' || view === 'summary' || view === 'letter') ? '返回月历' : '查看月历'}
@@ -2281,7 +2404,15 @@ function AlmanacPanel(): ReactElement {
         <div style={view === 'day'
           ? { ...bodyStyle, flex: '1 1 auto', minHeight: 40, overflowY: 'auto', position: 'relative', zIndex: 1 }
           : { flex: '1 1 auto', minHeight: 40, overflowY: 'auto', position: 'relative', zIndex: 1 }}>
-          {view === 'events'
+          {view === 'me'
+            ? (
+              <MyAlmanacView
+                palette={palette}
+                snapshot={myProfileState}
+                onBack={() => uiStore.set({ view: 'day' }, { persist: false })}
+              />
+            )
+            : view === 'events'
             ? (
               <EventsView
                 palette={palette}
@@ -2339,6 +2470,7 @@ function AlmanacPanel(): ReactElement {
                         today={todayYmd()}
                         checkinDates={checkinDates}
                         events={calendarState.events}
+                        myProfile={myProfileState.profile}
                       />
                     )
                     : (
@@ -2347,6 +2479,7 @@ function AlmanacPanel(): ReactElement {
                         palette={palette}
                         showDev={state.developerView}
                         events={eventsOnDate(calendarState.events, snap.data.date)}
+                        myProfile={myProfileState.profile}
                       />
                     )}
         </div>
@@ -2549,7 +2682,7 @@ const monthNavBtnStyle: CSSProperties = {
  *
  * 0.6.0 起可点选：点任意格 → 切回日视图并展示该日完整黄历（由 almanacStore.select 驱动）。
  */
-function MonthView({ cursor, onShift, onPick, onOpenYear, onOpenEvents, onOpenSummary, palette, today, checkinDates, events }: {
+function MonthView({ cursor, onShift, onPick, onOpenYear, onOpenEvents, onOpenSummary, palette, today, checkinDates, events, myProfile }: {
   cursor: { year: number; month: number }
   onShift: (delta: number) => void
   /** 点选某日（YYYY-MM-DD） */
@@ -2566,12 +2699,24 @@ function MonthView({ cursor, onShift, onPick, onOpenYear, onOpenEvents, onOpenSu
   checkinDates: ReadonlySet<string>
   /** 全部日程（0.18.0）：格内左下角标圆点，title 列出当天日程 */
   events: readonly CalendarEvent[]
+  /** 我的档案（0.32.0）：填了本人生日时在月历左上角标「冲/合」 */
+  myProfile?: MyProfile
 }): ReactElement {
   // 每次月份/今天变化才重算 42 格；否则拖动卡片时不必反复算农历。
   const grid = useMemo(
     () => buildMonthGrid(cursor.year, cursor.month, today),
     [cursor.year, cursor.month, today],
   )
+  // 每月 42 格与本人生肖（年支）的冲/合标记：本人四柱有缓存，逐格只算当日地支关系
+  const personalMarks = useMemo(() => {
+    const map = new Map<string, '冲我' | '合我'>()
+    if (myProfile?.self === undefined) return map
+    for (const cell of grid.cells) {
+      const mark = monthPersonalMark(myProfile, cell.date)
+      if (mark !== null) map.set(cell.date, mark)
+    }
+    return map
+  }, [grid, myProfile])
   // 42 格 × 事件数的发生日映射；只在月份/事件变化时重算。
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalendarEvent[]>()
@@ -2608,10 +2753,11 @@ function MonthView({ cursor, onShift, onPick, onOpenYear, onOpenEvents, onOpenSu
         ))}
         {grid.cells.map(cell => {
           const dayEvents = eventsByDate.get(cell.date) ?? []
+          const personalMark = personalMarks.get(cell.date)
           return (
           <div
             key={cell.date}
-            title={`${cell.date} ${cell.lunarLabel}${cell.holiday !== undefined ? ` · ${cell.holiday.status}（${cell.holiday.label}）` : ''}${dayEvents.length > 0 ? ` · 日程：${dayEvents.map(event => event.title).join('、')}` : ''}（点击查看该日黄历）`}
+            title={`${cell.date} ${cell.lunarLabel}${cell.holiday !== undefined ? ` · ${cell.holiday.status}（${cell.holiday.label}）` : ''}${dayEvents.length > 0 ? ` · 日程：${dayEvents.map(event => event.title).join('、')}` : ''}${personalMark !== undefined ? ` · ${personalMark === '冲我' ? '今日地支与你的生肖（年支）六冲' : '今日地支与你的生肖（年支）六合/三合'}` : ''}（点击查看该日黄历）`}
             onClick={() => onPick(cell.date)}
             style={{
               position: 'relative',
@@ -2637,6 +2783,17 @@ function MonthView({ cursor, onShift, onPick, onOpenYear, onOpenEvents, onOpenSu
               overflow: 'hidden',
               color: cell.isJieQi ? palette.gold : secondary,
             }}>{cell.lunarLabel}</div>
+            {/* 与我生肖冲/合（0.32.0）：左上角小字标记，避开右上休/班、左下日程点、右下打卡勾 */}
+            {personalMark !== undefined && (
+              <span style={{
+                position: 'absolute',
+                top: 0,
+                left: 3,
+                fontSize: 8,
+                lineHeight: '10px',
+                color: personalMark === '冲我' ? palette.ji : palette.gold,
+              }}>{personalMark === '冲我' ? '冲' : '合'}</span>
+            )}
             {cell.holiday !== undefined && (
               <span style={{
                 position: 'absolute',
@@ -2683,6 +2840,7 @@ function MonthView({ cursor, onShift, onPick, onOpenYear, onOpenEvents, onOpenSu
       <div style={{ marginTop: 6, display: 'flex', alignItems: 'flex-start', gap: 8 }}>
         <div style={{ flex: 1, color: secondary, fontSize: 10 }}>
           休 = 法定放假 · 班 = 调休上班 · 朱框 = 今天 · ✓ = 已打卡 · • = 有日程
+          {myProfile?.self !== undefined && <span> · 左上冲/合 = 与你生肖冲/合</span>}
           {monthCheckIns > 0 && <span style={{ color: palette.seal }}>（本月已打卡 {monthCheckIns} 天）</span>}
         </div>
         <div style={{ display: 'flex', gap: 4, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
@@ -2761,6 +2919,310 @@ function notificationPermissionText(): string {
 }
 
 /** 日程视图：新建/删除事件 + 列表 + 提醒说明；数据经 RPC 存服务端 JSON 文件。 */
+/**
+ * 「我的黄历」整页视图（0.32.0）：
+ * 1. 顶部看某一天与本人/亲友的关系（可换日期、可一键发给模型解读）
+ * 2. 本人档案表单（出生日期、时辰小时可空、自填喜用五行可空）
+ * 3. 亲友生肖/生日列表（增删），供日卡「与我」摘要与后续择日避冲共用
+ *
+ * 所有下拉都用纸本 PaperSelect；档案存服务端 almanac-profile.json，与 my_almanac 工具共用。
+ */
+function MyAlmanacView({ palette, snapshot, onBack }: {
+  palette: Palette
+  snapshot: MyProfileSnapshot
+  onBack: () => void
+}): ReactElement {
+  const { profile, saving, error } = snapshot
+  const [viewDate, setViewDate] = useState(() => todayYmd())
+  // 本人表单（保存时才写库；profile.self 更新时回填）
+  const [selfDate, setSelfDate] = useState(profile.self?.birthDate ?? '')
+  const [selfHour, setSelfHour] = useState(profile.self?.birthHour !== undefined ? String(profile.self.birthHour) : '')
+  const [selfXiYong, setSelfXiYong] = useState<string>(profile.self?.xiYongWuXing ?? '')
+  useEffect(() => {
+    setSelfDate(profile.self?.birthDate ?? '')
+    setSelfHour(profile.self?.birthHour !== undefined ? String(profile.self.birthHour) : '')
+    setSelfXiYong(profile.self?.xiYongWuXing ?? '')
+  }, [profile.self?.birthDate, profile.self?.birthHour, profile.self?.xiYongWuXing])
+  // 亲友新增表单
+  const [relLabel, setRelLabel] = useState('')
+  const [relBirthDate, setRelBirthDate] = useState('')
+  const [relZodiac, setRelZodiac] = useState('鼠')
+  const [feedback, setFeedback] = useState<string | null>(null)
+
+  // 预览日期对应的「与我」计算结果（本地同步算，日期非法时给提示而不抛错）
+  const insight = useMemo(() => {
+    try {
+      return personalDayInsight(profile, viewDate)
+    } catch { return null }
+  }, [profile, viewDate])
+  const selfChart = useMemo(() => {
+    if (profile.self === undefined) return null
+    try { return computePersonChart(profile.self) } catch { return null }
+  }, [profile.self])
+
+  const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
+  const fieldStyle: CSSProperties = {
+    ...eventFieldStyle,
+    background: `color-mix(in srgb, ${palette.gold} 4%, transparent)`,
+  }
+  const primaryBtn: CSSProperties = {
+    padding: '4px 10px', fontSize: 11, borderRadius: 6, cursor: 'pointer',
+    border: `1px solid ${palette.seal}`, color: palette.seal, background: `color-mix(in srgb, ${palette.seal} 8%, transparent)`,
+  }
+  const plainBtn: CSSProperties = {
+    padding: '3px 8px', fontSize: 10, borderRadius: 6, cursor: 'pointer',
+    border: `1px solid ${palette.revealBorder}`, color: secondary, background: 'transparent',
+  }
+
+  const persist = async (next: MyProfile, okText: string): Promise<void> => {
+    const message = await myProfileStore.save(next)
+    setFeedback(message ?? okText)
+  }
+
+  const saveSelf = (): void => {
+    const trimmed = selfDate.trim()
+    if (trimmed === '') {
+      // 留空保存 = 清除本人档案（保留亲友）
+      void persist({ relatives: profile.relatives }, '已清除本人出生信息（亲友保留）')
+      return
+    }
+    void persist({
+      self: {
+        birthDate: trimmed,
+        ...(selfHour !== '' ? { birthHour: Number(selfHour) } : {}),
+        ...(selfXiYong !== '' ? { xiYongWuXing: selfXiYong as WuXing } : {}),
+      },
+      relatives: profile.relatives,
+    }, '已保存本人档案 ✓')
+  }
+
+  const addRelative = (): void => {
+    if (profile.relatives.length >= 12) {
+      setFeedback('亲友最多 12 人')
+      return
+    }
+    const label = relLabel.trim()
+    const bd = relBirthDate.trim()
+    if (label === '') { setFeedback('请填写亲友称呼（如「妈妈」「合伙人」）'); return }
+    if (bd === '' && branchOfZodiacOption(relZodiac) === undefined) { setFeedback('请选择生肖或填写出生日期'); return }
+    let derivedZodiac = relZodiac
+    if (bd !== '') {
+      try { derivedZodiac = computePersonChart({ birthDate: bd }).zodiac }
+      catch { setFeedback('亲友生日不是有效的公历日期'); return }
+    }
+    const item = {
+      id: `r-${Date.now().toString(36)}`,
+      label,
+      ...(bd !== '' ? { birthDate: bd } : {}),
+      zodiac: derivedZodiac,
+    }
+    void persist({ ...(profile.self !== undefined ? { self: profile.self } : {}), relatives: [...profile.relatives, item] }, `已添加「${label}」✓`)
+      .then(() => { setRelLabel(''); setRelBirthDate('') })
+  }
+
+  return (
+    <div style={{ padding: '8px 12px 12px', fontSize: 11, lineHeight: 1.55, color: palette.ink }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+        <button type="button" style={plainBtn} onClick={onBack}>‹ 返回日卡</button>
+        <span style={{ fontWeight: 600, fontSize: 12 }}>我的黄历</span>
+        <span style={{ flex: 1 }} />
+        <input
+          aria-label="查看日期"
+          value={viewDate}
+          maxLength={10}
+          onChange={e => setViewDate(e.target.value)}
+          style={{ ...fieldStyle, width: 104, padding: '2px 6px', fontSize: 11 }}
+        />
+        <button type="button" style={plainBtn} onClick={() => setViewDate(todayYmd())}>今天</button>
+      </div>
+
+      {!snapshot.available && snapshot.loaded && (
+        <div style={{ marginBottom: 6, color: palette.ji, fontSize: 10 }}>
+          当前宿主不支持档案读写 RPC：页面可预览关系，但档案不会保存，也不会与模型工具同步。
+        </div>
+      )}
+      {error !== null && <div style={{ marginBottom: 6, color: palette.ji, fontSize: 10 }}>读取提示：{error}</div>}
+
+      {/* 1. 某日与我：关系明细 */}
+      <div style={{ padding: '6px 8px', borderRadius: 8, border: `1px solid ${palette.revealBorder}`, background: `color-mix(in srgb, ${palette.gold} 5%, transparent)` }}>
+        {insight === null ? (
+          <div style={{ color: palette.ji }}>日期格式应为有效的 YYYY-MM-DD</div>
+        ) : (
+          <>
+            <div style={{ color: secondary, marginBottom: 3 }}>
+              日干支 {insight.dayGanZhi}（天干{insight.dayWuXing.gan} · 地支{insight.dayWuXing.zhi}）
+            </div>
+            {insight.self !== undefined ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <div>
+                  <span style={{ color: palette.gold, fontWeight: 600 }}>十神 · {insight.self.tenGod}</span>
+                  <span style={{ color: secondary }}>（日主 {insight.self.dayMaster} · {insight.self.tenGodNote}）</span>
+                </div>
+                <div>{insight.self.yearRelation.text}</div>
+                <div>{insight.self.dayBranchRelation.text}</div>
+                {insight.self.xiYongNote !== undefined && <div style={{ color: secondary }}>{insight.self.xiYongNote}</div>}
+              </div>
+            ) : (
+              <div style={{ color: secondary }}>尚未填写本人出生日期（下方填写后可看十神与本人生肖/日支关系）</div>
+            )}
+            {insight.relatives.length > 0 && (
+              <div style={{ marginTop: 4, borderTop: `1px dashed ${palette.revealBorder}`, paddingTop: 4 }}>
+                <div style={{ color: secondary, fontSize: 10, marginBottom: 2 }}>亲友关系</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {insight.relatives.map(rel => (
+                    <span
+                      key={rel.id}
+                      title={rel.note}
+                      style={{
+                        padding: '1px 6px', borderRadius: 4, fontSize: 10,
+                        border: `1px solid ${rel.isChong ? palette.ji : rel.relation !== undefined ? palette.gold : palette.revealBorder}`,
+                        color: rel.isChong ? palette.ji : rel.relation !== undefined ? palette.gold : secondary,
+                      }}
+                    >{rel.label}·{rel.relation ?? '平'}</span>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div style={{ marginTop: 6, display: 'flex', gap: 6, alignItems: 'center' }}>
+              <AskModelButton prompt={myAlmanacPrompt(insight)} />
+              <span style={{ fontSize: 10, color: secondary }}>传统关系罗列，不断吉凶</span>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* 2. 本人档案 */}
+      <div style={{ marginTop: 10, fontWeight: 600, fontSize: 11, color: palette.gold }}>本人档案</div>
+      {selfChart !== null && profile.self !== undefined && (
+        <div style={{ color: secondary, fontSize: 10, marginTop: 1 }}>
+          当前：{profile.self.birthDate}{profile.self.birthHour !== undefined ? ` ${String(profile.self.birthHour).padStart(2, '0')}:00` : '（时辰未知）'}
+          {' · '}年柱 {selfChart.yearGanZhi}（生肖 {selfChart.zodiac}） · 日柱 {selfChart.dayGanZhi}（日主 {selfChart.dayMaster}）
+        </div>
+      )}
+      <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 5 }}>
+        <input
+          aria-label="本人生日"
+          placeholder="公历生日 YYYY-MM-DD（如 1990-06-15）"
+          value={selfDate}
+          maxLength={10}
+          onChange={e => setSelfDate(e.target.value)}
+          style={fieldStyle}
+        />
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+          <PaperSelect
+            value={selfHour}
+            options={[
+              { value: '', label: '时辰未知' },
+              ...Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, '0')} 时` })),
+            ]}
+            onChange={value => setSelfHour(value)}
+            ariaLabel="本人出生小时"
+            style={{ padding: '3px 7px', fontSize: 11, borderRadius: 6, background: 'transparent' }}
+          />
+          <PaperSelect
+            value={selfXiYong}
+            options={[
+              { value: '', label: '喜用五行：不填（不断喜用）' },
+              ...WU_XING_LIST.map(wx => ({ value: wx, label: `喜用五行：${wx}（自填）` })),
+            ]}
+            onChange={value => setSelfXiYong(value)}
+            ariaLabel="自填喜用五行"
+            style={{ padding: '3px 7px', fontSize: 11, borderRadius: 6, background: 'transparent' }}
+          />
+        </div>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <button type="button" disabled={saving} style={{ ...primaryBtn, opacity: saving ? 0.6 : 1 }} onClick={saveSelf}>
+            {saving ? '保存中…' : '保存本人档案'}
+          </button>
+          {profile.self !== undefined && (
+            <button
+              type="button"
+              disabled={saving}
+              style={plainBtn}
+              onClick={() => { setSelfDate(''); setSelfHour(''); setSelfXiYong(''); void persist({ relatives: profile.relatives }, '已清除本人档案') }}
+            >清除</button>
+          )}
+          <span style={{ fontSize: 10, color: secondary }}>生日留空保存 = 清除</span>
+        </div>
+      </div>
+
+      {/* 3. 亲友生肖/生日 */}
+      <div style={{ marginTop: 10, fontWeight: 600, fontSize: 11, color: palette.gold }}>重要的人（亲友避冲，{profile.relatives.length}/12）</div>
+      {profile.relatives.length > 0 && (
+        <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 3 }}>
+          {profile.relatives.map(rel => (
+            <div key={rel.id} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11 }}>
+              <span style={{ fontWeight: 600 }}>{rel.label}</span>
+              <span style={{ color: secondary, fontSize: 10 }}>
+                肖{rel.zodiac}{rel.birthDate !== undefined ? ` · ${rel.birthDate}` : ''}
+              </span>
+              <span style={{ flex: 1 }} />
+              <button
+                type="button"
+                disabled={saving}
+                style={{ ...plainBtn, padding: '1px 6px', color: palette.ji }}
+                onClick={() => { void persist({ ...(profile.self !== undefined ? { self: profile.self } : {}), relatives: profile.relatives.filter(r => r.id !== rel.id) }, `已删除「${rel.label}」`) }}
+              >删除</button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div style={{ marginTop: 5, display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div style={{ display: 'flex', gap: 4 }}>
+          <input
+            aria-label="亲友称呼"
+            placeholder="称呼（如 妈妈 / 合伙人）"
+            value={relLabel}
+            maxLength={20}
+            onChange={e => setRelLabel(e.target.value)}
+            style={{ ...fieldStyle, flex: 1, minWidth: 0 }}
+          />
+          <input
+            aria-label="亲友生日"
+            placeholder="生日 YYYY-MM-DD（可空）"
+            value={relBirthDate}
+            maxLength={10}
+            onChange={e => setRelBirthDate(e.target.value)}
+            style={{ ...fieldStyle, flex: 1, minWidth: 0 }}
+          />
+        </div>
+        <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+          <div style={{ flex: 1 }}>
+            <PaperSelect
+              value={relZodiac}
+              disabled={relBirthDate.trim() !== ''}
+              options={['鼠', '牛', '虎', '兔', '龙', '蛇', '马', '羊', '猴', '鸡', '狗', '猪'].map(z => ({ value: z, label: `生肖：${z}` }))}
+              onChange={value => setRelZodiac(value)}
+              ariaLabel="亲友生肖"
+              style={{ padding: '3px 7px', fontSize: 11, borderRadius: 6, background: 'transparent' }}
+            />
+          </div>
+          <button type="button" disabled={saving} style={primaryBtn} onClick={addRelative}>添加亲友</button>
+        </div>
+        {relBirthDate.trim() !== '' && (
+          <div style={{ fontSize: 10, color: secondary }}>已填生日：生肖将按八字立春换年自动推算，上方生肖下拉暂不生效。</div>
+        )}
+      </div>
+
+      {(feedback !== null || error !== null) && (
+        <div style={{ marginTop: 6, fontSize: 10, color: feedback?.includes('✓') ? palette.seal : feedback !== null ? palette.ji : secondary }}>
+          {feedback}
+        </div>
+      )}
+
+      <div style={{ marginTop: 8, fontSize: 10, color: secondary, lineHeight: 1.6 }}>
+        口径说明：生肖按「立春换年柱」（八字口径），1/2 月出生者生肖可能与按春节算的不同；喜用神各流派判定不一，插件不自动断定，仅在你自填后核对今日干支五行是否含该五行。
+        档案保存在本机（$DSH_HOME/almanac-profile.json），与对话工具 my_almanac 共用，不联网；也可在对话里直接说“记下我妈妈属猪”“看看今天跟我合不合”。
+      </div>
+    </div>
+  )
+}
+
+/** 亲友生肖合法性小检查（与 core 的 ZODIAC_TO_BRANCH 一致）。 */
+function branchOfZodiacOption(zodiac: string): string | undefined {
+  return ({ 鼠: '子', 牛: '丑', 虎: '寅', 兔: '卯', 龙: '辰', 蛇: '巳', 马: '午', 羊: '未', 猴: '申', 鸡: '酉', 狗: '戌', 猪: '亥' } as Record<string, string>)[zodiac]
+}
+
 function EventsView({ palette, snapshot, onBack }: {
   palette: Palette
   snapshot: CalendarSnapshot

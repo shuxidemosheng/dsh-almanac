@@ -1,13 +1,13 @@
 ---
 name: chinese-almanac
 description: "Use when the user asks about 玄学/算命/占卜/民俗/命理/传统文化, 黄历/老黄历/万年历/宜忌/农历/干支/节气, 八字/生辰/四柱排盘/称骨/合婚, 紫微斗数/紫微盘, 六爻/梅花易数/起卦, 小六壬/马前课, 择吉日/黄道吉日 (choosing auspicious days for 搬家/结婚/开业/签约 etc.), 抽签/解签/观音灵签/每日运势, 民俗节日/传统节日/法定节假日, or 记日程/提醒我某天/农历生日纪念日 (local calendar events with reminders). Route the request to the dsh-almanac tools and collect missing birth info before calling bazi_chart."
-when_to_use: 玄学、算命、占卜、民俗、命理、黄历宜忌、老黄历、万年历、农历日期、八字排盘、紫微斗数、六爻、梅花易数、小六壬、称骨、合婚、择吉日、抽签解签、观音灵签、每日运势、民俗节日、日程与农历生日提醒类请求
+when_to_use: 玄学、算命、占卜、民俗、命理、黄历宜忌、老黄历、万年历、农历日期、八字排盘、紫微斗数、六爻、梅花易数、小六壬、称骨、合婚、择吉日、抽签解签、观音灵签、每日运势、民俗节日、日程与农历生日提醒、我的黄历（今天跟我合不合/今日十神/家人避冲）类请求
 user-invocable: true
 ---
 
 # 黄历与八字工具箱（dsh-almanac）
 
-本技能配套八个已注册的模型工具，全部离线计算。按下面的路由使用，不要心算农历或干支——
+本技能配套九个已注册的模型工具，全部离线计算。按下面的路由使用，不要心算农历或干支——
 任何历法换算都必须走工具，保证与用户看到的黄历一致。
 
 用户也可以直接敲斜杠命令 `/huangli` `/bazi` `/zeji` `/lingqian` `/liuren` `/gua` `/liuyao`（插件直接计算展示，不经过你）；
@@ -297,6 +297,17 @@ user-invocable: true
   `calendar_event` 工具 add/update 均支持 `lunarLeap`（`same` 会清掉 skip）。
 - 用户问“农历生日遇到闰月怎么办 / 闰月要不要提醒 / 怎么找某天的日程”：引导用表单闰月规则或
   列表筛选；农历闰月按本月或跳过是民俗口径选择，不替用户下结论。
+
+## 0.32.0：我的黄历（my_almanac 工具 + 卡片「与我」）
+
+用户问「今天跟我合不合 / 今天我是什么十神日 / 哪天不冲我妈 / 帮我记下家人属相」时走 `my_almanac`：
+
+- `action: get` 先读已保存档案（`$DSH_HOME/almanac-profile.json`，与桌面卡片「我」页共用）；`save` 更新档案（默认增量合并：省略的 `self`/`relatives` 保持原值；`clearSelf: true` 清除本人；`removeRelativeId` 删一位亲友；传 `relatives` 数组则整体替换列表）。
+- `action: day`（`date` 可省 = 今天）查单日与本人/亲友关系；`action: range`（`startDate`+`endDate` ≤ 31 天）查一段日期，适合回答「这周哪天不冲我 / 不冲妈妈」。
+- **生肖口径**：本工具与插件一律按八字**立春换年柱**推生肖，不按春节——用户报 1/2 月生日时，不要用春节自己换算生肖，给出生日期让工具推。
+- **十神与地支关系**：十神与 `bazi_chart` 同源；只讲传统象征（如正财对应稳定收入/实务），**不要把「十神日」或「六冲」翻译成「今天必发财/今天必倒霉」**。
+- **喜用神绝不自动断**：喜用各流派分歧大，只有用户明确说自己喜用某五行时才传 `xiYongWuXing`，否则不要替用户猜一个喜用五行写进档案。
+- 若 `my_almanac` 未注册（同名让位等），引导用户改配置 `toolNames.myAlmanac` 或在卡片标题栏点「我」设置。
 
 ## 边界与免责
 

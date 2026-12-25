@@ -40,6 +40,9 @@ import { collectDueReminders, computeSinceMs, formatRemindBefore, trimNotified }
 import { PENDING_LIMIT, ackPending, addPending, emptyReminderState, loadReminderState, prunePending, saveReminderState } from '../lib/reminder-store.js'
 import { runReminderTick, startReminderScheduler } from '../lib/reminders-server.js'
 import { buildNotifyCommand } from '../lib/notify.js'
+import { clashTargetsForDay, computePersonChart, monthPersonalMark, normalizeProfile, personalDayInsight, WU_XING_LIST } from '../lib/my-almanac-core.js'
+import { createProfileRpcHandler, loadProfile, updateProfile } from '../lib/my-almanac-store.js'
+import { myAlmanacPrompt } from '../lib/ask-prompt.js'
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from '../lib/ritual-core.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide } from '../lib/reading-guide.js'
 import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, DIVINATION_DIRECTIONS } from '../lib/ask-prompt.js'
@@ -1552,13 +1555,11 @@ test('calendar RPC 注册：apply 在 connection+webServer 就绪后注册 /alma
   const tools = new Map()
   const logger = { info() {}, warn() {}, error() {}, debug() {} }
   let injectedDeps = null
-  let channel = null
-  let handler = null
+  const channels = new Map()
   const connection = {
     rpc: {
       handle(ch, h) {
-        channel = ch
-        handler = h
+        channels.set(ch, h)
         return () => {}
       },
     },
@@ -1575,8 +1576,8 @@ test('calendar RPC 注册：apply 在 connection+webServer 就绪后注册 /alma
   mod.apply(ctx, undefined)
   // 必须同时等 connection 与 webServer：Connection 的通用 RPC 通道挂在 WebServer 路由上
   assert.deepEqual(injectedDeps, ['connection', 'webServer'])
-  assert.equal(channel, '/almanac-calendar')
-  assert.equal(typeof handler, 'function')
+  assert.equal(typeof channels.get('/almanac-calendar'), 'function')
+  assert.equal(typeof channels.get('/almanac-profile'), 'function')
 })
 
 test('calendar RPC：add/list/remove 持久化到 JSON 文件，非法输入与坏文件安全降级', async () => {
@@ -2468,4 +2469,203 @@ test('日程列表筛选（0.31.0）：关键词匹配标题/备注，日期筛�
   assert.deepEqual(filter('体检', '2024-03-13'), [])
   // 非法日期格式不参与日期过滤（仅按关键词）
   assert.deepEqual(filter('', '2026/12/20'), ['e1', 'e2', 'e3'])
+})
+
+// —— 0.32.0：我的黄历（个人档案 + 生肖/日支关系 + 十神 + 亲友避冲） ——
+
+test('我的黄历档案校验（0.32.0）：非法日期/时辰/五行/亲友拦截，生肖按立春年柱自动推算', () => {
+  // 立春口径验证：1990 春节 1/27、立春 2/4，1990-01-20 在八字年柱仍是己巳（蛇），不是马；
+  // 即使调用方手传 zodiac:'马'，有 birthDate 时也以立春年柱推出的「蛇」为准。
+  const p = normalizeProfile({
+    self: { birthDate: '1990-01-20', birthHour: 8, xiYongWuXing: '火' },
+    relatives: [
+      { label: '妈妈', zodiac: '兔' },
+      { label: '合伙人', birthDate: '1990-01-20', zodiac: '马' },
+    ],
+  }, (() => { let n = 0; return () => `id-${++n}` })())
+  assert.equal(p.ok, true)
+  assert.equal(p.value.self.birthDate, '1990-01-20')
+  assert.equal(p.value.relatives[0].zodiac, '兔')
+  assert.equal(p.value.relatives[1].zodiac, '蛇')
+  assert.notEqual(p.value.relatives[0].id, p.value.relatives[1].id)
+
+  assert.equal(normalizeProfile({ self: { birthDate: '2026-02-30' } }).ok, false)
+  assert.equal(normalizeProfile({ self: { birthDate: '1910-01-01' } }).ok, false)
+  assert.equal(normalizeProfile({ self: { birthDate: '1990-01-01', birthHour: 24 } }).ok, false)
+  assert.equal(normalizeProfile({ self: { birthDate: '1990-01-01', xiYongWuXing: '风' } }).ok, false)
+  assert.equal(normalizeProfile({ self: null, relatives: [{ label: '  ', zodiac: '鼠' }] }).ok, false)
+  assert.equal(normalizeProfile({ relatives: [{ label: '朋友' }] }).ok, false)
+  const tooMany = Array.from({ length: 13 }, (_, i) => ({ label: `友${i}`, zodiac: '鼠' }))
+  assert.equal(normalizeProfile({ relatives: tooMany }).ok, false)
+  // self: null 合法清除
+  const clear = normalizeProfile({ self: null, relatives: [] })
+  assert.equal(clear.ok, true)
+  assert.equal('self' in clear.value, false)
+  assert.ok(WU_XING_LIST.includes('金'))
+})
+
+test('我的黄历解读（0.32.0）：十神与 LunarUtil 同源、六冲/六合判定、亲友避冲与喜用事实核对', () => {
+  const profile = normalizeProfile({
+    self: { birthDate: '1990-06-15', birthHour: 12, xiYongWuXing: '金' },
+    relatives: [
+      { id: 'r1', label: '妈妈', zodiac: '兔' },
+      { id: 'r2', label: '龙哥', zodiac: '龙' },
+    ],
+  }).value
+  const chart = computePersonChart(profile.self)
+  // 2026-12-25 为癸酉日：酉冲卯（兔），辰酉六合（龙）
+  const insight = personalDayInsight(profile, '2026-12-25')
+  assert.equal(insight.dayGanZhi, '癸酉')
+  assert.equal(insight.self.dayMaster, chart.dayMaster)
+  assert.ok(insight.self.tenGod.length >= 2, '十神名非空')
+  assert.ok(insight.self.tenGodNote.length > 0)
+  // 1990-06-15 日主为辛，辛见癸（阴金生阴水）= 食神，可精确核对
+  assert.equal(insight.self.tenGod, '食神')
+  assert.equal(insight.self.xiYongNote.includes('金'), true)
+  assert.ok(insight.self.xiYongNote.includes('未计藏干与旺衰') || insight.self.xiYongNote.includes('含你自填'))
+
+  const mom = insight.relatives.find(r => r.label === '妈妈')
+  assert.equal(mom.isChong, true)
+  assert.equal(mom.relation, '六冲')
+  const bro = insight.relatives.find(r => r.label === '龙哥')
+  assert.equal(bro.isChong, false)
+  assert.equal(bro.relation, '六合')
+  assert.ok(insight.summaryLines.some(l => l.includes('今日冲亲友：妈妈')))
+
+  // 空档案只给提示不崩
+  const emptyInsight = personalDayInsight({ relatives: [] }, '2026-12-25')
+  assert.equal(emptyInsight.self, undefined)
+  assert.ok(emptyInsight.notes.some(n => n.includes('尚未填写')))
+
+  // 月历标记：找与本人年支六冲的日子
+  // 1990-01-20 属蛇（巳）：酉日与巳为三合 → '合我'；亥日与巳六冲 → '冲我'；子日与巳无冲合 → null
+  const snakeSelf = { self: { birthDate: '1990-01-20' }, relatives: [] }
+  assert.equal(monthPersonalMark(snakeSelf, '2026-12-25'), '合我')
+  assert.equal(personalDayInsight({ relatives: [] }, '2026-12-26').dayGanZhi.slice(1), '戌') // 确认次日干支连续
+  // 找一个亥日与一个子日做精确断言（往后推最多 11 天必各出现一次）
+  let haiDate = ''
+  let ziDate = ''
+  for (let d = 26; d <= 40; d += 1) {
+    const date = d <= 31 ? `2026-12-${d}` : `2027-01-${String(d - 31).padStart(2, '0')}`
+    const b = personalDayInsight({ relatives: [] }, date).dayGanZhi.slice(1)
+    if (b === '亥') haiDate = date
+    if (b === '子') ziDate = date
+  }
+  assert.equal(monthPersonalMark(snakeSelf, haiDate), '冲我')
+  assert.equal(monthPersonalMark(snakeSelf, ziDate), null)
+  // 属猪的人遇巳日冲：找一个已知日支为亥的日期（2026-12-31 甲戌? 用相邻日期动态核对）
+  const dayAfter = personalDayInsight({ relatives: [] }, '2026-12-31')
+  assert.ok(dayAfter.dayGanZhi.length === 2)
+  assert.deepEqual(clashTargetsForDay('癸酉', [{ label: '甲', branch: '卯' }, { label: '乙', branch: '辰' }]), ['甲'])
+
+  // prompt 包含关键事实与不断吉凶约束
+  const prompt = myAlmanacPrompt(insight)
+  assert.ok(prompt.includes('2026-12-25'))
+  assert.ok(prompt.includes('食神'))
+  assert.ok(prompt.includes('立春'))
+  assert.ok(prompt.includes('不断吉凶'))
+})
+
+test('我的黄历存储与 RPC（0.32.0）：原子落盘、损坏降级、非法保存不覆盖旧档', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'almanac-prof-'))
+  try {
+    const file = join(dir, 'almanac-profile.json')
+    assert.deepEqual(loadProfile(file), { relatives: [] })
+    const good = updateProfile({ self: { birthDate: '1992-03-08', birthHour: 14 }, relatives: [{ id: 'm', label: '妈妈', zodiac: '虎' }] }, file)
+    assert.equal(good.ok, true)
+    assert.deepEqual(loadProfile(file), good.profile)
+    // 非法保存：返回错误且旧文件保持不变
+    const bad = updateProfile({ self: { birthDate: 'not-a-date' } }, file)
+    assert.equal(bad.ok, false)
+    assert.equal(loadProfile(file).self.birthDate, '1992-03-08')
+
+    writeFileSync(file, '{broken', 'utf8')
+    assert.deepEqual(loadProfile(file), { relatives: [] })
+
+    const rpc = createProfileRpcHandler(file)
+    const saveRes = await rpc('save', { relatives: [{ label: '爸爸', zodiac: '牛' }] })
+    assert.equal(saveRes.ok, true)
+    const getRes = await rpc('get', {})
+    assert.equal(getRes.value.profile.relatives[0].label, '爸爸')
+    const unknown = await rpc('nope', {})
+    assert.equal(unknown.ok, false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+/** 最小 JSON Schema 校验器（覆盖本插件 output.schema 用到的子集），用来抓 INVALID_TOOL_OUTPUT。 */
+function checkSchema(schema, value, path = '$') {
+  if (value === undefined) return `${path} is undefined`
+  if (schema.type === 'object') {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return `${path} not object`
+    for (const [k, prop] of Object.entries(schema.properties || {})) {
+      if (prop.required === true && value[k] === undefined) return `${path}.${k} missing required`
+    }
+    for (const k of Object.keys(value)) {
+      if (schema.additionalProperties === false && !(k in (schema.properties || {}))) return `${path}.${k} additional key not allowed`
+      if (value[k] !== undefined && schema.properties?.[k]) {
+        const err = checkSchema(schema.properties[k], value[k], `${path}.${k}`)
+        if (err) return err
+      }
+    }
+    return null
+  }
+  if (schema.type === 'array') {
+    if (!Array.isArray(value)) return `${path} not array`
+    for (let i = 0; i < value.length; i += 1) {
+      const err = checkSchema(schema.items, value[i], `${path}[${i}]`)
+      if (err) return err
+    }
+    return null
+  }
+  if (schema.enum && !schema.enum.includes(value)) return `${path} value ${value} not in enum`
+  if (schema.type === 'string' && typeof value !== 'string') return `${path} not string`
+  if (schema.type === 'boolean' && typeof value !== 'boolean') return `${path} not boolean`
+  if ((schema.type === 'integer' || schema.type === 'number') && typeof value !== 'number') return `${path} not number`
+  return null
+}
+
+test('my_almanac 工具（0.32.0）：四个 action 的返回严格符合 output.schema 且 render 可读（隔离 DSH_HOME）', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'almanac-myhome-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    const mod = await import('../lib/index.js')
+    const tools = new Map()
+    mod.apply({ tools: { get: n => tools.get(n), register: t => tools.set(t.name, t) }, logger: { info() {}, warn() {}, error() {} }, inject() {} }, undefined)
+    const tool = tools.get('my_almanac')
+    assert.ok(tool, 'my_almanac registered')
+
+    const run = async (args) => {
+      const out = await tool.execute(args)
+      const schemaErr = checkSchema(tool.output.schema, out)
+      assert.equal(schemaErr, null, `schema error for ${args.action}: ${schemaErr}`)
+      const blocks = tool.output.render(args, out)
+      assert.equal(blocks[0].type, 'text')
+      assert.ok(typeof blocks[0].text === 'string' && blocks[0].text.length > 0)
+      return out
+    }
+
+    const empty = await run({ action: 'get' })
+    assert.equal(empty.ok, true)
+    const saved = await run({ action: 'save', self: { birthDate: '1988-04-12', birthHour: 9 }, relatives: [{ label: '妈妈', zodiac: '兔' }] })
+    assert.equal(saved.ok, true)
+    const day = await run({ action: 'day', date: '2026-12-25' })
+    assert.equal(day.ok, true)
+    assert.ok(day.day.self.tenGod.length > 0)
+    const range = await run({ action: 'range', startDate: '2026-12-20', endDate: '2026-12-25' })
+    assert.equal(range.days.length, 6)
+    const maxRange = await run({ action: 'range', startDate: '2026-12-01', endDate: '2026-12-31' })
+    assert.equal(maxRange.ok, true)
+    assert.equal(maxRange.days.length, 31)
+    const wideRange = await run({ action: 'range', startDate: '2026-12-01', endDate: '2027-01-05' })
+    assert.equal(wideRange.ok, false)
+    const badSave = await run({ action: 'save', self: { birthDate: '2023-02-30' } })
+    assert.equal(badSave.ok, false)
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

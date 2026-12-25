@@ -41,3 +41,61 @@ export interface CalendarToolOutputLike {
     events?: CalendarEvent[];
 }
 export declare function renderCalendarEvent(value: CalendarToolOutputLike): string;
+interface InsightLike {
+    date: string;
+    dayGanZhi: string;
+    dayWuXing?: {
+        gan: string;
+        zhi: string;
+    };
+    self?: {
+        zodiac: string;
+        dayMaster: string;
+        tenGod: string;
+        tenGodNote: string;
+        yearRelation?: {
+            text: string;
+        };
+        dayBranchRelation?: {
+            text: string;
+        };
+        xiYongNote?: string;
+    };
+    relatives?: {
+        label: string;
+        zodiac: string;
+        isChong: boolean;
+        note?: string;
+        relation?: string;
+    }[];
+    summaryLines?: string[];
+    notes?: string[];
+}
+export declare function renderMyAlmanac(value: {
+    message: string;
+    ok?: boolean;
+    profile?: {
+        self?: {
+            birthDate: string;
+            birthHour?: number;
+            xiYongWuXing?: string;
+        };
+        relatives?: {
+            id: string;
+            label: string;
+            birthDate?: string;
+            zodiac: string;
+        }[];
+    };
+    selfChart?: {
+        zodiac: string;
+        dayMaster: string;
+        yearGanZhi: string;
+        dayGanZhi: string;
+    };
+    day?: InsightLike;
+    days?: InsightLike[];
+    notes?: string[];
+    disclaimer?: string;
+}): string;
+export {};

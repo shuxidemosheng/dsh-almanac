@@ -501,3 +501,77 @@ export function renderCalendarEvent(value: CalendarToolOutputLike): string {
   }
   return lines.join('\n')
 }
+
+// —— my_almanac（我的黄历，0.32.0）渲染：与 index.ts 的 output.schema 对应，容错不抛错 ——
+
+interface InsightLike {
+  date: string
+  dayGanZhi: string
+  dayWuXing?: { gan: string; zhi: string }
+  self?: {
+    zodiac: string
+    dayMaster: string
+    tenGod: string
+    tenGodNote: string
+    yearRelation?: { text: string }
+    dayBranchRelation?: { text: string }
+    xiYongNote?: string
+  }
+  relatives?: { label: string; zodiac: string; isChong: boolean; note?: string; relation?: string }[]
+  summaryLines?: string[]
+  notes?: string[]
+}
+
+function renderOneInsight(item: InsightLike): string[] {
+  const lines: string[] = [`- ${item.date}（日干支 ${item.dayGanZhi}）`]
+  if (item.self !== undefined) {
+    lines.push(`  · 本人（日主 ${item.self.dayMaster}，肖${item.self.zodiac}）：今日天干十神为「${item.self.tenGod}」（传统对应：${item.self.tenGodNote}）`)
+    if (item.self.yearRelation !== undefined) lines.push(`    ${item.self.yearRelation.text}`)
+    if (item.self.dayBranchRelation !== undefined) lines.push(`    ${item.self.dayBranchRelation.text}`)
+    if (item.self.xiYongNote !== undefined) lines.push(`    ${item.self.xiYongNote}`)
+  }
+  if (Array.isArray(item.relatives) && item.relatives.length > 0) {
+    const chong = item.relatives.filter(r => r.isChong).map(r => `${r.label}（肖${r.zodiac}）`)
+    lines.push(chong.length > 0
+      ? `  · 亲友避冲：今日冲 ${chong.join('、')}${item.relatives.length > chong.length ? `；其余亲友：${item.relatives.filter(r => !r.isChong).map(r => `${r.label}${r.relation !== undefined ? r.relation : '无冲合'}`).join('、')}` : ''}`
+      : `  · 亲友：${item.relatives.map(r => `${r.label}（${r.relation ?? '无冲合'}）`).join('、')}`)
+  }
+  return lines
+}
+
+export function renderMyAlmanac(value: {
+  message: string
+  ok?: boolean
+  profile?: { self?: { birthDate: string; birthHour?: number; xiYongWuXing?: string }; relatives?: { id: string; label: string; birthDate?: string; zodiac: string }[] }
+  selfChart?: { zodiac: string; dayMaster: string; yearGanZhi: string; dayGanZhi: string }
+  day?: InsightLike
+  days?: InsightLike[]
+  notes?: string[]
+  disclaimer?: string
+}): string {
+  const lines: string[] = [typeof value?.message === 'string' ? value.message : '我的黄历结果']
+  if (value.profile !== undefined) {
+    const p = value.profile
+    if (p.self !== undefined) {
+      lines.push(`本人：公历 ${p.self.birthDate}${p.self.birthHour !== undefined ? ` ${String(p.self.birthHour).padStart(2, '0')}:00` : '（时辰未知）'}${p.self.xiYongWuXing !== undefined ? `，自填喜用五行：${p.self.xiYongWuXing}` : ''}`)
+    } else {
+      lines.push('本人：未填写出生日期')
+    }
+    const rels = Array.isArray(p.relatives) ? p.relatives : []
+    lines.push(rels.length > 0
+      ? `亲友（${rels.length} 人）：${rels.map(r => `${r.label}（肖${r.zodiac}，id=${r.id}）`).join('、')}`
+      : '亲友：未添加')
+  }
+  if (value.selfChart !== undefined) {
+    lines.push(`本人八字摘要：年柱 ${value.selfChart.yearGanZhi}（肖${value.selfChart.zodiac}）、日柱 ${value.selfChart.dayGanZhi}（日主 ${value.selfChart.dayMaster}）`)
+  }
+  if (value.day !== undefined && value.day !== null) {
+    lines.push(...renderOneInsight(value.day))
+  }
+  if (Array.isArray(value.days)) {
+    for (const item of value.days) lines.push(...renderOneInsight(item))
+  }
+  if (Array.isArray(value.notes)) for (const n of value.notes) lines.push(`说明：${n}`)
+  if (typeof value.disclaimer === 'string' && value.disclaimer !== '') lines.push(disclaimerLine(value.disclaimer))
+  return lines.join('\n')
+}

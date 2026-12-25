@@ -24,6 +24,8 @@ export interface AlmanacConfig {
     gua?: string
     /** 本地日程工具名（0.19.0） */
     calendarEvent?: string
+    /** 我的黄历工具名（0.32.0） */
+    myAlmanac?: string
   }
   /**
    * 程序员视角（0.5.0）：开启后 almanac_today 的输出多一个 devHints 字段，

@@ -9,6 +9,7 @@
  * 与 SKILL / reading-guide 的边界一致。
  */
 import type { FortuneSign, LiuyaoResult, MeihuaResult, XiaoLiuRenResult, ZiweiChart } from './types.js'
+import type { PersonalDayInsight } from './my-almanac-core.js'
 import { zhouyiReadingText } from './zhouyi.js'
 
 /** 询问方向选项（界面下拉与 prompt 共用一份，不两处维护）。 */
@@ -148,6 +149,28 @@ export function lingqianAskPrompt(sign: FortuneSign, question?: string, directio
     lines.push(`分项：${sign.items.map(item => `${item.key}：${item.value}`).join('；')}`)
   }
   if (typeof question === 'string' && question.trim() !== '') lines.push(`所问：${question.trim()}`)
+  lines.push(COMMON_TAIL)
+  return lines.join('\n')
+}
+
+/** 我的黄历（0.32.0）：把某日与本人/亲友的关系事实整理成发给模型的提问文本。 */
+export function myAlmanacPrompt(insight: PersonalDayInsight): string {
+  const lines: string[] = []
+  lines.push('请帮我看看这一天在「我的黄历」传统口径下与我和家人的关系，只讲传统说法与注意点，不断吉凶、不做确定预言。')
+  lines.push(`日期：${insight.date}　日干支：${insight.dayGanZhi}（天干${insight.dayWuXing.gan}、地支${insight.dayWuXing.zhi}）`)
+  if (insight.self !== undefined) {
+    const s = insight.self
+    lines.push(`本人：生肖 ${s.zodiac}，日主 ${s.dayMaster}（五行属${s.dayMasterWuXing}）`)
+    lines.push(`今日天干对本人日主的十神：${s.tenGod}（传统象征：${s.tenGodNote}）`)
+    lines.push(`地支关系：${s.yearRelation.text}；${s.dayBranchRelation.text}`)
+    if (s.xiYongNote !== undefined) lines.push(`喜用核对：${s.xiYongNote}`)
+  } else {
+    lines.push('本人档案：未填写出生日期')
+  }
+  if (insight.relatives.length > 0) {
+    lines.push(`亲友关系：${insight.relatives.map(r => `${r.label}（肖${r.zodiac}）${r.relation ?? '无特殊冲合'}`).join('；')}`)
+  }
+  lines.push('补充说明：生肖按立春换年柱口径；若解释喜用神请说明流派差异，不要把十神或六冲直接翻译成“必凶/必吉”。')
   lines.push(COMMON_TAIL)
   return lines.join('\n')
 }

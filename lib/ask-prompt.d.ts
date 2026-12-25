@@ -9,6 +9,7 @@
  * 与 SKILL / reading-guide 的边界一致。
  */
 import type { FortuneSign, LiuyaoResult, MeihuaResult, XiaoLiuRenResult, ZiweiChart } from './types.js';
+import type { PersonalDayInsight } from './my-almanac-core.js';
 /** 询问方向选项（界面下拉与 prompt 共用一份，不两处维护）。 */
 export declare const DIVINATION_DIRECTIONS: readonly ["综合", "财运", "事业", "感情", "健康", "学业", "出行"];
 export type DivinationDirection = typeof DIVINATION_DIRECTIONS[number];
@@ -27,3 +28,5 @@ export declare function xiaoliurenAskPrompt(result: XiaoLiuRenResult, context?: 
 export declare function ziweiAskPrompt(chart: ZiweiChart): string;
 /** 观音灵签：签号/等级/签题/签诗/浅释/象辞/分项/所问/询问方向。 */
 export declare function lingqianAskPrompt(sign: FortuneSign, question?: string, direction?: string): string;
+/** 我的黄历（0.32.0）：把某日与本人/亲友的关系事实整理成发给模型的提问文本。 */
+export declare function myAlmanacPrompt(insight: PersonalDayInsight): string;
