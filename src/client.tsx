@@ -459,6 +459,18 @@ const myProfileStore = (() => {
   function emit(): void { listeners.forEach(listener => listener()) }
   function update(next: Partial<MyProfileSnapshot>): void { state = { ...state, ...next }; emit() }
 
+  /**
+   * 把 RPC 传输层报错翻译成可操作的中文提示。
+   * 常见场景：桌面端宿主进程仍是旧版服务端（client.js 热更新后新界面已出现，
+   * 但 /almanac-profile 路由要服务端重启才注册）→ 宿主返回 HTTP 405 / transport failure。
+   */
+  function profileRpcError(raw: string): string {
+    if (/HTTP\s*405|\b405\b|transport failure/i.test(raw)) {
+      return '服务端尚未加载新版接口（HTTP 405）：请完全退出 DeepSeek Harness（含托盘）后重新启动'
+    }
+    return raw
+  }
+
   async function refresh(): Promise<void> {
     const rpc = calendarRpc()
     if (rpc === null) {
@@ -476,10 +488,13 @@ const myProfileStore = (() => {
           update({ available: true, loaded: true, error: null })
         }
       } else {
-        update({ available: true, loaded: true, error: res.error?.message ?? '读取我的档案失败' })
+        update({ available: true, loaded: true, error: profileRpcError(res.error?.message ?? '读取我的档案失败') })
       }
     } catch (error) {
-      update({ available: true, loaded: true, error: error instanceof Error ? error.message : String(error) })
+      const raw = error instanceof Error ? error.message : String(error)
+      const message = profileRpcError(raw)
+      // 旧宿主未注册 /almanac-profile：标记为不可用（页面提示不可保存），并给出重启指引
+      update({ available: !/HTTP\s*405|\b405\b|transport failure/i.test(raw), loaded: true, error: message })
     }
   }
 
@@ -496,10 +511,10 @@ const myProfileStore = (() => {
         if (value?.profile !== undefined) update({ profile: value.profile, available: true, loaded: true, error: null })
         return null
       }
-      return res.error?.message ?? '保存档案失败'
+      return profileRpcError(res.error?.message ?? '保存档案失败')
     } catch (error) {
       update({ saving: false })
-      return error instanceof Error ? error.message : String(error)
+      return profileRpcError(error instanceof Error ? error.message : String(error))
     }
   }
 
