@@ -42,7 +42,8 @@ import { runReminderTick, startReminderScheduler } from '../lib/reminders-server
 import { buildNotifyCommand } from '../lib/notify.js'
 import { clashTargetsForDay, computePersonChart, monthPersonalMark, normalizeProfile, personalDayInsight, WU_XING_LIST } from '../lib/my-almanac-core.js'
 import { createProfileRpcHandler, loadProfile, updateProfile } from '../lib/my-almanac-store.js'
-import { myAlmanacPrompt, pickPlanAskPrompt } from '../lib/ask-prompt.js'
+import { myAlmanacPrompt, pickPlanAskPrompt, hourRhythmPrompt } from '../lib/ask-prompt.js'
+import { buildHourRhythm } from '../lib/hour-rhythm-core.js'
 import { PLAN_SCORING_NOTES, participantsFromProfile, planPickDays } from '../lib/pick-workbench-core.js'
 import { ALMANAC_TERMS } from '../lib/lunar-core.js'
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from '../lib/ritual-core.js'
@@ -2830,4 +2831,102 @@ test('择日工作台（0.33.0）：参与者由档案生成、提问文本与 a
     else process.env.DSH_HOME = prevHome
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+// —— 0.34.0：今日 12 时辰节律带 ——
+
+test('时辰节律带（0.34.0）：12 格结构、子时早晚两条、吉时窗口合并、日程归属与当前时辰', () => {
+  const day = buildAlmanac('2026-12-25')
+  const events = [
+    { id: 'e1', title: '晨会', date: '2026-12-25', time: '09:30', repeat: 'none', remindBefore: 0, createdAt: 'x' },
+    { id: 'e2', title: '夜宵', date: '2026-12-25', time: '00:30', repeat: 'none', remindBefore: 0, createdAt: 'x' },
+    { id: 'e3', title: '收尾', date: '2026-12-25', time: '23:30', repeat: 'none', remindBefore: 0, createdAt: 'x' },
+    { id: 'e4', title: '纪念日', date: '2026-12-25', repeat: 'none', remindBefore: 0, createdAt: 'x' },
+    { id: 'e5', title: '明天的事', date: '2026-12-26', time: '10:00', repeat: 'none', remindBefore: 0, createdAt: 'x' },
+    { id: 'e6', title: '周年', date: '2020-12-25', time: '08:00', repeat: 'yearly-solar', remindBefore: 0, createdAt: 'x' },
+  ]
+  const rhythm = buildHourRhythm(day, { events, now: new Date(2026, 11, 25, 10, 15) })
+  assert.equal(rhythm.cells.length, 12)
+  assert.deepEqual(rhythm.cells.map(c => c.branch), ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'])
+
+  // 子时两条明细：早子 00:00 壬子 黄道吉；晚子 23:00 甲子 黑道凶；主吉凶取早子
+  const zi = rhythm.cells[0]
+  assert.equal(zi.slots.length, 2)
+  assert.deepEqual(zi.slots.map(s => s.start), ['00:00', '23:00'])
+  assert.deepEqual(zi.slots.map(s => s.ganZhi), ['壬子', '甲子'])
+  assert.equal(zi.slots[0].tianShenLuck, '吉')
+  assert.equal(zi.slots[1].tianShenLuck, '凶')
+  assert.equal(zi.lucky, true)
+  assert.equal(zi.range, '23:00–01:00')
+
+  // 其他时辰各 1 条且带宜忌
+  const si = rhythm.cells.find(c => c.branch === '巳')
+  assert.equal(si.slots.length, 1)
+  assert.equal(si.lucky, false)
+  assert.ok(si.slots[0].yi.includes('出行'))
+  assert.ok(si.slots[0].ji.length > 0)
+  assert.equal(rhythm.cells.find(c => c.branch === '寅').lucky, true)
+  assert.equal(rhythm.cells.find(c => c.branch === '丑').lucky, false)
+
+  // 吉时窗口：子（早子）、寅+卯、午+未、酉 → 4 段
+  assert.deepEqual(rhythm.luckyWindows.map(w => w.label), [
+    '23:00–01:00（子）',
+    '03:00–07:00（寅、卯）',
+    '11:00–15:00（午、未）',
+    '17:00–19:00（酉）',
+  ])
+
+  // 日程归属：定时归对应时辰（子时含 0 点与 23 点两条；公历周年事件也归当日）；全天单列；次日事件不进
+  assert.deepEqual(zi.events.map(e => e.title), ['夜宵', '收尾'])
+  assert.deepEqual(rhythm.cells.find(c => c.branch === '巳').events.map(e => e.title), ['晨会'])
+  assert.deepEqual(rhythm.cells.find(c => c.branch === '辰').events.map(e => e.title), ['周年'])
+  assert.deepEqual(rhythm.allDayEvents.map(e => e.title), ['纪念日'])
+  assert.equal(rhythm.cells.reduce((n, c) => n + c.events.length, 0), 4)
+
+  // 当前时辰：10:15 → 巳时；23:30 → 子时；非当天 → 无
+  assert.deepEqual(rhythm.cells.filter(c => c.isCurrent).map(c => c.branch), ['巳'])
+  const late = buildHourRhythm(day, { now: new Date(2026, 11, 25, 23, 30) })
+  assert.deepEqual(late.cells.filter(c => c.isCurrent).map(c => c.branch), ['子'])
+  const otherDay = buildHourRhythm(day, { now: new Date(2026, 11, 24, 10, 0) })
+  assert.equal(otherDay.cells.some(c => c.isCurrent), false)
+  assert.ok(rhythm.notes.some(n => n.includes('立春')))
+  assert.ok(rhythm.notes.some(n => n.includes('早子')))
+})
+
+test('时辰节律带（0.34.0）：与本人/亲友生肖冲合提示 + 发给模型的提问文本', () => {
+  const day = buildAlmanac('2026-12-25')
+  const profile = normalizeProfile({
+    self: { birthDate: '1990-01-20' }, // 年支巳（蛇）
+    relatives: [{ id: 'r1', label: '妈妈', zodiac: '兔' }, { id: 'r2', label: '龙哥', zodiac: '龙' }],
+  }).value
+  const rhythm = buildHourRhythm(day, {
+    profile,
+    now: new Date(2026, 11, 25, 9, 0),
+    events: [{ id: 'e1', title: '签约', date: '2026-12-25', time: '10:00', repeat: 'none', remindBefore: 0, createdAt: 'x' }],
+  })
+  const shen = rhythm.cells.find(c => c.branch === '申') // 申与巳六合
+  assert.equal(shen.personal.selfRelation, '六合')
+  assert.equal(shen.personal.selfClash, false)
+  const hai = rhythm.cells.find(c => c.branch === '亥') // 亥与巳六冲
+  assert.equal(hai.personal.selfClash, true)
+  assert.ok(hai.personal.notes.some(n => n.includes('冲你的生肖')))
+  const you = rhythm.cells.find(c => c.branch === '酉') // 酉冲卯（妈妈·兔），合辰（龙哥）
+  assert.deepEqual(you.personal.clashedRelatives, ['妈妈'])
+  assert.ok(you.personal.notes.some(n => n.includes('冲 妈妈')))
+  assert.equal(you.personal.selfClash, false)
+  const zi = rhythm.cells.find(c => c.branch === '子') // 子与巳/卯/辰无冲合
+  assert.equal(zi.personal.selfRelation, undefined)
+  assert.deepEqual(zi.personal.clashedRelatives, [])
+
+  // 无档案时不产生 personal
+  const bare = buildHourRhythm(day, { now: new Date(2026, 11, 25, 9, 0) })
+  assert.ok(bare.cells.every(c => c.personal === undefined))
+
+  const prompt = hourRhythmPrompt(rhythm)
+  assert.ok(prompt.includes('2026-12-25'))
+  assert.ok(prompt.includes('黄道吉时窗口'))
+  assert.ok(prompt.includes('巳时（09:00–11:00）'))
+  assert.ok(prompt.includes('10:00 签约'))
+  assert.ok(prompt.includes('早子'))
+  assert.ok(prompt.includes('不要断言'))
 })

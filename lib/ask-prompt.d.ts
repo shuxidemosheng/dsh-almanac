@@ -11,6 +11,7 @@
 import type { FortuneSign, LiuyaoResult, MeihuaResult, XiaoLiuRenResult, ZiweiChart } from './types.js';
 import type { PersonalDayInsight } from './my-almanac-core.js';
 import type { PickPlanResult } from './pick-workbench-core.js';
+import type { HourRhythm } from './hour-rhythm-core.js';
 /** 询问方向选项（界面下拉与 prompt 共用一份，不两处维护）。 */
 export declare const DIVINATION_DIRECTIONS: readonly ["综合", "财运", "事业", "感情", "健康", "学业", "出行"];
 export type DivinationDirection = typeof DIVINATION_DIRECTIONS[number];
@@ -33,3 +34,5 @@ export declare function lingqianAskPrompt(sign: FortuneSign, question?: string, 
 export declare function myAlmanacPrompt(insight: PersonalDayInsight): string;
 /** 大事择日工作台（0.33.0）：把候选日与透明打分依据整理成发给模型的对比提问文本。 */
 export declare function pickPlanAskPrompt(result: PickPlanResult): string;
+/** 今日 12 时辰节律带（0.34.0）：整理成发给模型的「按传统时辰说法帮我安排今天」提问文本。 */
+export declare function hourRhythmPrompt(rhythm: HourRhythm): string;

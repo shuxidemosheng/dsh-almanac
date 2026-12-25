@@ -11,6 +11,7 @@
 import type { FortuneSign, LiuyaoResult, MeihuaResult, XiaoLiuRenResult, ZiweiChart } from './types.js'
 import type { PersonalDayInsight } from './my-almanac-core.js'
 import type { PickPlanResult } from './pick-workbench-core.js'
+import type { HourRhythm } from './hour-rhythm-core.js'
 import { zhouyiReadingText } from './zhouyi.js'
 
 /** 询问方向选项（界面下拉与 prompt 共用一份，不两处维护）。 */
@@ -195,6 +196,31 @@ export function pickPlanAskPrompt(result: PickPlanResult): string {
     if (c.notes.length > 0) lines.push(`   注意：${c.notes.join('；')}`)
   })
   lines.push('说明：分值只是本插件列出的传统依据加权（黄历宜忌、黄道黑道、建除口诀、吉时、周末与生肖冲合），不是概率或保证；生肖按立春口径；请结合我的实际安排给出取舍建议，并提醒哪些只是传统说法。')
+  lines.push(COMMON_TAIL)
+  return lines.join('\n')
+}
+
+
+/** 今日 12 时辰节律带（0.34.0）：整理成发给模型的「按传统时辰说法帮我安排今天」提问文本。 */
+export function hourRhythmPrompt(rhythm: HourRhythm): string {
+  const lines: string[] = []
+  lines.push('请按传统时辰说法帮我看看这一天 12 个时辰的节奏，结合我当天的日程给一点安排建议（哪些时段适合重要沟通、哪些时段留意），只讲传统说法与注意事项，不断吉凶、不做确定预言。')
+  lines.push(`日期：${rhythm.date}`)
+  if (rhythm.luckyWindows.length > 0) {
+    lines.push(`黄道吉时窗口（按值日天神黄道/黑道合并相邻时辰）：${rhythm.luckyWindows.map(w => w.label).join('；')}`)
+  } else {
+    lines.push('黄道吉时窗口：今日 12 时辰无黄道吉时（按值日天神）')
+  }
+  if (rhythm.allDayEvents.length > 0) lines.push(`全天日程：${rhythm.allDayEvents.map(e => e.title).join('、')}`)
+  lines.push('12 时辰：')
+  for (const cell of rhythm.cells) {
+    const slotText = cell.slots.map(s => `${s.start} ${s.ganZhi} ${s.tianShen}（${s.tianShenType}·${s.tianShenLuck}）宜：${s.yi.length > 0 ? s.yi.join('、') : '无'}；忌：${s.ji.length > 0 ? s.ji.join('、') : '无'}`).join(' ｜ ')
+    const personal = cell.personal !== undefined && cell.personal.notes.length > 0 ? ` ｜ ${cell.personal.notes.join('；')}` : ''
+    const events = cell.events.length > 0 ? ` ｜ 我的日程：${cell.events.map(e => `${e.time} ${e.title}`).join('、')}` : ''
+    lines.push(`  ${cell.label}（${cell.range}）${cell.lucky ? '黄道吉时' : '黑道'}${personal}${events}`)
+    lines.push(`    ${slotText}`)
+  }
+  lines.push('说明：时辰吉凶只按黄历值日天神黄道/黑道；冲合按地支六冲/六合/三合，生肖按立春口径；子时含早子（00:00–01:00）与晚子（23:00–24:00）两条。请把日程放进对应时辰里给建议，但不要断言“这个时辰一定凶/一定发大财”。')
   lines.push(COMMON_TAIL)
   return lines.join('\n')
 }

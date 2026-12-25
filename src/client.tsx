@@ -52,7 +52,8 @@ import { collectDueReminders, computeSinceMs, formatRemindBefore, trimNotified }
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from './ritual-core.js'
 import { ART_IMAGES } from './art-assets.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide, type GuideSection } from './reading-guide.js'
-import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, myAlmanacPrompt, pickPlanAskPrompt, DIVINATION_DIRECTIONS, type DivinationDirection } from './ask-prompt.js'
+import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, myAlmanacPrompt, pickPlanAskPrompt, hourRhythmPrompt, DIVINATION_DIRECTIONS, type DivinationDirection } from './ask-prompt.js'
+import { buildHourRhythm, type HourCell, type HourRhythm } from './hour-rhythm-core.js'
 import { computePersonChart, monthPersonalMark, personalDayInsight, WU_XING_LIST, type MyProfile, type WuXing } from './my-almanac-core.js'
 import { planPickDays, timeWindowLabel, type PickPlanResult, type PlanCandidate, type PlanTimeWindow } from './pick-workbench-core.js'
 import { CASE_KIND_LABELS, CASE_STATUSES, CASE_STATUS_LABELS, addCase, casesToJsonl, filterCases, makeCaseId, parseCases, removeCase, serializeCases, setCaseNote, setCaseStatus, type CaseKind, type CaseStatus, type DivinationCase } from './case-core.js'
@@ -1829,6 +1830,136 @@ function CopyTextButton({ text, label }: { text: string; label: string }): React
   )
 }
 
+/**
+ * 今日 12 时辰节律带（0.34.0）：
+ * - 6×2 格展示子→亥 12 时辰：吉/凶（黄道/黑道天神）、日程圆点、冲合标记、当前时辰朱框；
+ * - 顶部汇总合并后的黄道吉时窗口与全天日程；
+ * - 点任一格在下方展开该时辰的干支/值神、宜忌明细（子时同时列早子/晚子）、
+ *   与本人/亲友生肖冲合说明、落在该时辰的日程；
+ * - 「发给模型解读」把整条节律带交给模型做传统口径的日程安排建议。
+ */
+/** 稳定空数组：避免 events 为空时每次渲染新建引用导致 useMemo 缓存失效。 */
+const EMPTY_EVENT_LIST: readonly CalendarEvent[] = []
+
+function HourRhythmStrip({ almanac, palette, events, profile }: {
+  almanac: AlmanacDay
+  palette: Palette
+  events: readonly CalendarEvent[]
+  profile?: MyProfile
+}): ReactElement | null {
+  // 12 时辰 + 宜忌需 13 次 buildAlmanac（子时早晚两条）：按日期/日程/档案缓存，不随无关渲染重算
+  const rhythm = useMemo<HourRhythm | null>(() => {
+    try {
+      return buildHourRhythm(almanac, { events, ...(profile !== undefined ? { profile } : {}) })
+    } catch { return null }
+  }, [almanac, events, profile])
+  // 选中的时辰（branch）；切日期时重置为默认（当前时辰 > 首个吉时 > 子时）
+  const [selected, setSelected] = useState<string | null>(null)
+  useEffect(() => { setSelected(null) }, [almanac.date])
+  if (rhythm === null) return null
+  const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
+  const currentCell = rhythm.cells.find(cell => cell.isCurrent)
+  const active: HourCell = rhythm.cells.find(cell => cell.branch === selected)
+    ?? currentCell
+    ?? rhythm.cells.find(cell => cell.lucky)
+    ?? rhythm.cells[0]
+
+  return (
+    <div style={{ marginTop: 6 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <span style={{ fontSize: 11, color: palette.gold, fontWeight: 600 }}>时辰节律</span>
+        <span style={{ flex: 1 }} />
+        <AskModelButton prompt={hourRhythmPrompt(rhythm)} />
+      </div>
+      {/* 汇总：黄道吉时窗口 + 全天日程 */}
+      <div style={{ fontSize: 10, color: secondary, lineHeight: 1.55, marginTop: 2 }}>
+        {rhythm.luckyWindows.length > 0
+          ? <>黄道吉时：{rhythm.luckyWindows.map(w => w.label).join('、')}</>
+          : '今日无黄道吉时（按值日天神）'}
+        {rhythm.allDayEvents.length > 0 && <> · 全天：{rhythm.allDayEvents.map(e => e.title).join('、')}</>}
+      </div>
+      {/* 6×2 时辰格 */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 3, marginTop: 4 }}>
+        {rhythm.cells.map(cell => {
+          const isActive = active.branch === cell.branch
+          const hasClash = cell.personal !== undefined && (cell.personal.selfClash || cell.personal.clashedRelatives.length > 0)
+          const hasHarmony = cell.personal?.selfRelation === '六合' || cell.personal?.selfRelation === '三合'
+          const slotLuck = cell.slots[0]?.tianShenLuck ?? ''
+          const tipParts: string[] = [`${cell.label} ${cell.range}`, cell.lucky ? '黄道吉时' : `黑道（${slotLuck === '凶' ? '凶' : '平'}）`]
+          if (cell.personal !== undefined && cell.personal.notes.length > 0) tipParts.push(cell.personal.notes.join('；'))
+          if (cell.events.length > 0) tipParts.push(`日程：${cell.events.map(e => `${e.time} ${e.title}`).join('、')}`)
+          return (
+            <button
+              key={cell.branch}
+              type="button"
+              data-branch={cell.branch}
+              aria-pressed={isActive}
+              title={tipParts.join(' · ')}
+              onClick={() => setSelected(cell.branch)}
+              style={{
+                padding: '3px 0 2px', borderRadius: 6, cursor: 'pointer', textAlign: 'center',
+                border: `1px solid ${isActive ? palette.gold : cell.isCurrent ? palette.seal : palette.revealBorder}`,
+                background: isActive
+                  ? `color-mix(in srgb, ${palette.gold} 12%, transparent)`
+                  : cell.isCurrent ? `color-mix(in srgb, ${palette.seal} 8%, transparent)` : 'transparent',
+                color: palette.ink, lineHeight: 1.25,
+              }}
+            >
+              <div style={{ fontSize: 10, fontWeight: isActive || cell.isCurrent ? 700 : 400 }}>{cell.label}</div>
+              <div style={{ fontSize: 8, color: secondary }}>{cell.shortRange}</div>
+              <div style={{ fontSize: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2, height: 11 }}>
+                <span style={{ color: cell.lucky ? palette.gold : secondary }}>{cell.lucky ? '吉' : '凶'}</span>
+                {cell.events.length > 0 && <span aria-label="有时段日程" style={{ width: 4, height: 4, borderRadius: '50%', background: palette.gold, display: 'inline-block' }} />}
+                {hasClash && <span style={{ color: palette.ji, fontWeight: 700 }}>冲</span>}
+                {!hasClash && hasHarmony && <span style={{ color: palette.gold }}>合</span>}
+              </div>
+            </button>
+          )
+        })}
+      </div>
+      {/* 选中时辰明细：干支/值神、宜忌（子时列早子+晚子）、冲合、时段日程 */}
+      <div style={{
+        marginTop: 4, padding: '4px 7px', borderRadius: 6,
+        border: `1px solid ${palette.revealBorder}`,
+        background: `color-mix(in srgb, ${palette.gold} 4%, transparent)`,
+        fontSize: 10, lineHeight: 1.6,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+          <strong style={{ fontSize: 11 }}>{active.label}</strong>
+          <span style={{ color: secondary }}>{active.range}</span>
+          {active.isCurrent && <span style={{ padding: '0 4px', borderRadius: 4, fontSize: 9, border: `1px solid ${palette.seal}`, color: palette.seal }}>当前时辰</span>}
+          <span style={{ color: active.lucky ? palette.gold : secondary }}>
+            {active.slots.map(s => `${s.start} ${s.ganZhi} ${s.tianShen}（${s.tianShenType}·${s.tianShenLuck}）`).join(' ｜ ')}
+          </span>
+        </div>
+        {active.slots.map(slot => (
+          <div key={slot.start} style={{ marginTop: 1 }}>
+            {active.slots.length > 1 && (
+              <span style={{ color: secondary }}>
+                {slot.start === '00:00' ? '早子 ' : '晚子 '}{slot.start}：
+              </span>
+            )}
+            <span style={{ color: palette.yi }}>宜 {slot.yi.length > 0 ? slot.yi.join('、') : '无'}</span>
+            <span style={{ color: secondary }}> · </span>
+            <span style={{ color: palette.ji }}>忌 {slot.ji.length > 0 ? slot.ji.join('、') : '无'}</span>
+          </div>
+        ))}
+        {active.personal !== undefined && active.personal.notes.length > 0 && (
+          <div style={{ color: active.personal.selfClash || active.personal.clashedRelatives.length > 0 ? palette.ji : palette.gold }}>
+            与你：{active.personal.notes.join('；')}
+          </div>
+        )}
+        <div style={{ color: secondary }}>
+          该时段日程：{active.events.length > 0 ? active.events.map(e => `${e.time} ${e.title}`).join('、') : '无'}
+        </div>
+      </div>
+      <div style={{ marginTop: 2, fontSize: 9, color: secondary, lineHeight: 1.5 }}>
+        时辰吉凶按黄历值日天神黄道/黑道；冲合按地支六冲/六合/三合（生肖立春口径）；子时含早子 00:00–01:00 与晚子 23:00–24:00 两条明细。
+      </div>
+    </div>
+  )
+}
+
 function AlmanacCardBody({ almanac, palette, showDev, events, myProfile }: {
   almanac: AlmanacDay
   palette: Palette
@@ -1974,6 +2105,8 @@ function AlmanacCardBody({ almanac, palette, showDev, events, myProfile }: {
           ))}
         </div>
       )}
+      {/* 今日 12 时辰节律带（0.34.0）：黄道吉时、时辰宜忌、冲合与当日日程叠加 */}
+      <HourRhythmStrip almanac={almanac} palette={palette} events={events ?? EMPTY_EVENT_LIST} {...(myProfile !== undefined ? { profile: myProfile } : {})} />
       {showDev && almanac.devHints !== undefined && (
         <div style={{ marginTop: 3, fontSize: 11, color: palette.ink, lineHeight: 1.6 }}>
           {almanac.devHints.yi.length > 0 && (
