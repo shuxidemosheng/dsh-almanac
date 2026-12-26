@@ -12,7 +12,7 @@
  *
  *   独立 React 根（body 下 fixed 全幅容器，pointer-events 只落在面板上）
  *     └─ AlmanacOverlay：可拖动（标题栏按住拖）、可改大小（右下角握把）、
- *        可最小化（只留标题条）、可关闭（× / 标题栏按钮再开）
+ *        可最小化（收成太极球，点球出功能菜单）、可关闭（× / 标题栏按钮再开）
  *
  * 数据在渲染进程本地计算：lunar-javascript（纯 JS 零依赖）打进 client bundle，
  * 复用宿主半的 buildAlmanac——卡片与工具输出永远一致，零网络、零宿主往返。
@@ -28,8 +28,8 @@
  * @module dsh-almanac/client
  */
 
-import { useSyncExternalStore, useEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, ReactElement, ReactNode, PointerEvent as ReactPointerEvent } from 'react'
+import { useLayoutEffect, useSyncExternalStore, useEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactElement, ReactNode, PointerEvent as ReactPointerEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { buildAlmanac, dayOccasionOf, daysBetween, ZODIAC_LIST, dayGanOf, DISCLAIMER, buildZiweiAtClock, castClockOf } from './lunar-core.js'
 import { buildLiuyao } from './liuyao.js'
@@ -103,7 +103,8 @@ const PREF_KEY = 'dsh-almanac-card-prefs'
 const MIN_W = 280
 const MIN_H = 150
 const DEF_W = 372
-const COLLAPSED_H = 34
+/** 最小化后的太极球边长（px）。0.37.0 起最小化不再留标题条，而是收成这颗球：点球出功能菜单。 */
+const BALL_SIZE = 40
 /** 锚定模式下的默认顶部（给应用工具栏留空间，todo-plus 实测 100px 不遮挡）。 */
 const DEFAULT_TOP = 100
 /** 高度自适应时卡片底边距视口底边的最小间距（露出圆角与投影，不贴着窗口边）。 */
@@ -122,7 +123,7 @@ interface Geom {
 
 interface UiState {
   hidden: boolean
-  /** false = 展开完整卡片；true = 只留标题条。 */
+  /** false = 展开完整卡片；true = 收成太极球（点球出功能菜单；0.37.0 之前是只留标题条）。 */
   minimized: boolean
   geom: Geom
   /** 翻开面收起日（YYYY-MM-DD，0.4.1）：当天用户手动收起运势面后不再自动展开，跨天重置。 */
@@ -2283,6 +2284,71 @@ function clampPos(x: number, y: number, w: number, h: number): { x: number; y: n
   }
 }
 
+// —— 最小化太极球与它的功能菜单（0.37.0）——
+
+/**
+ * 球的菜单一览：view = 点下去卡片切到的视图，与标题栏「卡」「我」「月」按钮走同一条路。
+ * 小结 / 年度回顾 / 年度信是从月历、打卡页进入的次级页面，不单列。
+ */
+const BALL_MENU_ITEMS: readonly { view: UiState['view']; label: string }[] = [
+  { view: 'day', label: '今日黄历' },
+  { view: 'month', label: '月历' },
+  { view: 'pick', label: '择日' },
+  { view: 'checkin', label: '打卡' },
+  { view: 'me', label: '我的黄历' },
+  { view: 'events', label: '日程' },
+]
+
+/** 菜单宽度、单行高度、与球的间距（px）。 */
+const BALL_MENU_W = 132
+const BALL_MENU_ROW_H = 30
+const BALL_MENU_GAP = 8
+/** 菜单高度估算（功能行 + 分隔线 + 展开 / 隐藏两行 + 内边距与边框），只用来决定菜单往上弹还是往下弹。 */
+const BALL_MENU_H = BALL_MENU_ROW_H * (BALL_MENU_ITEMS.length + 2) + 17
+
+/**
+ * 球贴在卡片右上角（也就是原来 ▾ / × 按钮所在的那一角）：
+ * 球的 x = 卡片 x + 卡片宽 − 球宽。拖动只改卡片的 geom，球的位置永远由 geom 推导，
+ * 所以 geom.x 与球的 x 之间要来回减 / 加这个偏移。
+ */
+function ballOffsetX(cardWidth: number): number {
+  return cardWidth - BALL_SIZE
+}
+
+/**
+ * 把球整颗钳进视口。不用 clampPos：那条规则按「至少露出 60px」设计，允许卡片有一截出屏，
+ * 套到 40px 的球上反而会把球从左边缘推开 20px。
+ */
+function clampBallPos(x: number, y: number): { x: number; y: number } {
+  return {
+    x: Math.max(0, Math.min(x, window.innerWidth - BALL_SIZE)),
+    y: Math.max(0, Math.min(y, window.innerHeight - BALL_SIZE)),
+  }
+}
+
+/**
+ * 球被拖动过之后、卡片从球展开时的落点。球可以停在窗口边角，卡片却比球大得多，
+ * 直接沿用球的坐标会把卡片挤出屏幕：横向整卡留 12px 边距；纵向给卡片留出「期望可见高度」——
+ * 高度自适应的卡片事先不知道自己多高，取 260px 当够用的下限（拖过握把固定了高度的就用固定值）。
+ */
+function cardPosFromBall(ballX: number, ballY: number, cardWidth: number, fixedHeight: number | null): { x: number; y: number } {
+  const margin = 12
+  const wantHeight = fixedHeight ?? Math.min(260, window.innerHeight)
+  return {
+    x: Math.max(margin, Math.min(ballX - ballOffsetX(cardWidth), window.innerWidth - cardWidth - margin)),
+    y: Math.max(0, Math.min(ballY, window.innerHeight - wantHeight - margin)),
+  }
+}
+
+/** 用户在系统里开了「减少动态效果」时为 true：太极旋转、菜单滑入这类动画一律关掉。 */
+function prefersReducedMotion(): boolean {
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  } catch {
+    return false
+  }
+}
+
 // —— 浮层面板 ——
 
 function AlmanacPanel(): ReactElement {
@@ -2321,14 +2387,76 @@ function AlmanacPanel(): ReactElement {
   const width = state.geom.w ?? DEF_W
   const height = state.geom.h
 
+  // —— 最小化太极球的菜单状态（0.37.0）——
+  // 「菜单开着」只放组件内 state，不进持久化的 uiStore，免得这种瞬态被写进 localStorage。
+  const [menuOpen, setMenuOpen] = useState(false)
+  const ballRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  /** 球在这次最小化期间有没有被拖动过：拖过的话，展开成卡片时要按球的新位置重新落位。 */
+  const ballMovedRef = useRef(false)
+
+  // 菜单打开期间：点到别处 / 按 Esc 就收起。浮层容器是 pointer-events:none，点空白处的事件
+  // 会直接穿到宿主，所以监听必须挂在 document 的捕获阶段；目标是球或菜单自身时放行。
+  useEffect(() => {
+    if (!menuOpen) return
+    const onDocPointerDown = (event: PointerEvent): void => {
+      const target = event.target
+      if (target instanceof Node && (ballRef.current?.contains(target) || menuRef.current?.contains(target))) return
+      setMenuOpen(false)
+    }
+    const onDocKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      setMenuOpen(false)
+      ballRef.current?.focus({ preventScroll: true }) // 焦点还给球：Esc 之后接着按 Enter 还能再打开
+    }
+    document.addEventListener('pointerdown', onDocPointerDown, true)
+    document.addEventListener('keydown', onDocKeyDown, true)
+    return () => {
+      document.removeEventListener('pointerdown', onDocPointerDown, true)
+      document.removeEventListener('keydown', onDocKeyDown, true)
+    }
+  }, [menuOpen])
+
+  // 菜单打开后把焦点放到第一个菜单项：↑↓ / Enter 立刻可用。
+  useEffect(() => {
+    if (!menuOpen) return
+    menuRef.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true })
+  }, [menuOpen])
+
+  // 球 ⇄ 卡片切换的收尾。用 useLayoutEffect：球被拖到窗口边角再展开时，第一帧若按旧 geom 画，
+  // 卡片会被画出屏幕，要在浏览器绘制之前就把位置纠正过来。
+  useLayoutEffect(() => {
+    if (minimized) {
+      // 刚收成球：清掉上一轮的拖动标记与双击计时（dragState 是模块级的，标题栏点击也在用）。
+      ballMovedRef.current = false
+      dragState.lastClickAt = 0
+      return
+    }
+    setMenuOpen(false) // 卡片一展开（含被日程提醒横幅自动拉开），菜单随之消失
+    if (!ballMovedRef.current) return
+    ballMovedRef.current = false
+    const geom = uiStore.getSnapshot().geom
+    if (geom.x === null || geom.y === null) return // 球没被动过时 geom 才是 null，这里是保险
+    const cardWidth = geom.w ?? DEF_W
+    const ball = clampBallPos(geom.x + ballOffsetX(cardWidth), geom.y)
+    uiStore.setGeom({ ...geom, ...cardPosFromBall(ball.x, ball.y, cardWidth, geom.h) }, true)
+  }, [minimized])
+
   // 定位两种模式：自由模式（拖过，钳制进视口）优先；锚定模式贴对话内容列右缘
   // （从 dock 锚点向上找第一个 ≥500px 宽的祖先，即对话列），缺失时回退窗口右缘。
+  // 最小化时 x / y 是球的左上角：球贴在卡片右上角（见 ballOffsetX），钳制改用「整颗留屏」的 clampBallPos。
   let x: number
   let y: number
   if (state.geom.x !== null && state.geom.y !== null) {
-    const clamped = clampPos(state.geom.x, state.geom.y, width, height ?? (minimized ? COLLAPSED_H : 220))
-    x = clamped.x
-    y = clamped.y
+    if (minimized) {
+      const ball = clampBallPos(state.geom.x + ballOffsetX(width), state.geom.y)
+      x = ball.x
+      y = ball.y
+    } else {
+      const clamped = clampPos(state.geom.x, state.geom.y, width, height ?? 220)
+      x = clamped.x
+      y = clamped.y
+    }
   } else {
     let anchorRight = NaN
     let el: HTMLElement | null = document.getElementById(MARKER_ID)
@@ -2340,9 +2468,16 @@ function AlmanacPanel(): ReactElement {
       }
       el = el.parentElement
     }
-    x = Number.isFinite(anchorRight)
-      ? Math.max(12, Math.min(anchorRight - width, window.innerWidth - width - 12))
-      : window.innerWidth - width - 20
+    if (minimized) {
+      // 锚定模式下的球：贴对话列右缘（与锚定卡片的右缘对齐），不跑到内容列中间去。
+      x = Number.isFinite(anchorRight)
+        ? Math.max(12, Math.min(anchorRight - BALL_SIZE, window.innerWidth - BALL_SIZE - 12))
+        : window.innerWidth - BALL_SIZE - 20
+    } else {
+      x = Number.isFinite(anchorRight)
+        ? Math.max(12, Math.min(anchorRight - width, window.innerWidth - width - 12))
+        : window.innerWidth - width - 20
+    }
     y = DEFAULT_TOP
   }
 
@@ -2376,7 +2511,7 @@ function AlmanacPanel(): ReactElement {
       dragState.baseX + dx,
       dragState.baseY + dy,
       width,
-      height ?? (minimized ? COLLAPSED_H : 220),
+      height ?? 220,
     )
     uiStore.setGeom({ ...uiStore.getSnapshot().geom, x: next.x, y: next.y })
   }
@@ -2396,6 +2531,68 @@ function AlmanacPanel(): ReactElement {
     const isSecond = now - dragState.lastClickAt < 300
     dragState.lastClickAt = isSecond ? 0 : now
     if (!isSecond && snap.data !== null) uiStore.set({ minimized: !minimized }, { persist: true })
+  }
+
+  // —— 太极球的拖动与点击（0.37.0）——
+  // 球本身就是 <button>，标题栏那套「pointerdown 命中按钮就放行」在这里用不上，所以点击统一在
+  // pointerup 里判定（位移没超过 CLICK_SLOP 就算点击）；键盘触发走 onKeyDown。不挂 onClick：
+  // 鼠标点击也会合成 click，两条路会各触发一次。
+  const onBallPointerDown = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+    if (event.button !== 0) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    dragState.mode = 'drag'
+    dragState.moved = false
+    dragState.startX = event.clientX
+    dragState.startY = event.clientY
+    dragState.baseX = rect.left
+    dragState.baseY = rect.top
+    event.currentTarget.setPointerCapture(event.pointerId)
+    event.preventDefault()
+  }
+  const onBallPointerMove = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+    if (dragState.mode !== 'drag') return
+    const dx = event.clientX - dragState.startX
+    const dy = event.clientY - dragState.startY
+    if (!dragState.moved && Math.hypot(dx, dy) <= CLICK_SLOP) return
+    if (!dragState.moved) {
+      // 从「可能是点击」变成「确实是拖动」：收起菜单，并记住球挪过（展开卡片时要据此重新落位）
+      dragState.moved = true
+      ballMovedRef.current = true
+      setMenuOpen(false)
+    }
+    // 拖动只改卡片的 geom：球的 x 减回横向偏移，才是卡片左上角的 x
+    const next = clampBallPos(dragState.baseX + dx, dragState.baseY + dy)
+    uiStore.setGeom({ ...uiStore.getSnapshot().geom, x: next.x - ballOffsetX(width), y: next.y })
+  }
+  const onBallPointerUp = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+    if (dragState.mode !== 'drag') return
+    dragState.mode = 'idle'
+    event.currentTarget.releasePointerCapture(event.pointerId)
+    if (dragState.moved) {
+      uiStore.setGeom({ ...uiStore.getSnapshot().geom }, true) // 拖完落盘
+      dragState.lastClickAt = 0
+      return
+    }
+    // 未移动 = 点击 → 开 / 关菜单。pointerdown 调了 preventDefault，焦点不一定会落到按钮上，
+    // 这里显式聚焦，键盘才有落点；双击的第二下同样吞掉（第一下已打开，再切一次等于没反应）。
+    const now = Date.now()
+    const isSecond = now - dragState.lastClickAt < 300
+    dragState.lastClickAt = isSecond ? 0 : now
+    if (isSecond) return
+    event.currentTarget.focus({ preventScroll: true })
+    setMenuOpen(open => !open)
+  }
+  const onBallKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>): void => {
+    if (event.key === 'ArrowDown') {
+      // ↓ 直接打开菜单（打开后焦点会落到第一项，见上方 effect）
+      event.preventDefault()
+      setMenuOpen(true)
+      return
+    }
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    // 原生 <button> 按 Enter / 空格还会再合成一次 click；球不挂 onClick，所以不会重复触发
+    event.preventDefault()
+    setMenuOpen(open => !open)
   }
 
   // —— 缩放（右下角握把） ——
@@ -2481,6 +2678,135 @@ function AlmanacPanel(): ReactElement {
         : { maxHeight: Math.max(MIN_H, window.innerHeight - y - VIEWPORT_GAP) }),
   }
 
+  // —— 最小化 = 太极球（0.37.0）——
+  // 外层 wrapper 只负责定位与承载，不裁切（菜单要弹到球外面）；球本体是 <button>，
+  // 整颗球既是拖动把手又是菜单开关；菜单是球的兄弟节点（不能放进 <button> 里）。
+  if (minimized) {
+    const motion = prefersReducedMotion() ? 'none' : undefined
+    // 菜单默认右对齐球、往左展开——球贴着对话列右缘是常态，往右弹会出屏；
+    // 只有球离左边缘太近、右对齐放不下时才改成左对齐。纵向同理：下方放不下整份菜单就翻到球上方。
+    const menuAlignLeft = x + BALL_SIZE - BALL_MENU_W < 8
+    const menuOpenUp = y + BALL_SIZE + BALL_MENU_GAP + BALL_MENU_H > window.innerHeight - 8
+    const notCheckedIn = checkinState.lastCheckIn !== todayYmd()
+    const menuItemStyle: CSSProperties = {
+      display: 'flex', alignItems: 'center', width: '100%', height: BALL_MENU_ROW_H, padding: '0 12px',
+      border: 'none', borderRadius: 6, background: 'transparent', textAlign: 'left', cursor: 'pointer',
+      fontFamily: 'inherit', fontSize: 12, whiteSpace: 'nowrap',
+      // 菜单项始终在 DOM 里，靠 menuOpen 翻转 opacity / transform 触发 transition——
+      // 不需要 @keyframes（inline style 写不了），也不需要注入 <style>。
+      opacity: menuOpen ? 1 : 0,
+      transform: menuOpen ? 'none' : 'translateY(-4px)',
+      transition: motion === 'none' ? 'none' : 'opacity 150ms ease-out, transform 150ms ease-out',
+    }
+    /** 菜单项逐个滑入的延迟：打开时按顺序错开，关闭时不等。 */
+    const itemDelay = (index: number): string => (menuOpen && motion !== 'none' ? `${index * 18}ms` : '0ms')
+    /** 点菜单项 = 收起菜单 + 以指定状态展开卡片（和标题栏「卡」「我」按钮做的是同一件事）。 */
+    const openCard = (next: Partial<UiState>): void => {
+      setMenuOpen(false)
+      uiStore.set({ ...next, minimized: false }, { persist: true })
+    }
+    return (
+      <div style={{
+        ...NO_DRAG, ...paperVars(paper),
+        position: 'absolute', left: x, top: y, width: BALL_SIZE, height: BALL_SIZE, pointerEvents: 'auto',
+      }}>
+        <button
+          ref={ballRef}
+          type="button"
+          aria-label="黄历功能菜单"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          title="点击展开功能菜单 · 拖动可移动位置"
+          onPointerDown={onBallPointerDown}
+          onPointerMove={onBallPointerMove}
+          onPointerUp={onBallPointerUp}
+          onKeyDown={onBallKeyDown}
+          style={{
+            ...panelBaseStyle, ...paperChrome,
+            position: 'relative', zIndex: 1,
+            width: BALL_SIZE, height: BALL_SIZE, padding: 0, border: 'none', borderRadius: '50%',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            // 圆形之外不裁切：未打卡小红点要探出球的边缘
+            overflow: 'visible',
+            color: paper.ink, cursor: 'pointer', userSelect: 'none', touchAction: 'none',
+          }}
+        >
+          {/* 太极随菜单开合转 180°：挂载后一直都在，transform 一变 transition 就生效 */}
+          <span style={{ display: 'inline-flex', transform: menuOpen ? 'rotate(180deg)' : 'rotate(0deg)', transition: motion === 'none' ? 'none' : 'transform 240ms ease' }}>
+            <AlmanacGlyph size={28} color={paper.red} />
+          </span>
+          {notCheckedIn && (
+            // 今日未打卡的提示：替代原来最小化标题条上「卡」按钮的朱红
+            <span aria-hidden="true" style={{ position: 'absolute', top: 1, right: 1, width: 9, height: 9, borderRadius: '50%', background: paper.red, boxShadow: `0 0 0 1.5px ${paper.bg}` }} />
+          )}
+        </button>
+        <div
+          ref={menuRef}
+          role="menu"
+          aria-label="黄历功能"
+          onBlur={(event) => {
+            // Tab 把焦点移出「菜单 + 球」之外时收起（焦点在两者之间移动不算）
+            const next = event.relatedTarget
+            if (next instanceof Node && (event.currentTarget.contains(next) || ballRef.current?.contains(next))) return
+            setMenuOpen(false)
+          }}
+          onKeyDown={(event) => {
+            // ↑ ↓ 在菜单项之间循环移动焦点；焦点不在任何一项上时，↓ 落到第一项、↑ 落到最后一项
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+            event.preventDefault()
+            const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button'))
+            const index = items.indexOf(document.activeElement as HTMLButtonElement)
+            const step = event.key === 'ArrowDown' ? 1 : -1
+            const nextIndex = index < 0 ? (step > 0 ? 0 : items.length - 1) : (index + step + items.length) % items.length
+            items[nextIndex]?.focus({ preventScroll: true })
+          }}
+          style={{
+            position: 'absolute', zIndex: 2, width: BALL_MENU_W, padding: 4,
+            ...(menuAlignLeft ? { left: 0 } : { right: 0 }),
+            ...(menuOpenUp ? { bottom: BALL_SIZE + BALL_MENU_GAP } : { top: BALL_SIZE + BALL_MENU_GAP }),
+            border: `1px solid ${paper.line2}`, borderRadius: 10, background: paper.bg, backgroundImage: PAPER_GRAIN,
+            boxShadow: dark ? '0 10px 28px rgba(0, 0, 0, 0.5)' : '0 8px 24px rgba(60, 45, 20, 0.18)',
+            color: paper.ink,
+            // 关着时 visibility:hidden —— 菜单项是 <button>，隐藏后不再可聚焦，也不会被读屏读到
+            opacity: menuOpen ? 1 : 0,
+            transform: menuOpen ? 'none' : 'translateY(-4px)',
+            visibility: menuOpen ? 'visible' : 'hidden',
+            pointerEvents: menuOpen ? 'auto' : 'none',
+            transition: motion === 'none' ? 'none' : 'opacity 150ms ease-out, transform 150ms ease-out',
+          }}
+        >
+          {BALL_MENU_ITEMS.map((item, index) => (
+            <button
+              key={item.view}
+              type="button"
+              role="menuitem"
+              style={{
+                ...menuItemStyle,
+                // 当前视图对应的项用旧金高亮，与标题栏「卡」「我」按钮选中态同一套色
+                color: view === item.view ? paper.gold : paper.ink2,
+                fontWeight: view === item.view ? 600 : 400,
+                transitionDelay: itemDelay(index),
+              }}
+              onClick={() => { openCard({ view: item.view }) }}
+            >
+              {item.label}
+              {item.view === 'checkin' && notCheckedIn && (
+                <span aria-hidden="true" style={{ marginLeft: 'auto', width: 6, height: 6, borderRadius: '50%', background: paper.red }} />
+              )}
+            </button>
+          ))}
+          <div role="separator" style={{ height: 1, margin: '3px 8px', background: paper.line }} />
+          <button type="button" role="menuitem" style={{ ...menuItemStyle, color: paper.ink2, transitionDelay: itemDelay(BALL_MENU_ITEMS.length) }} onClick={() => { openCard({}) }}>
+            展开
+          </button>
+          <button type="button" role="menuitem" style={{ ...menuItemStyle, color: paper.ink2, transitionDelay: itemDelay(BALL_MENU_ITEMS.length + 1) }} onClick={() => { setMenuOpen(false); uiStore.set({ hidden: true }, { persist: true }) }}>
+            隐藏
+          </button>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div ref={panelRef} style={panelStyle}>
       {/* 背景装饰（0.23.1）：CC0 竖幅古画整卡铺底（cover，自下而上显现），不再留下半截空白 */}
@@ -2501,8 +2827,8 @@ function AlmanacPanel(): ReactElement {
       </div>
       {/* 标题栏：拖动把手 + 点击/双击整行展开收起 + 最小化/关闭 */}
       <div
-        style={{ ...headerBarStyle, cursor: minimized ? 'pointer' : 'move' }}
-        title={minimized ? '点击或双击展开 · 拖动可移动位置' : '点击或双击收起 · 拖动可移动位置'}
+        style={headerBarStyle}
+        title="点击或双击收起为太极球 · 拖动可移动位置"
         onPointerDown={onHeaderPointerDown}
         onPointerMove={onHeaderPointerMove}
         onPointerUp={onHeaderPointerUp}
@@ -2575,14 +2901,14 @@ function AlmanacPanel(): ReactElement {
         >{view === 'month' ? '日' : '月'}</button>
         <button
           style={iconBtnStyle}
-          title={minimized ? '展开卡片（点击标题栏任意处也可以）' : '最小化为标题条（点击标题栏任意处也可以）'}
+          title="收起为太极球（点击标题栏任意处也可以；点球出功能菜单）"
           aria-expanded={!minimized}
-          aria-label={minimized ? '展开黄历卡片' : '收起为标题条'}
+          aria-label="收起为太极球"
           onClick={(event) => {
             event.stopPropagation()
             uiStore.set({ minimized: !minimized }, { persist: true })
           }}
-        >{minimized ? '▸' : '▾'}</button>
+        >▾</button>
         <button
           style={iconBtnStyle}
           title="隐藏（会话标题栏「黄历」按钮可再打开）"

@@ -12,7 +12,7 @@
  *
  *   独立 React 根（body 下 fixed 全幅容器，pointer-events 只落在面板上）
  *     └─ AlmanacOverlay：可拖动（标题栏按住拖）、可改大小（右下角握把）、
- *        可最小化（只留标题条）、可关闭（× / 标题栏按钮再开）
+ *        可最小化（收成太极球，点球出功能菜单）、可关闭（× / 标题栏按钮再开）
  *
  * 数据在渲染进程本地计算：lunar-javascript（纯 JS 零依赖）打进 client bundle，
  * 复用宿主半的 buildAlmanac——卡片与工具输出永远一致，零网络、零宿主往返。
