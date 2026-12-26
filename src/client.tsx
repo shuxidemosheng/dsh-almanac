@@ -106,6 +106,8 @@ const DEF_W = 372
 const COLLAPSED_H = 34
 /** 锚定模式下的默认顶部（给应用工具栏留空间，todo-plus 实测 100px 不遮挡）。 */
 const DEFAULT_TOP = 100
+/** 高度自适应时卡片底边距视口底边的最小间距（露出圆角与投影，不贴着窗口边）。 */
+const VIEWPORT_GAP = 12
 
 // —— UI 偏好与几何 store（单一快照源，localStorage 持久化） ——
 
@@ -2469,7 +2471,14 @@ function AlmanacPanel(): ReactElement {
     width,
     display: 'flex',
     flexDirection: 'column',
-    ...(height !== null && !minimized ? { height } : {}),
+    ...(minimized
+      ? {}
+      : height !== null
+        ? { height }
+        // 高度自适应也要封顶在视口内：内容一多（择日候选、我的黄历表单…）卡片会随内容
+        // 长高、被窗口底边裁掉，而正文 overflowY:auto 从未溢出也就无从滚动。封顶后正文
+        // 开始滚动，标题条仍固定可见（0.36.2）。
+        : { maxHeight: Math.max(MIN_H, window.innerHeight - y - VIEWPORT_GAP) }),
   }
 
   return (
