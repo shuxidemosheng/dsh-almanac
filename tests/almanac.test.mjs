@@ -1641,6 +1641,48 @@ test('紫微庙旺（0.40.0）：十四主星全标庙旺，辅煞不标；1998-
   assert.ok(renderBazi(buildBazi({ year: 1998, month: 8, day: 23, hour: 14, ziwei: true })).includes('紫微(得)'))
 })
 
+// —— 0.40.0：紫微四层十二神 ——
+
+test('紫微四层十二神（0.40.0）：1998-08-23 未时 男/女与 iztro 逐宫一致，无性别时长生长博士不输出', () => {
+  const byBranch = ziwei => new Map(ziwei.palaces.map(palace => [palace.branch, palace]))
+  const male = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'male', ziwei: true }).ziwei
+  const m = byBranch(male)
+  // 金四局，戊寅年（阳年）：阳男顺行——长生、博士均在巳
+  assert.equal(m.get('巳').changSheng, '长生')
+  assert.equal(m.get('巳').boShi, '博士')
+  assert.equal(m.get('午').changSheng, '沐浴')
+  assert.equal(m.get('丑').changSheng, '墓')
+  assert.equal(m.get('丑').boShi, '病符')
+  // 将前（年支寅：寅午戌将星在午，顺行）；岁前（年支寅起岁建，顺行）
+  assert.equal(m.get('午').jiangQian, '将星')
+  assert.equal(m.get('寅').jiangQian, '指背')
+  assert.equal(m.get('寅').suiQian, '岁建')
+  assert.equal(m.get('丑').suiQian, '病符')
+
+  const female = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'female', ziwei: true }).ziwei
+  const f = byBranch(female)
+  // 阳女逆行：长生仍在巳、逆行；博士在巳、逆行
+  assert.equal(f.get('巳').changSheng, '长生')
+  assert.equal(f.get('丑').changSheng, '帝旺')
+  assert.equal(f.get('丑').boShi, '将军')
+  // 将前/岁前不随性别变
+  assert.equal(f.get('午').jiangQian, '将星')
+  assert.equal(f.get('寅').suiQian, '岁建')
+
+  // 无性别：长生、博士不输出；将前、岁前照出
+  const plain = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, ziwei: true }).ziwei
+  const p = byBranch(plain)
+  assert.equal(p.get('巳').changSheng, undefined)
+  assert.equal(p.get('巳').boShi, undefined)
+  assert.equal(p.get('午').jiangQian, '将星')
+  assert.equal(p.get('寅').suiQian, '岁建')
+  for (const palace of plain.palaces) {
+    assert.ok(palace.jiangQian !== undefined && palace.suiQian !== undefined)
+  }
+  // 文本渲染带十二神
+  assert.ok(renderBazi(buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'male', ziwei: true })).includes('长生墓'))
+})
+
 // —— 0.11.0：真太阳时与夏令时 ——
 
 test('真太阳时：夏令时期间回拨 60 分钟，时柱随之退一位', () => {

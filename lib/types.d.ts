@@ -351,6 +351,14 @@ export interface ZiweiPalace {
     ganZhi: string;
     /** 宫内星曜（主星在前） */
     stars: ZiweiStar[];
+    /** 长生十二神（0.40.0；需性别定顺逆，未提供时不出现） */
+    changSheng?: string;
+    /** 博士十二神（0.40.0；需性别定顺逆，未提供时不出现） */
+    boShi?: string;
+    /** 将前十二神（0.40.0，不分顺逆） */
+    jiangQian?: string;
+    /** 岁前十二神（0.40.0，不分顺逆） */
+    suiQian?: string;
 }
 export interface ZiweiChart {
     /** 五行局，如 "水二局" */

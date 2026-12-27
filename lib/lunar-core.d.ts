@@ -203,6 +203,8 @@ export declare function buildZiweiAtClock(input: {
     dst?: 'auto' | 'off';
     /** 闰月口径（0.14.0）：split 折中法（默认）| current 全按本月 | next 全按下月 */
     leapMonthRule?: ZiweiLeapMonthRule;
+    /** 性别（0.40.0）：长生、博士十二神顺逆用 */
+    gender?: 'male' | 'female';
 }): import('./types.js').ZiweiChart;
 /** 生肖的合法取值（fortune_draw 的 zodiac 参数用）。 */
 export declare const ZODIAC_LIST: readonly string[];

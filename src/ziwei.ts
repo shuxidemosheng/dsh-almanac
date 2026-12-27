@@ -106,6 +106,34 @@ const BRIGHTNESS: Readonly<Record<string, string>> = {
 }
 
 /**
+ * 四层十二神（0.40.0）：长生、博士、将前、岁前。
+ *
+ * 各表按「起宫顺序顺行排列」12 名，宫位落神 = 表[(宫下标 - 起宫下标) * 方向 mod 12]，
+ * 方向：阳男阴女顺行（+1）、阴男阳女逆行（-1）——只影响长生、博士；将前、岁前一律顺行。
+ * 起宫（已与 iztro 2.7.1 逐宫对拍）：
+ *   长生：水二局 / 土五局在申，木三局在亥，金四局在巳，火六局在寅；
+ *   博士：禄存所在宫（年干定）；
+ *   将前：年支三合——寅午戌在午、申子辰在子、巳酉丑在酉、亥卯未在卯；
+ *   岁前：年支（岁建起）。
+ * 长生、博士需要性别定顺逆；未提供性别时这两层不输出。
+ */
+const CHANG_SHENG_12 = ['长生', '沐浴', '冠带', '临官', '帝旺', '衰', '病', '死', '墓', '绝', '胎', '养'] as const
+const BO_SHI_12 = ['博士', '力士', '青龙', '小耗', '将军', '奏书', '飞廉', '喜神', '病符', '大耗', '伏兵', '官府'] as const
+const JIANG_QIAN_12 = ['将星', '攀鞍', '岁驿', '息神', '华盖', '劫煞', '灾煞', '天煞', '指背', '咸池', '月煞', '亡神'] as const
+const SUI_QIAN_12 = ['岁建', '晦气', '丧门', '贯索', '官符', '小耗', '大耗', '龙德', '白虎', '天德', '吊客', '病符'] as const
+
+/** 长生十二神起宫（按五行局）：水二 / 土五在申（下标 8），木三在亥（11），金四在巳（5），火六在寅（2）。 */
+const CHANG_SHENG_START: Readonly<Record<number, number>> = { 2: 8, 3: 11, 4: 5, 5: 8, 6: 2 }
+
+/** 将前十二神起宫（按年支三合局）：寅午戌在午（6）、申子辰在子（0）、巳酉丑在酉（9）、亥卯未在卯（3）。 */
+const JIANG_QIAN_START: Readonly<Record<string, number>> = {
+  寅: 6, 午: 6, 戌: 6,
+  申: 0, 子: 0, 辰: 0,
+  巳: 9, 酉: 9, 丑: 9,
+  亥: 3, 卯: 3, 未: 3,
+}
+
+/**
  * 命主（按命宫地支）。
  * 子贪狼、丑亥巨门、寅戌禄存、卯酉文曲、辰申廉贞、巳未武曲、午破军。
  */
@@ -234,6 +262,11 @@ export interface ZiweiInput {
    * - `next`：整个闰月都按下月（闰腊月无下月，仍按十二月）
    */
   leapMonthRule?: ZiweiLeapMonthRule
+  /**
+   * 性别（0.40.0）：定长生、博士十二神的顺逆——阳男阴女顺行、阴男阳女逆行。
+   * 未提供时这两层不输出（将前、岁前不分顺逆，照常输出）。
+   */
+  gender?: 'male' | 'female'
 }
 
 /**
@@ -356,6 +389,17 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
     }
   }
 
+  // 四层十二神（0.40.0）：方向由「年干阴阳 + 性别」定（阳男阴女顺、阴男阳女逆）；未提供性别时长生长、博士不输出。
+  const yangYear = '甲丙戊庚壬'.includes(yearStem)
+  const forward = input.gender === undefined
+    ? undefined
+    : (yangYear && input.gender === 'male') || (!yangYear && input.gender === 'female')
+  const direction = forward === undefined ? undefined : forward ? 1 : -1
+  const changShengStart = CHANG_SHENG_START[ju]
+  const luIndex = luBranch === undefined ? undefined : BRANCHES.indexOf(luBranch as (typeof BRANCHES)[number])
+  const jiangQianStart = JIANG_QIAN_START[yearBranch]
+  const suiQianStart = BRANCHES.indexOf(yearBranch as (typeof BRANCHES)[number])
+
   // 铺十二宫：从命宫起逆排。
   const palaces: ZiweiPalace[] = PALACES.map((name, offset) => {
     const index = ring(mingIndex - offset)
@@ -365,12 +409,22 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
       const rank = (star: ZiweiStar): number => (star.type === '主星' ? 0 : star.type === '吉星' ? 1 : 2)
       return rank(a) - rank(b)
     })
-    return {
+    const palace: ZiweiPalace = {
       name,
       branch: BRANCHES[index],
       ganZhi: `${STEMS[(yinStemIndex + ring(index - 2)) % 10]}${BRANCHES[index]}`,
       stars: ordered,
     }
+    // 十二神：落神 = 表[(宫下标 - 起宫下标) * 方向 mod 12]（逆行时方向为 -1）
+    if (direction !== undefined && changShengStart !== undefined) {
+      palace.changSheng = CHANG_SHENG_12[ring((index - changShengStart) * direction)]
+    }
+    if (direction !== undefined && luIndex !== undefined) {
+      palace.boShi = BO_SHI_12[ring((index - luIndex) * direction)]
+    }
+    if (jiangQianStart !== undefined) palace.jiangQian = JIANG_QIAN_12[ring(index - jiangQianStart)]
+    if (suiQianStart >= 0) palace.suiQian = SUI_QIAN_12[ring(index - suiQianStart)]
+    return palace
   })
 
   const leapNote = leapRule === 'current'
@@ -382,6 +436,7 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
   const notes: string[] = [
     '排盘含十四主星（标庙旺利陷，仅主星）、四化、左辅右弼、文昌文曲、天魁天钺、禄存、擎羊、陀罗、火星、铃星、地空、地劫、天马。',
     `${leapNote}年干支按农历年（正月初一换年），与八字的立春换年不同。`,
+    '四层十二神：长生、博士（顺逆由年干阴阳与性别定，未提供性别时不输出这两层）、将前、岁前（不分顺逆）。',
     '大限流年、格局尚未实现。',
   ]
 

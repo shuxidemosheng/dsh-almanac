@@ -49,6 +49,11 @@ export interface ZiweiInput {
      * - `next`：整个闰月都按下月（闰腊月无下月，仍按十二月）
      */
     leapMonthRule?: ZiweiLeapMonthRule;
+    /**
+     * 性别（0.40.0）：定长生、博士十二神的顺逆——阳男阴女顺行、阴男阳女逆行。
+     * 未提供时这两层不输出（将前、岁前不分顺逆，照常输出）。
+     */
+    gender?: 'male' | 'female';
 }
 /**
  * 排盘。

@@ -6457,7 +6457,7 @@ function XiaoLiuRenPanel({ replay }: { replay?: { nonce: number; params: Record<
  * 因此不能复用八字排出的四柱；`buildZiweiAtClock` 内部已处理这个口径，
  * 并在构造农历之前完成经度/夏令时校正——校正跨日时农历日期也要跟着退。
  */
-function ziweiFromSolar(date: string, hour: number, longitude?: number, leapRule?: ZiweiLeapMonthRule): ZiweiChart {
+function ziweiFromSolar(date: string, hour: number, longitude?: number, leapRule?: ZiweiLeapMonthRule, gender?: 'male' | 'female'): ZiweiChart {
   const parts = date.split('-').map(Number)
   if (parts.length !== 3 || parts.some(value => !Number.isFinite(value))) {
     throw new Error('日期格式应为 1998-08-23')
@@ -6471,6 +6471,7 @@ function ziweiFromSolar(date: string, hour: number, longitude?: number, leapRule
     minute: 0,
     ...(longitude === undefined ? {} : { longitude }),
     ...(leapRule === undefined ? {} : { leapMonthRule: leapRule }),
+    ...(gender === undefined ? {} : { gender }),
   })
 }
 
@@ -6572,6 +6573,14 @@ function ZiweiCell({ palace }: { palace: ZiweiPalace }): ReactElement {
           )}
         </div>
       ))}
+      {(palace.changSheng !== undefined || palace.boShi !== undefined || palace.jiangQian !== undefined || palace.suiQian !== undefined) && (
+        <div style={{ marginTop: 3, fontSize: 9, lineHeight: 1.45, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+          {palace.changSheng !== undefined && <span style={{ marginRight: 4 }}>长·{palace.changSheng}</span>}
+          {palace.boShi !== undefined && <span style={{ marginRight: 4 }}>博·{palace.boShi}</span>}
+          {palace.jiangQian !== undefined && <span style={{ marginRight: 4 }}>将·{palace.jiangQian}</span>}
+          {palace.suiQian !== undefined && <span>岁·{palace.suiQian}</span>}
+        </div>
+      )}
     </div>
   )
 }
@@ -6684,7 +6693,7 @@ function ZiweiBoard({ chart, leapCompare, solarCompare, caseParams }: { chart: Z
           <div style={{ marginTop: 6, fontSize: 11, lineHeight: 1.9, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
             <div>底色：命宫 朱红边框 + 7% 浅红；三方四正（命宫、财帛、官禄、迁移）6% 淡金</div>
             <div>四化：色块徽章（禄 绿 · 权 蓝 · 科 青 · 忌 红）</div>
-            <div>主星标庙旺利陷（庙/旺/得/利/平/不/陷，仅主星）；大限流年、格局未做。</div>
+            <div>主星标庙旺利陷（庙/旺/得/利/平/不/陷，仅主星）；十二神：长=长生 博=博士 将=将前 岁=岁前（长生/博士顺逆由性别定）；大限流年、格局未做。</div>
           </div>
         )}
       </div>
@@ -6699,11 +6708,12 @@ function ZiweiPanel({ replay }: { replay?: { nonce: number; params: Record<strin
   const [hour, setHour] = useState('')
   const [longitude, setLongitude] = useState('')
   const [leapRule, setLeapRule] = useState<ZiweiLeapMonthRule>('split')
+  const [gender, setGender] = useState<'male' | 'female'>('male')
   const [hint, setHint] = useState('')
   const { items: recent, remember, forget } = useRecent('ziwei')
 
   // 排盘逻辑抽成带参函数：按钮、示例、点击「最近排过」三条路径共用
-  const runCast = (dayRaw: string, hourRaw: string, lngRaw: string, ruleRaw?: string): void => {
+  const runCast = (dayRaw: string, hourRaw: string, lngRaw: string, ruleRaw?: string, genderRaw?: string): void => {
     const day = dayRaw.trim()
     if (day === '') {
       setHint('紫微需要出生日期，格式 1998-08-23')
@@ -6729,31 +6739,34 @@ function ZiweiPanel({ replay }: { replay?: { nonce: number; params: Record<strin
     // 闰月口径：split 折中法（默认）/ current 全按本月 / next 全按下月
     const rule: ZiweiLeapMonthRule = ruleRaw === 'current' || ruleRaw === 'next' ? ruleRaw : 'split'
     const ruleShort = ZIWEI_LEAP_RULES.find(option => option.value === rule)?.short ?? '折中'
+    // 性别（0.40.0）：长生、博士十二神的顺逆；默认男
+    const sex: 'male' | 'female' = genderRaw === 'female' ? 'female' : 'male'
     try {
       setHint('')
-      const next = ziweiFromSolar(day, hourNum, lng.value, rule)
+      const next = ziweiFromSolar(day, hourNum, lng.value, rule, sex)
       setChart(next)
       setDate(day)
       setHour(hourText)
       setLongitude(lngText)
       setLeapRule(rule)
+      setGender(sex)
       remember({
-        key: `${day}|${hourText}|${lngText}|${rule}`,
-        label: `${day} ${hourText}时${lngText === '' ? '' : ` · 经度 ${lngText}`}${rule === 'split' ? '' : ` · 闰月${ruleShort}`} · ${next.wuXingJu} 命宫${next.mingGong}`,
-        params: { date: day, hour: hourText, longitude: lngText, leapRule: rule },
+        key: `${day}|${hourText}|${lngText}|${rule}|${sex}`,
+        label: `${day} ${hourText}时${lngText === '' ? '' : ` · 经度 ${lngText}`}${rule === 'split' ? '' : ` · 闰月${ruleShort}`} · ${sex === 'male' ? '男' : '女'} · ${next.wuXingJu} 命宫${next.mingGong}`,
+        params: { date: day, hour: hourText, longitude: lngText, leapRule: rule, gender: sex },
       })
     } catch (error) {
       setHint(error instanceof Error ? error.message : '排盘失败')
     }
   }
 
-  const cast = (): void => { runCast(date, hour, longitude, leapRule) }
+  const cast = (): void => { runCast(date, hour, longitude, leapRule, gender) }
 
   // 0.28.0：卦例库「重排」回填（同一出生时间 + 经度 + 闰月口径重算）
   useEffect(() => {
     if (replay === undefined) return
     const p = replay.params
-    runCast(p.date ?? '', p.hour ?? '', p.longitude ?? '', p.leapRule)
+    runCast(p.date ?? '', p.hour ?? '', p.longitude ?? '', p.leapRule, p.gender)
   }, [replay?.nonce])
 
   // 0.28.0：紫微口径对照（只列差异，不判哪套更准）——按当前输入现算，不另存
@@ -6819,6 +6832,28 @@ function ZiweiPanel({ replay }: { replay?: { nonce: number; params: Record<strin
           })}
         </div>
 
+        {/* 性别（0.40.0）：长生、博士十二神的顺逆——阳男阴女顺行、阴男阳女逆行 */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
+          <span style={{ flexShrink: 0 }}>性别</span>
+          {([['male', '男'], ['female', '女']] as const).map(([value, label]) => {
+            const active = gender === value
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => { setGender(value) }}
+                style={{
+                  flex: 1, padding: '4px 0', fontSize: 11, cursor: 'pointer',
+                  borderRadius: 'var(--dsw-radius-sm, 8px)',
+                  border: `1px solid ${active ? 'var(--dsw-alias-brand-primary, #b4291f)' : 'var(--dsw-alias-border-l2, rgba(128,128,128,0.32))'}`,
+                  background: active ? 'color-mix(in srgb, var(--dsw-alias-brand-primary, #b4291f) 10%, transparent)' : 'transparent',
+                  color: active ? 'var(--dsw-alias-brand-primary, #b4291f)' : 'var(--dsw-alias-label-secondary, #6b7280)',
+                }}
+              >{label}</button>
+            )
+          })}
+        </div>
+
         <button
           type="button"
           onClick={cast}
@@ -6832,18 +6867,18 @@ function ZiweiPanel({ replay }: { replay?: { nonce: number; params: Record<strin
           }}
         >排盘</button>
 
-        <ExampleButton onClick={() => { runCast('1998-08-23', '14', '', 'split') }} />
+        <ExampleButton onClick={() => { runCast('1998-08-23', '14', '', 'split', 'male') }} />
 
         {hint !== '' && <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-error, #dc2626)' }}>{hint}</div>}
 
         <RecentChips
           items={recent}
-          onPick={entry => { runCast(entry.params.date ?? '', entry.params.hour ?? '', entry.params.longitude ?? '', entry.params.leapRule ?? 'split') }}
+          onPick={entry => { runCast(entry.params.date ?? '', entry.params.hour ?? '', entry.params.longitude ?? '', entry.params.leapRule ?? 'split', entry.params.gender ?? 'male') }}
           onClear={forget}
         />
 
         <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
-          公历日期按农历年干支起盘。时辰决定命宫与身宫，不能留空；经度仅用于真太阳时校正，不填按钟表时间。闰月口径默认折中法（初一至十五本月、十六至三十下月），可切换为全按本月/下月。
+          公历日期按农历年干支起盘。时辰决定命宫与身宫，不能留空；经度仅用于真太阳时校正，不填按钟表时间。闰月口径默认折中法（初一至十五本月、十六至三十下月），可切换为全按本月/下月。性别用于长生、博士十二神顺逆（阳男阴女顺行、阴男阳女逆行）。
         </div>
       </div>
 
@@ -6857,7 +6892,7 @@ function ZiweiPanel({ replay }: { replay?: { nonce: number; params: Record<strin
               </div>
             </div>
           )
-          : <ZiweiBoard chart={chart} leapCompare={leapCompare} solarCompare={solarCompare} caseParams={{ date, hour, longitude, leapRule }} />}
+          : <ZiweiBoard chart={chart} leapCompare={leapCompare} solarCompare={solarCompare} caseParams={{ date, hour, longitude, leapRule, gender }} />}
       </div>
     </div>
   )

@@ -135,7 +135,13 @@ export function ziweiAskPrompt(chart: ZiweiChart): string {
     const stars = palace.stars.length === 0
       ? '（空宫）'
       : palace.stars.map(star => `${star.name}${star.brightness === undefined ? '' : `（${star.brightness}）`}${star.hua !== undefined && star.hua !== '' ? `化${star.hua}` : ''}`).join('、')
-    lines.push(`  ${palace.name}（${palace.branch}·${palace.ganZhi}）：${stars}`)
+    const gods = [
+      palace.changSheng === undefined ? '' : `长生${palace.changSheng}`,
+      palace.boShi === undefined ? '' : `博士${palace.boShi}`,
+      palace.jiangQian === undefined ? '' : `将前${palace.jiangQian}`,
+      palace.suiQian === undefined ? '' : `岁前${palace.suiQian}`,
+    ].filter(item => item !== '').join(' ')
+    lines.push(`  ${palace.name}（${palace.branch}·${palace.ganZhi}）：${stars}${gods === '' ? '' : `；${gods}`}`)
   }
   lines.push('注：本盘只排命身宫、十二宫、主星（含庙旺利陷）与四化，不含大限流年与格局，请不要臆造这些内容。')
   lines.push(COMMON_TAIL)

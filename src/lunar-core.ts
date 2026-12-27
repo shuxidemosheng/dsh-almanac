@@ -1143,6 +1143,8 @@ export function buildBazi(input: BaziInput): import('./types.js').BaziChart {
       hourOrdinal: hourBranchOrdinal(h),
       isLeapMonth: rawMonth < 0,
       ...(input.ziweiLeapMonth === undefined ? {} : { leapMonthRule: input.ziweiLeapMonth }),
+      // 0.40.0：性别用于长生、博士十二神的顺逆；未提供时这两层不输出
+      ...(input.gender === undefined ? {} : { gender: input.gender }),
     })
   }
 
@@ -1169,6 +1171,8 @@ export function buildZiweiAtClock(input: {
   dst?: 'auto' | 'off'
   /** 闰月口径（0.14.0）：split 折中法（默认）| current 全按本月 | next 全按下月 */
   leapMonthRule?: ZiweiLeapMonthRule
+  /** 性别（0.40.0）：长生、博士十二神顺逆用 */
+  gender?: 'male' | 'female'
 }): import('./types.js').ZiweiChart {
   const adjusted = adjustToStandardTime({
     year: input.year,
@@ -1190,6 +1194,8 @@ export function buildZiweiAtClock(input: {
     hourOrdinal: hourBranchOrdinal(adjusted.hour),
     isLeapMonth: rawMonth < 0,
     ...(input.leapMonthRule === undefined ? {} : { leapMonthRule: input.leapMonthRule }),
+    // 0.40.0：性别用于长生、博士十二神的顺逆；未提供时这两层不输出
+    ...(input.gender === undefined ? {} : { gender: input.gender }),
   })
 }
 
