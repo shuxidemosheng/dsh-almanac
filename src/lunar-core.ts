@@ -857,7 +857,7 @@ export interface BaziInput {
     minute?: number
     calendar?: 'solar' | 'lunar'
   }
-  /** 附紫微斗数排盘（0.6.0）：只排命身宫/五行局/十二宫/主星/四化，不含大限流年。 */
+  /** 附紫微斗数排盘（0.6.0）：命身宫/五行局/十二宫/主星四化；0.40.0 起含庙旺、四层十二神、大限流年小限、自化飞星。 */
   ziwei?: boolean
   /**
    * 紫微闰月口径（0.14.0）：split 折中法（默认）| current 全按本月 | next 全按下月。
