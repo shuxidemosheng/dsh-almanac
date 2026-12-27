@@ -812,7 +812,7 @@ function buildBaziTool(toolName: string) {
       gender: {
         type: 'string',
         enum: ['male', 'female'],
-        description: 'Required for DaYun (大运): direction depends on gender + year-stem polarity; also sets 长生/博士十二神 direction in Ziwei (omitted -> those two layers are omitted).',
+        description: 'Required for DaYun (大运): direction depends on gender + year-stem polarity; also sets 长生/博士十二神、大限 direction and 小限 direction in Ziwei (omitted -> those layers are omitted).',
       },
       sect: {
         type: 'integer',
@@ -863,12 +863,16 @@ function buildBaziTool(toolName: string) {
       },
       ziwei: {
         type: 'boolean',
-        description: 'When true, add a 紫微斗数 chart: 命宫/身宫, 五行局, twelve palaces, fourteen major stars (with 庙旺利陷 brightness), 四化, 六吉/禄存/羊陀, 火星/铃星/地空/地劫/天马 and 命主/身主; palaces also carry 四层十二神 (changSheng/boShi need gender; jiangQian/suiQian always). No 大限流年/格局.',
+        description: 'When true, add a 紫微斗数 chart: 命宫/身宫, 五行局, twelve palaces, fourteen major stars (with 庙旺利陷 brightness), 四化, 六吉/禄存/羊陀, 火星/铃星/地空/地劫/天马 and 命主/身主; palaces also carry 四层十二神 (changSheng/boShi need gender; jiangQian/suiQian always) and 大限 daxian (needs gender); chart-level liuNian (流年干支/虚岁/流年命宫/流年四化, target year via ziweiYear) and xiaoXian (小限, needs gender). No 格局.',
       },
       ziweiLeapMonth: {
         type: 'string',
         enum: ['split', 'current', 'next'],
         description: 'Ziwei leap-month convention (only when `ziwei: true` and the lunar birth month is a leap month): split = default 折中法 (days 1-15 use the current month, 16-30 the next month), current = whole leap month uses the current month, next = whole leap month uses the next month.',
+      },
+      ziweiYear: {
+        type: 'integer',
+        description: 'Target solar year for 紫微 流年 (only when `ziwei: true`; default current year): outputs liuNian (流年干支/虚岁/流年命宫/流年四化) and xiaoXian (小限).',
       },
     },
     output: {
@@ -1119,7 +1123,37 @@ function buildBaziTool(toolName: string) {
                     boShi: { type: 'string' },
                     jiangQian: { type: 'string' },
                     suiQian: { type: 'string' },
+                    daxian: { type: 'string' },
                   },
+                },
+              },
+              liuNian: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  year: { type: 'integer', required: true },
+                  ganZhi: { type: 'string', required: true },
+                  age: { type: 'integer', required: true },
+                  mingGong: { type: 'string', required: true },
+                  siHua: {
+                    type: 'object',
+                    required: true,
+                    additionalProperties: false,
+                    properties: {
+                      lu: { type: 'string', required: true },
+                      quan: { type: 'string', required: true },
+                      ke: { type: 'string', required: true },
+                      ji: { type: 'string', required: true },
+                    },
+                  },
+                },
+              },
+              xiaoXian: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  age: { type: 'integer', required: true },
+                  branch: { type: 'string', required: true },
                 },
               },
               notes: { type: 'array', required: true, items: { type: 'string' } },

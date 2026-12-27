@@ -256,12 +256,18 @@ export function renderBazi(value: BaziChart): string {
         ? '—'
         : palace.stars.map(star => `${star.name}${star.brightness === undefined ? '' : `(${star.brightness})`}${star.hua === undefined ? '' : `(${star.hua})`}`).join(' ')
       const gods = [
+        palace.daxian === undefined ? '' : `大限${palace.daxian}岁`,
         palace.changSheng === undefined ? '' : `长生${palace.changSheng}`,
         palace.boShi === undefined ? '' : `博士${palace.boShi}`,
         palace.jiangQian === undefined ? '' : `将前${palace.jiangQian}`,
         palace.suiQian === undefined ? '' : `岁前${palace.suiQian}`,
       ].filter(item => item !== '').join(' ')
       lines.push(`${palace.name}(${palace.branch}) ${stars}${gods === '' ? '' : ` ｜ ${gods}`}`)
+    }
+    if (ziwei.liuNian !== undefined) {
+      const hua = ziwei.liuNian.siHua
+      const xiaoXian = ziwei.xiaoXian === undefined ? '' : `；小限 ${ziwei.xiaoXian.age} 岁在 ${ziwei.xiaoXian.branch}`
+      lines.push(`流年 ${ziwei.liuNian.year} ${ziwei.liuNian.ganZhi}（虚岁 ${ziwei.liuNian.age}）：流年命宫 ${ziwei.liuNian.mingGong}，流年四化 ${hua.lu}禄/${hua.quan}权/${hua.ke}科/${hua.ji}忌${xiaoXian}`)
     }
     lines.push(`> ${ziwei.notes.join(' ')}`)
   }

@@ -136,6 +136,7 @@ export function ziweiAskPrompt(chart: ZiweiChart): string {
       ? '（空宫）'
       : palace.stars.map(star => `${star.name}${star.brightness === undefined ? '' : `（${star.brightness}）`}${star.hua !== undefined && star.hua !== '' ? `化${star.hua}` : ''}`).join('、')
     const gods = [
+      palace.daxian === undefined ? '' : `大限${palace.daxian}岁`,
       palace.changSheng === undefined ? '' : `长生${palace.changSheng}`,
       palace.boShi === undefined ? '' : `博士${palace.boShi}`,
       palace.jiangQian === undefined ? '' : `将前${palace.jiangQian}`,
@@ -143,7 +144,11 @@ export function ziweiAskPrompt(chart: ZiweiChart): string {
     ].filter(item => item !== '').join(' ')
     lines.push(`  ${palace.name}（${palace.branch}·${palace.ganZhi}）：${stars}${gods === '' ? '' : `；${gods}`}`)
   }
-  lines.push('注：本盘只排命身宫、十二宫、主星（含庙旺利陷）与四化，不含大限流年与格局，请不要臆造这些内容。')
+  if (chart.liuNian !== undefined) {
+    const hua = chart.liuNian.siHua
+    lines.push(`流年：${chart.liuNian.year} ${chart.liuNian.ganZhi}（虚岁 ${chart.liuNian.age}）；流年命宫 ${chart.liuNian.mingGong}；流年四化 ${hua.lu}禄/${hua.quan}权/${hua.ke}科/${hua.ji}忌${chart.xiaoXian === undefined ? '' : `；小限 ${chart.xiaoXian.age} 岁在 ${chart.xiaoXian.branch}`}`)
+  }
+  lines.push('注：本盘只排命身宫、十二宫、主星（含庙旺利陷）、四化、四层十二神、大限、流年与小限，不含格局，请不要臆造这些内容。')
   lines.push(COMMON_TAIL)
   return lines.join('\n')
 }

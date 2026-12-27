@@ -181,6 +181,8 @@ export interface BaziInput {
      * 仅 ziwei: true 且生月为闰月时生效；不传与 0.13.0 行为一致。
      */
     ziweiLeapMonth?: ZiweiLeapMonthRule;
+    /** 紫微流年目标公历年（0.40.0，可选，默认当前年）：决定 liuNian / xiaoXian 输出。 */
+    ziweiYear?: number;
 }
 /** 排八字。历法/日期/时辰校验失败抛友好错误；性别给定时附起运与大运。 */
 export declare function buildBazi(input: BaziInput): import('./types.js').BaziChart;
@@ -205,6 +207,8 @@ export declare function buildZiweiAtClock(input: {
     leapMonthRule?: ZiweiLeapMonthRule;
     /** 性别（0.40.0）：长生、博士十二神顺逆用 */
     gender?: 'male' | 'female';
+    /** 流年目标公历年（0.40.0，可选，默认当前年）：决定 liuNian / xiaoXian 输出 */
+    ziweiYear?: number;
 }): import('./types.js').ZiweiChart;
 /** 生肖的合法取值（fortune_draw 的 zodiac 参数用）。 */
 export declare const ZODIAC_LIST: readonly string[];

@@ -14,7 +14,7 @@
  * 排盘规则采用通行本（安命宫"寅起正月顺数、子时逆数"；紫微定位用"局数除日取商余、
  * 余偶顺行余奇逆行"的公式法，已与水二局/木三局的传统表逐项核对一致）。
  */
-import type { ZiweiChart, ZiweiPalace, ZiweiStar } from './types.js'
+import type { ZiweiChart, ZiweiLiuNian, ZiweiPalace, ZiweiStar, ZiweiXiaoXian } from './types.js'
 
 /** 十二宫名（从命宫起，逆时针排）。 */
 const PALACES = ['命宫', '兄弟', '夫妻', '子女', '财帛', '疾厄', '迁移', '交友', '官禄', '田宅', '福德', '父母'] as const
@@ -131,6 +131,17 @@ const JIANG_QIAN_START: Readonly<Record<string, number>> = {
   申: 0, 子: 0, 辰: 0,
   巳: 9, 酉: 9, 丑: 9,
   亥: 3, 卯: 3, 未: 3,
+}
+
+/**
+ * 小限起宫（1 岁所在宫，按年支三合局）：寅午戌起辰（4）、申子辰起戌（10）、
+ * 巳酉丑起未（7）、亥卯未起丑（1）；男顺女逆（按性别，与年干阴阳无关——已与 iztro 对拍）。
+ */
+const XIAO_XIAN_START: Readonly<Record<string, number>> = {
+  寅: 4, 午: 4, 戌: 4,
+  申: 10, 子: 10, 辰: 10,
+  巳: 7, 酉: 7, 丑: 7,
+  亥: 1, 卯: 1, 未: 1,
 }
 
 /**
@@ -263,10 +274,15 @@ export interface ZiweiInput {
    */
   leapMonthRule?: ZiweiLeapMonthRule
   /**
-   * 性别（0.40.0）：定长生、博士十二神的顺逆——阳男阴女顺行、阴男阳女逆行。
-   * 未提供时这两层不输出（将前、岁前不分顺逆，照常输出）。
+   * 性别（0.40.0）：定长生、博士十二神的顺逆——阳男阴女顺行、阴男阳女逆行；
+   * 同时定大限顺逆（同规则）与小限方向（男顺女逆）。未提供时这些层不输出。
    */
   gender?: 'male' | 'female'
+  /**
+   * 流年（0.40.0，可选）：目标公历年的流年干支与虚岁，由调用方算好后传入。
+   * 本模块只做查表与落宫：流年命宫 = 流年地支所在宫，流年四化按流年干。
+   */
+  liuNian?: { year: number; ganZhi: string; age: number }
 }
 
 /**
@@ -424,6 +440,11 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
     }
     if (jiangQianStart !== undefined) palace.jiangQian = JIANG_QIAN_12[ring(index - jiangQianStart)]
     if (suiQianStart >= 0) palace.suiQian = SUI_QIAN_12[ring(index - suiQianStart)]
+    // 大限（0.40.0）：局数起运、每宫 10 年，从命宫起按方向顺/逆排；未提供性别时不输出。
+    if (direction !== undefined) {
+      const k = ring((index - mingIndex) * direction)
+      palace.daxian = `${ju + 10 * k}-${ju + 10 * k + 9}`
+    }
     return palace
   })
 
@@ -433,11 +454,34 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
       ? '闰月采用「全按下月」口径：整个闰月都按下月排宫（闰腊月无下月，仍按十二月）。'
       : '闰月采用折中法：初一至十五按本月、十六至三十按下月。'
 
+  // 流年（0.40.0）：流年命宫 = 流年地支所在宫；流年四化按流年干（SI_HUA 表）。
+  let liuNian: ZiweiLiuNian | undefined
+  if (input.liuNian !== undefined) {
+    const { year, ganZhi, age } = input.liuNian
+    const stem = ganZhi.slice(0, 1)
+    const branch = ganZhi.slice(1, 2)
+    const hua = SI_HUA[stem]
+    if (hua === undefined) throw new Error(`unknown liuNian stem: ${stem}`)
+    if (!BRANCHES.includes(branch as (typeof BRANCHES)[number])) throw new Error(`invalid liuNian GanZhi: ${ganZhi}`)
+    liuNian = { year, ganZhi, age, mingGong: branch, siHua: { lu: hua[0], quan: hua[1], ke: hua[2], ji: hua[3] } }
+  }
+
+  // 小限（0.40.0）：起宫按年支三合、男顺女逆（按性别）；需流年虚岁与性别。
+  let xiaoXian: ZiweiXiaoXian | undefined
+  if (liuNian !== undefined && input.gender !== undefined) {
+    const start = XIAO_XIAN_START[yearBranch]
+    if (start !== undefined) {
+      const dir = input.gender === 'male' ? 1 : -1
+      xiaoXian = { age: liuNian.age, branch: BRANCHES[ring(start + (liuNian.age - 1) * dir)] }
+    }
+  }
+
   const notes: string[] = [
     '排盘含十四主星（标庙旺利陷，仅主星）、四化、左辅右弼、文昌文曲、天魁天钺、禄存、擎羊、陀罗、火星、铃星、地空、地劫、天马。',
     `${leapNote}年干支按农历年（正月初一换年），与八字的立春换年不同。`,
     '四层十二神：长生、博士（顺逆由年干阴阳与性别定，未提供性别时不输出这两层）、将前、岁前（不分顺逆）。',
-    '大限流年、格局尚未实现。',
+    '大限起运岁 = 局数、每宫 10 年（阳男阴女顺、阴男阳女逆，需性别）；流年命宫按流年地支、流年四化按流年干；小限按年支三合起 1 岁宫、男顺女逆。',
+    '格局尚未实现。',
   ]
 
   return {
@@ -451,6 +495,8 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
     /** 身主（按年支） */
     shenZhu: SHEN_ZHU[yearBranch] ?? '',
     palaces,
+    ...(liuNian === undefined ? {} : { liuNian }),
+    ...(xiaoXian === undefined ? {} : { xiaoXian }),
     notes,
     disclaimer: '紫微斗数为传统术数，排盘按通行本推算；同一生辰在不同流派下星曜可能有出入，结果仅供娱乐参考，不构成任何决策依据。',
   }

@@ -1683,6 +1683,55 @@ test('紫微四层十二神（0.40.0）：1998-08-23 未时 男/女与 iztro 逐
   assert.ok(renderBazi(buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'male', ziwei: true })).includes('长生墓'))
 })
 
+// —— 0.40.0：紫微大限 / 流年 / 小限 ——
+
+test('紫微大限（0.40.0）：金四局 1998-08-23 未时 男顺女逆与 iztro 逐宫一致；无性别不输出', () => {
+  const male = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'male', ziwei: true, ziweiYear: 2026 }).ziwei
+  const m = new Map(male.palaces.map(palace => [palace.branch, palace.daxian]))
+  // 金四局起运 4 岁，阳男顺行：命宫丑 4-13，父母寅 14-23 …
+  assert.equal(m.get('丑'), '4-13')
+  assert.equal(m.get('寅'), '14-23')
+  assert.equal(m.get('卯'), '24-33')
+  assert.equal(m.get('子'), '114-123')
+  const female = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'female', ziwei: true, ziweiYear: 2026 }).ziwei
+  const f = new Map(female.palaces.map(palace => [palace.branch, palace.daxian]))
+  // 阳女逆行：子 14-23、亥 24-33、寅 114-123
+  assert.equal(f.get('丑'), '4-13')
+  assert.equal(f.get('子'), '14-23')
+  assert.equal(f.get('亥'), '24-33')
+  assert.equal(f.get('寅'), '114-123')
+  const plain = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, ziwei: true, ziweiYear: 2026 }).ziwei
+  for (const palace of plain.palaces) assert.equal(palace.daxian, undefined)
+})
+
+test('紫微流年与小限（0.40.0）：2026 丙午 虚岁 29、流年命宫午、流年四化；小限男申女子（iztro 口径）', () => {
+  const male = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'male', ziwei: true, ziweiYear: 2026 }).ziwei
+  assert.equal(male.liuNian.year, 2026)
+  assert.equal(male.liuNian.ganZhi, '丙午')
+  assert.equal(male.liuNian.age, 29)
+  assert.equal(male.liuNian.mingGong, '午')
+  assert.deepEqual(male.liuNian.siHua, { lu: '天同', quan: '天机', ke: '文昌', ji: '廉贞' })
+  assert.deepEqual(male.xiaoXian, { age: 29, branch: '申' })
+
+  const female = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'female', ziwei: true, ziweiYear: 2026 }).ziwei
+  assert.deepEqual(female.xiaoXian, { age: 29, branch: '子' })
+
+  // 2025 乙巳 虚岁 28；小限男未
+  const prev = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'male', ziwei: true, ziweiYear: 2025 }).ziwei
+  assert.equal(prev.liuNian.ganZhi, '乙巳')
+  assert.equal(prev.liuNian.age, 28)
+  assert.equal(prev.liuNian.mingGong, '巳')
+  assert.deepEqual(prev.xiaoXian, { age: 28, branch: '未' })
+
+  // 无性别：流年照出，小限不输出
+  const plain = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, ziwei: true, ziweiYear: 2026 }).ziwei
+  assert.equal(plain.liuNian.ganZhi, '丙午')
+  assert.equal(plain.xiaoXian, undefined)
+
+  // render 文本含流年行
+  assert.ok(renderBazi(buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'male', ziwei: true, ziweiYear: 2026 })).includes('流年 2026 丙午'))
+})
+
 // —— 0.11.0：真太阳时与夏令时 ——
 
 test('真太阳时：夏令时期间回拨 60 分钟，时柱随之退一位', () => {
@@ -2334,7 +2383,7 @@ test('发给模型解读：梅花 / 小六壬 / 紫微 / 灵签 prompt 均含关
   assert.ok(z.includes('命宫：子（丙子）'))
   assert.ok(z.includes('紫微化权'))
   assert.ok(z.includes('（空宫）'))
-  assert.ok(z.includes('不含大限流年与格局'))
+  assert.ok(z.includes('不含格局'))
   assert.ok(z.includes('不要断言吉凶'))
 
   const sign = { number: 7, title: '宋太祖黄袍加身', level: '上上', poem: ['云开月出正分明'], gloss: '前路渐明。', xiang: '云开月出之象。', items: [{ key: '家宅', value: '安' }] }

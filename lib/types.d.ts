@@ -359,6 +359,33 @@ export interface ZiweiPalace {
     jiangQian?: string;
     /** 岁前十二神（0.40.0，不分顺逆） */
     suiQian?: string;
+    /** 大限起止虚岁，如 "4-13"（0.40.0；顺逆由年干阴阳与性别定，未提供性别时不出现） */
+    daxian?: string;
+}
+/** 紫微流年（0.40.0）：指定公历年的流年干支、虚岁、流年命宫与流年四化。 */
+export interface ZiweiLiuNian {
+    /** 流年公历年 */
+    year: number;
+    /** 流年干支，如 "丙午" */
+    ganZhi: string;
+    /** 虚岁（流年公历年 - 出生农历年 + 1） */
+    age: number;
+    /** 流年命宫地支（流年地支所在宫） */
+    mingGong: string;
+    /** 流年四化（按流年干）：禄/权/科/忌 所落星名 */
+    siHua: {
+        lu: string;
+        quan: string;
+        ke: string;
+        ji: string;
+    };
+}
+/** 紫微小限（0.40.0）：虚岁所在小限宫（男顺女逆，需性别）。 */
+export interface ZiweiXiaoXian {
+    /** 虚岁 */
+    age: number;
+    /** 小限宫地支 */
+    branch: string;
 }
 export interface ZiweiChart {
     /** 五行局，如 "水二局" */
@@ -377,6 +404,10 @@ export interface ZiweiChart {
     shenZhu: string;
     /** 十二宫，自命宫起逆排 */
     palaces: ZiweiPalace[];
+    /** 流年（0.40.0，可选：调用方指定目标公历年） */
+    liuNian?: ZiweiLiuNian;
+    /** 小限（0.40.0，可选：需性别） */
+    xiaoXian?: ZiweiXiaoXian;
     notes: string[];
     disclaimer: string;
 }

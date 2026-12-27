@@ -864,6 +864,8 @@ export interface BaziInput {
    * 仅 ziwei: true 且生月为闰月时生效；不传与 0.13.0 行为一致。
    */
   ziweiLeapMonth?: ZiweiLeapMonthRule
+  /** 紫微流年目标公历年（0.40.0，可选，默认当前年）：决定 liuNian / xiaoXian 输出。 */
+  ziweiYear?: number
 }
 
 /** 地支生肖对照（schema enum 取后半部分）。 */
@@ -1135,6 +1137,10 @@ export function buildBazi(input: BaziInput): import('./types.js').BaziChart {
   // 紫微（0.6.0）：只排命身宫、五行局、十二宫、主星与四化。
   if (input.ziwei === true) {
     const rawMonth = lunar.getMonth() as number
+    // 流年（0.40.0）：目标公历年默认当前年；流年干支按该年农历年（年中取农历，确保已过春节）
+    const ziweiTargetYear = input.ziweiYear ?? new Date().getFullYear()
+    const ziweiBirthYear = lunar.getYear() as number
+    const liuNianGanZhi = Solar.fromYmd(ziweiTargetYear, 7, 1).getLunar().getYearInGanZhi() as string
     result.ziwei = buildZiwei({
       // 紫微以正月初一换年，与八字的立春换年不同，不能复用 pillars.year
       yearGanZhi: lunar.getYearInGanZhi() as string,
@@ -1143,8 +1149,9 @@ export function buildBazi(input: BaziInput): import('./types.js').BaziChart {
       hourOrdinal: hourBranchOrdinal(h),
       isLeapMonth: rawMonth < 0,
       ...(input.ziweiLeapMonth === undefined ? {} : { leapMonthRule: input.ziweiLeapMonth }),
-      // 0.40.0：性别用于长生、博士十二神的顺逆；未提供时这两层不输出
+      // 0.40.0：性别用于十二神顺逆、大限顺逆与小限方向；未提供时这些层不输出
       ...(input.gender === undefined ? {} : { gender: input.gender }),
+      liuNian: { year: ziweiTargetYear, ganZhi: liuNianGanZhi, age: ziweiTargetYear - ziweiBirthYear + 1 },
     })
   }
 
@@ -1173,6 +1180,8 @@ export function buildZiweiAtClock(input: {
   leapMonthRule?: ZiweiLeapMonthRule
   /** 性别（0.40.0）：长生、博士十二神顺逆用 */
   gender?: 'male' | 'female'
+  /** 流年目标公历年（0.40.0，可选，默认当前年）：决定 liuNian / xiaoXian 输出 */
+  ziweiYear?: number
 }): import('./types.js').ZiweiChart {
   const adjusted = adjustToStandardTime({
     year: input.year,
@@ -1186,6 +1195,10 @@ export function buildZiweiAtClock(input: {
   const solar = Solar.fromYmdHms(adjusted.year, adjusted.month, adjusted.day, adjusted.hour, adjusted.minute, 0)
   const lunar = solar.getLunar()
   const rawMonth = lunar.getMonth() as number
+  // 流年（0.40.0）：目标公历年默认当前年；流年干支按该年农历年（年中取农历，确保已过春节）
+  const targetYear = input.ziweiYear ?? new Date().getFullYear()
+  const birthYear = lunar.getYear() as number
+  const liuNianGanZhi = Solar.fromYmd(targetYear, 7, 1).getLunar().getYearInGanZhi() as string
   return buildZiwei({
     // 紫微以正月初一换年，不能复用八字的立春口径
     yearGanZhi: lunar.getYearInGanZhi() as string,
@@ -1194,8 +1207,9 @@ export function buildZiweiAtClock(input: {
     hourOrdinal: hourBranchOrdinal(adjusted.hour),
     isLeapMonth: rawMonth < 0,
     ...(input.leapMonthRule === undefined ? {} : { leapMonthRule: input.leapMonthRule }),
-    // 0.40.0：性别用于长生、博士十二神的顺逆；未提供时这两层不输出
+    // 0.40.0：性别用于十二神顺逆、大限顺逆与小限方向；未提供时这些层不输出
     ...(input.gender === undefined ? {} : { gender: input.gender }),
+    liuNian: { year: targetYear, ganZhi: liuNianGanZhi, age: targetYear - birthYear + 1 },
   })
 }
 
