@@ -335,6 +335,16 @@ export interface ZiweiStar {
   brightness?: string
 }
 
+/** 紫微飞化（0.40.0）：本宫宫干四化落到他宫的某颗星。 */
+export interface ZiweiFeiHua {
+  /** 禄 | 权 | 科 | 忌 */
+  hua: string
+  /** 目标宫名（如 "财帛"） */
+  target: string
+  /** 被化的星名 */
+  star: string
+}
+
 /** 紫微十二宫之一。 */
 export interface ZiweiPalace {
   /** 宫名：命宫/兄弟/夫妻… */
@@ -355,6 +365,10 @@ export interface ZiweiPalace {
   suiQian?: string
   /** 大限起止虚岁，如 "4-13"（0.40.0；顺逆由年干阴阳与性别定，未提供性别时不出现） */
   daxian?: string
+  /** 自化（0.40.0）：宫干四化落到本宫星，元素为 禄/权/科/忌 */
+  selfHua?: string[]
+  /** 飞化（0.40.0）：宫干四化落到他宫星 */
+  feiHua?: ZiweiFeiHua[]
 }
 
 /** 紫微流年（0.40.0）：指定公历年的流年干支、虚岁、流年命宫与流年四化。 */
@@ -400,6 +414,8 @@ export interface ZiweiChart {
   liuNian?: ZiweiLiuNian
   /** 小限（0.40.0，可选：需性别） */
   xiaoXian?: ZiweiXiaoXian
+  /** 来因宫（0.40.0）：宫干与生年干相同的宫名（可选） */
+  laiYinGong?: string
   notes: string[]
   disclaimer: string
 }

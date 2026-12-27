@@ -1732,6 +1732,29 @@ test('紫微流年与小限（0.40.0）：2026 丙午 虚岁 29、流年命宫�
   assert.ok(renderBazi(buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'male', ziwei: true, ziweiYear: 2026 })).includes('流年 2026 丙午'))
 })
 
+// —— 0.40.0：紫微自化飞星 / 来因宫 ——
+
+test('紫微自化飞星与来因宫（0.40.0）：1998-08-23 未时 来因宫交友，命宫乙丑自化忌、飞禄→福德', () => {
+  const ziwei = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'male', ziwei: true, ziweiYear: 2026 }).ziwei
+  assert.equal(ziwei.laiYinGong, '交友')
+  const ming = ziwei.palaces.find(palace => palace.name === '命宫')
+  assert.equal(ming.ganZhi, '乙丑')
+  // 命宫乙干：天机禄、天梁权、紫微科、太阴忌 → 太阴在本宫（自化忌），其余三星飞往他宫
+  assert.deepEqual(ming.selfHua, ['忌'])
+  const targets = new Map(ming.feiHua.map(item => [item.hua, item.target]))
+  assert.equal(targets.get('禄'), '福德')
+  assert.equal(targets.get('权'), '官禄')
+  assert.equal(targets.get('科'), '田宅')
+  // 来因宫（交友，戊午）宫干戊：贪狼禄、太阴权、右弼科、天机忌 → 忌飞入福德（天机在卯）
+  const friend = ziwei.palaces.find(palace => palace.name === '交友')
+  assert.equal(friend.ganZhi, '戊午')
+  assert.equal(friend.feiHua.find(item => item.hua === '忌').target, '福德')
+  // render 文本含来因宫与自化
+  const text = renderBazi(buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'male', ziwei: true, ziweiYear: 2026 }))
+  assert.ok(text.includes('来因宫 交友'))
+  assert.ok(text.includes('自化忌'))
+})
+
 // —— 0.11.0：真太阳时与夏令时 ——
 
 test('真太阳时：夏令时期间回拨 60 分钟，时柱随之退一位', () => {

@@ -250,7 +250,7 @@ export function renderBazi(value: BaziChart): string {
   if (value.ziwei !== undefined && typeof value.ziwei === 'object') {
     const ziwei = value.ziwei
     lines.push('')
-    lines.push(`**紫微**（${ziwei.wuXingJu} · 命宫 ${ziwei.mingGanZhi} · 身宫 ${ziwei.shenGong} · 命主 ${ziwei.mingZhu} · 身主 ${ziwei.shenZhu}）`)
+    lines.push(`**紫微**（${ziwei.wuXingJu} · 命宫 ${ziwei.mingGanZhi} · 身宫 ${ziwei.shenGong} · 命主 ${ziwei.mingZhu} · 身主 ${ziwei.shenZhu}${ziwei.laiYinGong === undefined ? '' : ` · 来因宫 ${ziwei.laiYinGong}`}）`)
     for (const palace of ziwei.palaces) {
       const stars = palace.stars.length === 0
         ? '—'
@@ -263,6 +263,11 @@ export function renderBazi(value: BaziChart): string {
         palace.suiQian === undefined ? '' : `岁前${palace.suiQian}`,
       ].filter(item => item !== '').join(' ')
       lines.push(`${palace.name}(${palace.branch}) ${stars}${gods === '' ? '' : ` ｜ ${gods}`}`)
+      const selfHua = palace.selfHua === undefined ? '' : `自化${palace.selfHua.join('/')}`
+      const feiHua = palace.feiHua === undefined ? '' : palace.feiHua.map(item => `飞${item.hua}→${item.target}(${item.star})`).join(' ')
+      if (selfHua !== '' || feiHua !== '') {
+        lines.push(`  ${[selfHua, feiHua].filter(item => item !== '').join(' ｜ ')}`)
+      }
     }
     if (ziwei.liuNian !== undefined) {
       const hua = ziwei.liuNian.siHua

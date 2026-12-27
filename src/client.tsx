@@ -6583,6 +6583,16 @@ function ZiweiCell({ palace }: { palace: ZiweiPalace }): ReactElement {
           {palace.suiQian !== undefined && <span>岁·{palace.suiQian}</span>}
         </div>
       )}
+      {(palace.selfHua !== undefined || palace.feiHua !== undefined) && (
+        <div style={{ marginTop: 2, fontSize: 9, lineHeight: 1.45 }}>
+          {palace.selfHua !== undefined && (
+            <span style={{ marginRight: 4, color: '#b91c1c' }}>自·{palace.selfHua.join('/')}</span>
+          )}
+          {palace.feiHua !== undefined && palace.feiHua.map(item => (
+            <span key={`${item.hua}-${item.target}`} style={{ marginRight: 4, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>{item.hua}→{item.target}</span>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -6630,6 +6640,9 @@ function ZiweiBoard({ chart, leapCompare, solarCompare, caseParams }: { chart: Z
         <span><span style={tag}>身宫　</span>{shenText}</span>
         <span><span style={tag}>五行局　</span>{chart.wuXingJu}</span>
         <span><span style={tag}>命主　</span>{chart.mingZhu}　<span style={tag}>身主　</span>{chart.shenZhu}</span>
+        {chart.laiYinGong !== undefined && (
+          <span><span style={tag}>来因宫　</span>{chart.laiYinGong}</span>
+        )}
         {chart.liuNian !== undefined && (
           <span>
             <span style={tag}>流年　</span>
@@ -6704,7 +6717,7 @@ function ZiweiBoard({ chart, leapCompare, solarCompare, caseParams }: { chart: Z
           <div style={{ marginTop: 6, fontSize: 11, lineHeight: 1.9, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
             <div>底色：命宫 朱红边框 + 7% 浅红；三方四正（命宫、财帛、官禄、迁移）6% 淡金</div>
             <div>四化：色块徽章（禄 绿 · 权 蓝 · 科 青 · 忌 红）</div>
-            <div>主星标庙旺利陷（庙/旺/得/利/平/不/陷，仅主星）；十二神：长=长生 博=博士 将=将前 岁=岁前（长生/博士顺逆由性别定）；限=大限起止虚岁（顺逆由性别定）。流年与小限见上方要点；格局未做。</div>
+            <div>主星标庙旺利陷（庙/旺/得/利/平/不/陷，仅主星）；十二神：长=长生 博=博士 将=将前 岁=岁前（长生/博士顺逆由性别定）；限=大限起止虚岁（顺逆由性别定）。自·禄/权/科/忌=宫干化本宫星（自化）；禄/权/科/忌→宫名=宫干化他宫星（飞化）。流年、小限与来因宫见上方要点；格局未做。</div>
           </div>
         )}
       </div>

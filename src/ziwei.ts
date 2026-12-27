@@ -14,7 +14,7 @@
  * 排盘规则采用通行本（安命宫"寅起正月顺数、子时逆数"；紫微定位用"局数除日取商余、
  * 余偶顺行余奇逆行"的公式法，已与水二局/木三局的传统表逐项核对一致）。
  */
-import type { ZiweiChart, ZiweiLiuNian, ZiweiPalace, ZiweiStar, ZiweiXiaoXian } from './types.js'
+import type { ZiweiChart, ZiweiFeiHua, ZiweiLiuNian, ZiweiPalace, ZiweiStar, ZiweiXiaoXian } from './types.js'
 
 /** 十二宫名（从命宫起，逆时针排）。 */
 const PALACES = ['命宫', '兄弟', '夫妻', '子女', '财帛', '疾厄', '迁移', '交友', '官禄', '田宅', '福德', '父母'] as const
@@ -336,10 +336,12 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
 
   // 星曜先按宫位收拢，最后一次性铺到十二宫。
   const starMap = new Map<number, ZiweiStar[]>()
+  const starIndex = new Map<string, number>()
   const put = (index: number, name: string, type: string, brightness?: string): void => {
     const list = starMap.get(index) ?? []
     list.push({ name, type, ...(brightness === undefined ? {} : { brightness }) })
     starMap.set(index, list)
+    starIndex.set(name, index)
   }
 
   // 主星带庙旺利陷（0.40.0）：按星名查表、以宫位地支下标（子=0）取字；表里没有的星不标。
@@ -448,6 +450,36 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
     return palace
   })
 
+  // 自化飞星（0.40.0）：宫干四化（与生年四化同一张十干四化表）落到本宫星 = 自化，
+  // 落到他宫星 = 飞化（记目标宫名与被化的星）；星不在盘上（不应发生）时跳过。
+  const indexToPalace = new Map<number, ZiweiPalace>()
+  for (const palace of palaces) indexToPalace.set(BRANCHES.indexOf(palace.branch as (typeof BRANCHES)[number]), palace)
+  for (const palace of palaces) {
+    const palaceStem = palace.ganZhi.slice(0, 1)
+    const hua = SI_HUA[palaceStem]
+    if (hua === undefined) continue
+    const labels = ['禄', '权', '科', '忌']
+    const palaceIndex = BRANCHES.indexOf(palace.branch as (typeof BRANCHES)[number])
+    const selfHua: string[] = []
+    const feiHua: ZiweiFeiHua[] = []
+    for (let i = 0; i < 4; i += 1) {
+      const star = hua[i]
+      const starPalace = starIndex.get(star)
+      if (starPalace === undefined) continue
+      if (starPalace === palaceIndex) {
+        selfHua.push(labels[i])
+      } else {
+        const target = indexToPalace.get(starPalace)
+        if (target !== undefined) feiHua.push({ hua: labels[i], target: target.name, star })
+      }
+    }
+    if (selfHua.length > 0) palace.selfHua = selfHua
+    if (feiHua.length > 0) palace.feiHua = feiHua
+  }
+
+  // 来因宫（0.40.0）：宫干与生年干相同的宫（每年一位）。
+  const laiYinGong = palaces.find(palace => palace.ganZhi.slice(0, 1) === yearStem)?.name
+
   const leapNote = leapRule === 'current'
     ? '闰月采用「全按本月」口径：整个闰月都按本月排宫。'
     : leapRule === 'next'
@@ -481,6 +513,7 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
     `${leapNote}年干支按农历年（正月初一换年），与八字的立春换年不同。`,
     '四层十二神：长生、博士（顺逆由年干阴阳与性别定，未提供性别时不输出这两层）、将前、岁前（不分顺逆）。',
     '大限起运岁 = 局数、每宫 10 年（阳男阴女顺、阴男阳女逆，需性别）；流年命宫按流年地支、流年四化按流年干；小限按年支三合起 1 岁宫、男顺女逆。',
+    '自化飞星：宫干四化落本宫星为自化（selfHua），落他宫星为飞化（feiHua）；来因宫为宫干与生年干相同的宫。',
     '格局尚未实现。',
   ]
 
@@ -497,6 +530,7 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
     palaces,
     ...(liuNian === undefined ? {} : { liuNian }),
     ...(xiaoXian === undefined ? {} : { xiaoXian }),
+    ...(laiYinGong === undefined ? {} : { laiYinGong }),
     notes,
     disclaimer: '紫微斗数为传统术数，排盘按通行本推算；同一生辰在不同流派下星曜可能有出入，结果仅供娱乐参考，不构成任何决策依据。',
   }

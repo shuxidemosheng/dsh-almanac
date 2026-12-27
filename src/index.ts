@@ -863,7 +863,7 @@ function buildBaziTool(toolName: string) {
       },
       ziwei: {
         type: 'boolean',
-        description: 'When true, add a 紫微斗数 chart: 命宫/身宫, 五行局, twelve palaces, fourteen major stars (with 庙旺利陷 brightness), 四化, 六吉/禄存/羊陀, 火星/铃星/地空/地劫/天马 and 命主/身主; palaces also carry 四层十二神 (changSheng/boShi need gender; jiangQian/suiQian always) and 大限 daxian (needs gender); chart-level liuNian (流年干支/虚岁/流年命宫/流年四化, target year via ziweiYear) and xiaoXian (小限, needs gender). No 格局.',
+        description: 'When true, add a 紫微斗数 chart: 命宫/身宫, 五行局, twelve palaces, fourteen major stars (with 庙旺利陷 brightness), 四化, 六吉/禄存/羊陀, 火星/铃星/地空/地劫/天马 and 命主/身主; palaces also carry 四层十二神 (changSheng/boShi need gender; jiangQian/suiQian always), 大限 daxian (needs gender), 自化 selfHua / 飞化 feiHua (宫干四化); chart-level liuNian (流年干支/虚岁/流年命宫/流年四化, target year via ziweiYear), xiaoXian (小限, needs gender) and laiYinGong (来因宫). No 格局.',
       },
       ziweiLeapMonth: {
         type: 'string',
@@ -1124,6 +1124,19 @@ function buildBaziTool(toolName: string) {
                     jiangQian: { type: 'string' },
                     suiQian: { type: 'string' },
                     daxian: { type: 'string' },
+                    selfHua: { type: 'array', items: { type: 'string' } },
+                    feiHua: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        additionalProperties: false,
+                        properties: {
+                          hua: { type: 'string', required: true },
+                          target: { type: 'string', required: true },
+                          star: { type: 'string', required: true },
+                        },
+                      },
+                    },
                   },
                 },
               },
@@ -1156,6 +1169,7 @@ function buildBaziTool(toolName: string) {
                   branch: { type: 'string', required: true },
                 },
               },
+              laiYinGong: { type: 'string' },
               notes: { type: 'array', required: true, items: { type: 'string' } },
               disclaimer: { type: 'string', required: true },
             },
