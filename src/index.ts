@@ -123,7 +123,11 @@ function resolveConfig(
 const DESCRIBE_TODAY =
   "Query the Chinese almanac (黄历) for one Gregorian date (defaults to today): lunar date, GanZhi, "
   + '宜/忌 lists, 冲煞, 黄道/黑道 deity, 12-day officer (建除), lucky-god directions, NaYin, PengZu taboos, '
-  + '28 lunar mansions, festivals, plus a 13-slot 时辰 grid (吉时/凶时 per hour). Pass `hour` (0-23) to also get '
+  + '28 lunar mansions, festivals, plus a 13-slot 时辰 grid (吉时/凶时 per hour). '
+  + 'Also carries calendar-library pass-throughs: 三伏/数九 status (`fu`/`shuJiu`, present only inside those periods, '
+  + 'e.g. "初伏第1天"), 六曜 (`liuYao`), 月相 (`yueXiang`), 紫白九星 (`nineStar` year/month/day + per-slot '
+  + '`times[].nineStar`), 太岁方位 (`taiSui`) and 贵人方位 (`guiRen`) — report them verbatim, never turn them into predictions. '
+  + 'Pass `hour` (0-23) to also get '
   + 'that 时辰\'s full 宜/忌 lists in hourDetail. Pass `event` (e.g. 签约/搬家/结婚) to also get a verdict for '
   + 'that one activity: 宜 / 忌 / 不宜 (馀事勿取 day) / 未明确 (not on that day\'s lists) / 未收录 (unknown term), '
   + 'with an hour-level recheck in eventVerdict.hourCheck when `hour` is also given. '
@@ -152,7 +156,7 @@ const DESCRIBE_RANGE =
   + 'Offline computation, entertainment/reference only.'
 
 const DESCRIBE_BAZI = 'BaZi (八字/四柱) chart from a birth date (+ optional time): four GanZhi pillars, WuXing counts, NaYin, '
-  + 'Ten Gods (十神), hidden stems, 胎元/命宫/身宫, and 大运 (DaYun) when `gender` is provided. '
+  + 'Ten Gods (十神), hidden stems, per-pillar 旬空 (`xunKong`, the two void branches of each pillar\'s decade), 胎元/命宫/身宫, and 大运 (DaYun) when `gender` is provided. '
   + 'Accepts solar or lunar birth dates (lunar leap months use negative month, e.g. 2023 leap 2nd month -> month -2). '
   + 'Without `hour` the hour pillar is a 12:00 placeholder flagged unreliable — ask the user for birth time first, then call. '
   + 'Pass `liuNian: true` (requires `gender`) to also get future yearly pillars (流年: year/age/ganZhi/the DaYun segment). '
@@ -354,6 +358,40 @@ function buildTodayTool(toolName: string, developerView: boolean) {
             },
           },
           xunKong: { type: 'string', required: true },
+          // 0.38.0 补全：历法库本来就算、此前没接出。fu / shuJiu 只在三伏 / 数九期内出现（可选，同 holiday）。
+          liuYao: { type: 'string', required: true },
+          yueXiang: { type: 'string', required: true },
+          fu: { type: 'string' },
+          shuJiu: { type: 'string' },
+          nineStar: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              year: { type: 'string', required: true },
+              month: { type: 'string', required: true },
+              day: { type: 'string', required: true },
+            },
+          },
+          taiSui: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              year: { type: 'string', required: true },
+              month: { type: 'string', required: true },
+              day: { type: 'string', required: true },
+            },
+          },
+          guiRen: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              yang: { type: 'string', required: true },
+              yin: { type: 'string', required: true },
+            },
+          },
           festivals: { type: 'array', required: true, items: { type: 'string' } },
           otherFestivals: { type: 'array', required: true, items: { type: 'string' } },
           // 0.6.0 可选字段：民俗节日 + 一句习俗（仅次要节日出现）
@@ -424,6 +462,8 @@ function buildTodayTool(toolName: string, developerView: boolean) {
                 ganZhi: { type: 'string', required: true },
                 tianShenType: { type: 'string', required: true },
                 tianShenLuck: { type: 'string', required: true },
+                // 0.38.0：该时辰的紫白九星（时九星按格放，日级不放——不带时刻的日级"时九星"只是早子时的值）
+                nineStar: { type: 'string', required: true },
               },
             },
           },
@@ -437,6 +477,7 @@ function buildTodayTool(toolName: string, developerView: boolean) {
               tianShen: { type: 'string', required: true },
               tianShenType: { type: 'string', required: true },
               tianShenLuck: { type: 'string', required: true },
+              nineStar: { type: 'string', required: true },
               yi: { type: 'array', required: true, items: { type: 'string' } },
               ji: { type: 'array', required: true, items: { type: 'string' } },
             },
@@ -908,6 +949,18 @@ function buildBaziTool(toolName: string) {
               month: { type: 'array', required: true, items: { type: 'string' } },
               day: { type: 'array', required: true, items: { type: 'string' } },
               time: { type: 'array', required: true, items: { type: 'string' } },
+            },
+          },
+          // 0.38.0：四柱旬空（每柱所在旬的两个空亡地支）
+          xunKong: {
+            type: 'object',
+            required: true,
+            additionalProperties: false,
+            properties: {
+              year: { type: 'string', required: true },
+              month: { type: 'string', required: true },
+              day: { type: 'string', required: true },
+              time: { type: 'string', required: true },
             },
           },
           shengXiao: { type: 'string', required: true },

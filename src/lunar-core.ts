@@ -219,6 +219,14 @@ function validateHourArg(hour: number | undefined): void {
   }
 }
 
+/**
+ * 紫白九星短名（0.38.0）：库的九星对象 → "一白"（数 + 色）。
+ * 年 / 月 / 日 / 时九星共用；库的 toString() 是 "一白水天枢"（带五行与玄空星名），太长，展示用短名。
+ */
+function nineStarName(star: any): string {
+  return `${star.getNumber()}${star.getColor()}`
+}
+
 /** 十二时辰吉时格：lunar.getTimes() 返回 13 条（子时跨 00:00 与 23:00 各一条）。 */
 function timesGridOf(lunar: any): import('./types.js').TimeSlot[] {
   return (lunar.getTimes() as any[]).map(time => {
@@ -230,6 +238,7 @@ function timesGridOf(lunar: any): import('./types.js').TimeSlot[] {
       ganZhi,
       tianShenType: time.getTianShenType() as string,
       tianShenLuck: time.getTianShenLuck() as string,
+      nineStar: nineStarName(time.getNineStar()),
     }
   })
 }
@@ -325,11 +334,33 @@ export function buildAlmanac(
       shou: lunar.getShou(),
     },
     xunKong: lunar.getDayXunKong(),
+    // 0.38.0 补全：历法库本来就算、此前没接出来的字段（三伏 / 数九在下方按需挂载）。
+    liuYao: lunar.getLiuYao(),
+    yueXiang: lunar.getYueXiang(),
+    nineStar: {
+      year: nineStarName(lunar.getYearNineStar()),
+      month: nineStarName(lunar.getMonthNineStar()),
+      day: nineStarName(lunar.getDayNineStar()),
+    },
+    taiSui: {
+      year: lunar.getYearPositionTaiSuiDesc(),
+      month: lunar.getMonthPositionTaiSuiDesc(),
+      day: lunar.getDayPositionTaiSuiDesc(),
+    },
+    guiRen: {
+      yang: lunar.getDayPositionYangGuiDesc(),
+      yin: lunar.getDayPositionYinGuiDesc(),
+    },
     festivals: [...lunar.getFestivals()],
     otherFestivals: [...lunar.getOtherFestivals()],
     times: timesGridOf(lunar),
     disclaimer: DISCLAIMER,
   }
+  // 三伏 / 数九（0.38.0）：库在期外返回 null，此时不挂字段（同 holiday 的处理方式）。
+  const fu = lunar.getFu()
+  if (fu !== null && fu !== undefined) result.fu = String(fu.toFullString())
+  const shuJiu = lunar.getShuJiu()
+  if (shuJiu !== null && shuJiu !== undefined) result.shuJiu = String(shuJiu.toFullString())
   // 法定节假日（0.5.0）：纯查表，不是法定假日/调休上班日就不挂字段。
   const holiday = holidayOf(result.date)
   if (holiday !== undefined) result.holiday = holiday
@@ -346,6 +377,7 @@ export function buildAlmanac(
       tianShen: selected.getTianShen(),
       tianShenType: selected.getTianShenType(),
       tianShenLuck: selected.getTianShenLuck(),
+      nineStar: nineStarName(selected.getNineStar()),
       yi: [...(selected.getYi() as string[])],
       ji: [...(selected.getJi() as string[])],
     }
@@ -1004,6 +1036,12 @@ export function buildBazi(input: BaziInput): import('./types.js').BaziChart {
       month: eightChar.getMonthNaYin() as string,
       day: eightChar.getDayNaYin() as string,
       time: eightChar.getTimeNaYin() as string,
+    },
+    xunKong: {
+      year: eightChar.getYearXunKong() as string,
+      month: eightChar.getMonthXunKong() as string,
+      day: eightChar.getDayXunKong() as string,
+      time: eightChar.getTimeXunKong() as string,
     },
     shiShenGan: {
       year: eightChar.getYearShiShenGan() as string,

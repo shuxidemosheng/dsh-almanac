@@ -76,6 +76,8 @@ export interface TimeSlot {
     tianShenType: string;
     /** 吉 | 凶 */
     tianShenLuck: string;
+    /** 该时辰的紫白九星（0.38.0），如 "二黑" */
+    nineStar: string;
 }
 /** 指定时辰的完整宜忌详情（hour 参数命中时输出）。 */
 export interface HourDetail {
@@ -85,6 +87,8 @@ export interface HourDetail {
     tianShen: string;
     tianShenType: string;
     tianShenLuck: string;
+    /** 该时辰的紫白九星（0.38.0），如 "二黑" */
+    nineStar: string;
     yi: string[];
     ji: string[];
 }
@@ -188,6 +192,31 @@ export interface AlmanacDay {
     };
     /** 日旬空亡 */
     xunKong: string;
+    /** 六曜：大安 / 赤口 / 先胜 / 友引 / 先负 / 佛灭 */
+    liuYao: string;
+    /** 月相名，如 "蛾眉新" */
+    yueXiang: string;
+    /** 三伏：仅在三伏期内出现，如 "初伏第1天"；不在伏期则字段不出现 */
+    fu?: string;
+    /** 数九：仅在数九期内出现，如 "一九第5天"；不在数九期则字段不出现 */
+    shuJiu?: string;
+    /** 紫白九星（年 / 月 / 日），如 "一白"；时九星按格放在 times[].nineStar */
+    nineStar: {
+        year: string;
+        month: string;
+        day: string;
+    };
+    /** 太岁方位（年 / 月 / 日），如 "正南" */
+    taiSui: {
+        year: string;
+        month: string;
+        day: string;
+    };
+    /** 贵人方位（按日干）：阳贵 / 阴贵 */
+    guiRen: {
+        yang: string;
+        yin: string;
+    };
     /** 传统节日 / 其他节日 */
     festivals: string[];
     otherFestivals: string[];
@@ -613,6 +642,13 @@ export interface BaziChart {
     };
     /** 四柱纳音 */
     naYin: {
+        year: string;
+        month: string;
+        day: string;
+        time: string;
+    };
+    /** 四柱旬空（空亡，0.38.0）：每柱干支所在旬的两个空亡地支，如 "申酉" */
+    xunKong: {
         year: string;
         month: string;
         day: string;

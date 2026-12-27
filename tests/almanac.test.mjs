@@ -234,7 +234,8 @@ test('生肖枚举：12 个', () => {
 test('almanac times：13 时辰（子时跨 00:00 与 23:00），首条庚子黑道凶', () => {
   const day = buildAlmanac('2026-11-29')
   assert.equal(day.times.length, 13)
-  assert.deepEqual(day.times[0], { start: '00:00', name: '子', ganZhi: '庚子', tianShenType: '黑道', tianShenLuck: '凶' })
+  // 0.38.0 起每格带时九星（紫白短名）
+  assert.deepEqual(day.times[0], { start: '00:00', name: '子', ganZhi: '庚子', tianShenType: '黑道', tianShenLuck: '凶', nineStar: '六白' })
   assert.equal(day.times[12].start, '23:00')
   assert.equal(day.times[12].name, '子')
   // 地支序连续：丑寅卯辰巳午未申酉戌亥
@@ -588,6 +589,115 @@ test('吉神宜趋/凶神宜忌（0.17.0）：库内同源数据，render 与工
   const withHour = await today.execute({ date: '2026-12-18', hour: 13 })
   assert.equal(withHour.hourDetail.name, '未')
   assert.ok(Array.isArray(withHour.hourDetail.yi))
+})
+
+test('0.38.0 库接线：三伏数九 / 六曜 / 月相 / 九星 / 太岁贵人方位；期外不挂字段，旧回放数据不抛错', async () => {
+  // 冬至前、伏期外：三伏 / 数九两个字段都不该出现（数值均为 lunar-javascript 直出的回归锚点）
+  const plain = buildAlmanac('2026-12-18')
+  assert.equal(plain.fu, undefined)
+  assert.equal(plain.shuJiu, undefined)
+  assert.equal(plain.liuYao, '友引')
+  assert.equal(plain.yueXiang, '宵')
+  assert.deepEqual(plain.nineStar, { year: '一白', month: '七赤', day: '三碧' })
+  assert.deepEqual(plain.taiSui, { year: '正南', month: '西南', day: '正东' })
+  assert.deepEqual(plain.guiRen, { yang: '正西', yin: '西北' })
+  // 数九：冬至当天一九第 1 天，四天后第 5 天
+  assert.equal(buildAlmanac('2026-12-22').shuJiu, '一九第1天')
+  assert.equal(buildAlmanac('2026-12-26').shuJiu, '一九第5天')
+  // 三伏：2027-07-20 初伏第 1 天、07-30 中伏第 1 天；入伏前（07-15）与出伏后（08-25）无字段
+  assert.equal(buildAlmanac('2027-07-20').fu, '初伏第1天')
+  assert.equal(buildAlmanac('2027-07-30').fu, '中伏第1天')
+  assert.equal(buildAlmanac('2027-07-15').fu, undefined)
+  assert.equal(buildAlmanac('2027-08-25').fu, undefined)
+  // 伏期与数九期互斥：一个出现时另一个不出现
+  assert.equal(buildAlmanac('2027-07-20').shuJiu, undefined)
+  assert.equal(buildAlmanac('2026-12-26').fu, undefined)
+  // 时九星：13 格每格一个，都是合法紫白名（时九星按格放，日级不放）
+  const NINE = ['一白', '二黑', '三碧', '四绿', '五黄', '六白', '七赤', '八白', '九紫']
+  assert.equal(plain.times.length, 13)
+  for (const slot of plain.times) assert.ok(NINE.includes(slot.nineStar), `${slot.start} ${slot.nineStar}`)
+  // hour 参数命中的时辰：hourDetail 带同一格的九星
+  const withHour = buildAlmanac('2026-12-18', 14)
+  assert.equal(withHour.hourDetail.name, '未')
+  assert.equal(withHour.hourDetail.nineStar, '五黄')
+  assert.equal(withHour.times[7].nineStar, '五黄')
+
+  // render：三伏数九与节气同列在第二行 extras，其余四组各占一行
+  const text = renderAlmanac(buildAlmanac('2026-12-26'))
+  assert.ok(text.includes(' · 一九第5天 · '))
+  assert.ok(text.includes('六曜：佛灭 · 月相：居待'))
+  assert.ok(text.includes('九星：年一白 月七赤 日二黑'))
+  assert.ok(text.includes('太岁方位：年正南 月西南 日正南'))
+  assert.ok(text.includes('贵人方位：阳贵西南 阴贵东北'))
+  assert.ok(renderAlmanac(withHour).includes('· 九星五黄'))
+  assert.ok(renderAlmanac(buildAlmanac('2027-07-20')).includes(' · 初伏第1天 · '))
+  // 复制用的四行摘要同样带三伏数九；期外不带
+  assert.ok(digestOf(buildAlmanac('2026-12-26')).includes('一九第5天'))
+  assert.ok(!/[初中末]伏第|[一二三四五六七八九]九第/.test(digestOf(plain)))
+  // 旧回放数据没有这些字段：render / digest 防御式不渲染、不抛错
+  const legacy = { ...plain, times: plain.times.map(slot => ({ ...slot })) }
+  delete legacy.liuYao
+  delete legacy.yueXiang
+  delete legacy.nineStar
+  delete legacy.taiSui
+  delete legacy.guiRen
+  for (const slot of legacy.times) delete slot.nineStar
+  const legacyText = renderAlmanac(legacy)
+  assert.ok(!legacyText.includes('六曜'))
+  assert.ok(!legacyText.includes('九星'))
+  assert.ok(!legacyText.includes('太岁方位'))
+  assert.ok(!legacyText.includes('贵人方位'))
+  assert.doesNotThrow(() => digestOf(legacy))
+
+  // 工具输出：严格符合 output.schema（宿主强制校验，types 与 schema 两边必须同步）
+  const mod = await import('../lib/index.js')
+  const tools = new Map()
+  const logger = { info() {}, warn() {}, error() {}, debug() {} }
+  mod.apply({
+    tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
+    logger,
+    get: () => undefined,
+  }, undefined)
+  const today = tools.get('almanac_today')
+  for (const args of [{ date: '2026-12-18' }, { date: '2026-12-26' }, { date: '2027-07-20' }, { date: '2027-08-25' }, { date: '2027-07-20', hour: 14 }]) {
+    const out = await today.execute(args)
+    const schemaErr = checkSchema(today.output.schema, out)
+    assert.equal(schemaErr, null, `schema error for ${JSON.stringify(args)}: ${schemaErr}`)
+  }
+  const outFu = await today.execute({ date: '2027-07-20', hour: 14 })
+  assert.equal(outFu.fu, '初伏第1天')
+  assert.equal(outFu.shuJiu, undefined)
+  assert.equal(outFu.hourDetail.nineStar, outFu.times[7].nineStar)
+  assert.equal(outFu.nineStar.day, '九紫')
+  const outShuJiu = await today.execute({ date: '2026-12-26' })
+  assert.equal(outShuJiu.shuJiu, '一九第5天')
+  assert.deepEqual(outShuJiu.taiSui, { year: '正南', month: '西南', day: '正南' })
+  assert.deepEqual(outShuJiu.guiRen, { yang: '西南', yin: '东北' })
+})
+
+test('四柱旬空（0.38.0）：每柱按所在旬给两个空亡地支；render 列出，工具输出合 schema，旧回放数据不抛错', async () => {
+  const chart = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, minute: 30, gender: 'male' })
+  assert.deepEqual(chart.pillars, { year: '戊寅', month: '庚申', day: '壬寅', time: '丁未' })
+  // 戊寅在甲戌旬（空申酉）、庚申在甲寅旬（空子丑）、壬寅在甲午旬（空辰巳）、丁未在甲辰旬（空寅卯）——按六十甲子表逐柱可核
+  assert.deepEqual(chart.xunKong, { year: '申酉', month: '子丑', day: '辰巳', time: '寅卯' })
+  assert.ok(renderBazi(chart).includes('旬空：年申酉 月子丑 日辰巳 时寅卯'))
+  const legacy = { ...chart }
+  delete legacy.xunKong
+  assert.ok(!renderBazi(legacy).includes('旬空'))
+
+  const mod = await import('../lib/index.js')
+  const tools = new Map()
+  const logger = { info() {}, warn() {}, error() {}, debug() {} }
+  mod.apply({
+    tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
+    logger,
+    get: () => undefined,
+  }, undefined)
+  const tool = tools.get('bazi_chart')
+  const out = await tool.execute({ year: 1998, month: 8, day: 23, hour: 14, minute: 30, gender: 'male' })
+  const schemaErr = checkSchema(tool.output.schema, out)
+  assert.equal(schemaErr, null, `schema error: ${schemaErr}`)
+  assert.deepEqual(out.xunKong, { year: '申酉', month: '子丑', day: '辰巳', time: '寅卯' })
 })
 
 test('checkin 里程碑：7/30/100 有真实引文彩蛋，其余天数无', () => {

@@ -2079,6 +2079,9 @@ function AlmanacCardBody({ almanac, palette, showDev, events, myProfile }: {
       <div style={{ color: 'var(--dsw-alias-label-secondary, #b5b1a9)' }}>
         {almanac.ganzhi.year}年 {almanac.ganzhi.month}月 {almanac.ganzhi.day}日 · {almanac.tianShenType}（{almanac.tianShen}，{almanac.tianShenLuck}）· 值{almanac.zhiXing}日
         {almanac.jieQi !== '' ? ` · ${almanac.jieQi}` : ''}
+        {/* 三伏 / 数九（0.38.0）：只在期内出现，与节气同属"今天处在什么时段" */}
+        {almanac.fu !== undefined ? ` · ${almanac.fu}` : ''}
+        {almanac.shuJiu !== undefined ? ` · ${almanac.shuJiu}` : ''}
         {countdown !== null
           ? <span style={countdown.imminent ? { color: palette.gold } : undefined}> · {countdown.text}</span>
           : null}
@@ -2179,14 +2182,14 @@ function AlmanacCardBody({ almanac, palette, showDev, events, myProfile }: {
         >{copied ? '已复制 ✓' : '复制摘要'}</button>
         <button
           style={devChipStyle}
-          title="展开纳音、值神、胎神、吉神凶神与十二时辰吉凶"
+          title="展开纳音、值神、胎神、六曜月相、九星、太岁贵人方位、吉神凶神与十二时辰吉凶"
           aria-expanded={showDetail}
           onClick={() => setShowDetail(prev => !prev)}
         >{showDetail ? '▾' : '▸'} 详细黄历</button>
       </div>
       {showDetail && (
         <div style={{ marginTop: 5, fontSize: 11, lineHeight: 1.7 }}>
-          {/* 两列速查：纳音五行 / 值神 / 冲煞 / 胎神 / 诸神方位 / 建除 / 彭祖 / 星宿 / 吉神 / 凶神 */}
+          {/* 两列速查：纳音五行 / 值神 / 冲煞 / 胎神 / 诸神方位 / 建除 / 彭祖 / 星宿 / 吉神 / 凶神 / 六曜月相 / 九星 / 太岁方位 / 贵人方位 */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2px 10px' }}>
             {[
               { label: '纳音五行', value: almanac.naYin.day },
@@ -2199,6 +2202,11 @@ function AlmanacCardBody({ almanac, palette, showDev, events, myProfile }: {
               { label: '二十八宿', value: `${almanac.xiu28.gong}方${almanac.xiu28.shou} · ${almanac.xiu28.xiu}${almanac.xiu28.zheng}${almanac.xiu28.animal}` },
               { label: '吉神宜趋', value: almanac.jiShen.length > 0 ? almanac.jiShen.join(' ') : '无' },
               { label: '凶神宜忌', value: almanac.xiongSha.length > 0 ? almanac.xiongSha.join(' ') : '无' },
+              // 0.38.0 补全：历法库直出，原文转述
+              { label: '六曜', value: `${almanac.liuYao} · 月相${almanac.yueXiang}` },
+              { label: '九星', value: `年${almanac.nineStar.year} 月${almanac.nineStar.month} 日${almanac.nineStar.day}` },
+              { label: '太岁方位', value: `年${almanac.taiSui.year} 月${almanac.taiSui.month} 日${almanac.taiSui.day}` },
+              { label: '贵人方位', value: `阳贵${almanac.guiRen.yang} 阴贵${almanac.guiRen.yin}` },
             ].map(item => (
               <div key={item.label} style={{ display: 'flex', gap: 4, minWidth: 0 }}>
                 <span style={{ flexShrink: 0, color: 'var(--dsw-alias-label-secondary, #b5b1a9)' }}>{item.label}</span>
@@ -2215,7 +2223,7 @@ function AlmanacCardBody({ almanac, palette, showDev, events, myProfile }: {
               return (
                 <button
                   key={`${slot.start}-${slot.ganZhi}`}
-                  title={`${slot.start} ${slot.name}时（${slot.ganZhi}）· ${slot.tianShenType} · ${slot.tianShenLuck}`}
+                  title={`${slot.start} ${slot.name}时（${slot.ganZhi}）· ${slot.tianShenType} · ${slot.tianShenLuck}${slot.nineStar !== undefined ? ` · 九星${slot.nineStar}` : ''}`}
                   onClick={() => setHourSlot(active ? null : index)}
                   style={{
                     border: active ? `1px solid ${palette.seal}` : '1px solid transparent',
@@ -2240,6 +2248,7 @@ function AlmanacCardBody({ almanac, palette, showDev, events, myProfile }: {
             <div style={{ marginTop: 4, fontSize: 11 }}>
               <div style={{ color: palette.gold }}>
                 {hourDetail.start} {hourDetail.name}时（{hourDetail.ganZhi}）· {hourDetail.tianShenType}（{hourDetail.tianShen}，{hourDetail.tianShenLuck}）
+                {hourDetail.nineStar !== undefined ? ` · 九星${hourDetail.nineStar}` : ''}
               </div>
               <div style={{ color: palette.yi }}>宜：{hourDetail.yi.join('、')}</div>
               <div style={{ color: palette.ji }}>忌：{hourDetail.ji.join('、')}</div>
