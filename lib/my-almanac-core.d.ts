@@ -1,4 +1,4 @@
-import { type BranchRelation } from './ganzhi-utils.js';
+import { type BranchRelation, type TaiSuiRelation } from './ganzhi-utils.js';
 /** 五行合法取值。 */
 export declare const WU_XING_LIST: readonly ["木", "火", "土", "金", "水"];
 export type WuXing = (typeof WU_XING_LIST)[number];
@@ -91,6 +91,8 @@ export interface PersonalDayInsight {
         yearRelation: RelationItem;
         dayBranchRelation: RelationItem;
         xiYongNote?: string;
+        /** 犯太岁（0.38.0）：range 查询不带，避免 31 天 × 12 亲友的重复输出 */
+        taiSui?: TaiSuiInfo;
     };
     relatives: {
         id: string;
@@ -101,10 +103,40 @@ export interface PersonalDayInsight {
         /** 今日日支是否与 TA 生肖六冲 */
         isChong: boolean;
         note: string;
+        taiSui?: TaiSuiInfo;
     }[];
     /** 日卡精简摘要（2-4 行短句） */
     summaryLines: string[];
     notes: string[];
+}
+/**
+ * 犯太岁（0.38.0）：本命年支与「该日所在流年」地支（太岁）的关系。
+ * 流年干支取 lunar-javascript 的年柱口径（立春换年），与本人生肖口径同源。
+ * 只列传统说法（值/冲/刑/害/破），不判断吉凶；「安太岁」是民俗，不是建议。
+ */
+export interface TaiSuiInfo {
+    /** 该日所在流年干支，如 "丙午" */
+    yearGanZhi: string;
+    /** 流年地支（太岁所在支） */
+    yearBranch: string;
+    /** 太岁生肖，如 "马" */
+    taiSuiZodiac: string;
+    /** 本命年支（本人年柱地支 / 亲友生肖） */
+    branch: string;
+    /** 命中的犯太岁类型；空数组 = 不犯 */
+    relations: TaiSuiRelation[];
+    isFan: boolean;
+    note: string;
+}
+/** 算某个年支在某流年的犯太岁关系。 */
+export declare function taiSuiOf(branch: string, yearGanZhi: string): TaiSuiInfo;
+/** personalDayInsight 的可选行为开关。 */
+export interface PersonalDayInsightOptions {
+    /**
+     * 是否附带犯太岁信息（默认 true）。range 查询传 false：
+     * 太岁是整年不变的事实，逐日 × 逐亲友重复会让输出膨胀。
+     */
+    taiSui?: boolean;
 }
 /** 日干支字符串（如 "癸酉"）→ { gan, zhi } 五行。 */
 export declare function dayWuXingPair(dayGanZhi: string): {
@@ -117,7 +149,7 @@ export declare function dayWuXingPair(dayGanZhi: string): {
  * 性能说明：本人四柱只用缓存的 chart 参数（WeakMap 按 profile 对象引用缓存），
  * 切日期时不会重复排八字，只取当日干支做一次十神与地支关系查表，毫秒级完成。
  */
-export declare function personalDayInsight(profile: MyProfile, date: string): PersonalDayInsight;
+export declare function personalDayInsight(profile: MyProfile, date: string, options?: PersonalDayInsightOptions): PersonalDayInsight;
 /**
  * 月历格子用的轻量标记：只看本人是否逢六冲/六合/三合（避免月历格塞长文字）。
  * 返回 '冲我' | '合我' | null；未填本人出生日期返回 null。

@@ -13,6 +13,7 @@
  * - 命令名必须匹配 /^[a-z][a-z0-9_-]*$/——中文命令名宿主不收，用拼音。
  */
 import type { Context } from '@deepseek-ai/cordis';
+import { type MeihuaNumberInput } from './meihua.js';
 /** /bazi 参数解析结果；date 为空表示没有可识别的出生日期。 */
 export interface ParsedBaziArgs {
     year?: number;
@@ -54,6 +55,12 @@ export interface ParsedLiurenArgs {
  * 与时刻（14点 / 14时 / 14:30），两者都可省略。
  */
 export declare function parseLiurenArgs(raw: string): ParsedLiurenArgs;
+/**
+ * 解析梅花报数起卦的命令参数（0.38.0）：形如「报数 3 5」「数 12 7」，末尾可带「加时」
+ * （动爻加起卦时刻的时辰数）。首词不是"报数 / 数"返回 null，交给时间起卦的解析；
+ * 是报数但两个数不合法时抛错，由命令层转成提示——不能悄悄退回时间起卦。
+ */
+export declare function parseMeihuaCastArgs(raw: string): MeihuaNumberInput | null;
 /** 命令名清单（供测试与文档）。 */
 export declare const COMMAND_NAMES: readonly ["huangli", "bazi", "zeji", "lingqian", "liuren", "gua", "liuyao"];
 /**

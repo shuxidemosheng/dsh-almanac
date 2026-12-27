@@ -70,7 +70,7 @@ export function renderAlmanac(value: AlmanacDay): string {
     const festivals = [...value.festivals, ...value.otherFestivals]
     extras.push(`节日：${festivals.join('、')}`)
   }
-  // 民俗节日（0.6.0，可选）：只对"有讲头"的次要节日补一句习俗，不给节日名做无谓重复
+  // 节日习俗（0.6.0，可选；0.38.0 起主表节日也带习俗）：每个有讲头的节日补一句习俗
   if (value.folkFestivals !== undefined && Array.isArray(value.folkFestivals)) {
     for (const festival of value.folkFestivals) {
       extras.push(`${festival.name}：${festival.custom}`)
@@ -335,16 +335,26 @@ function parseLineText(text: string): number[] {
   return text.split('').map(char => Number(char))
 }
 
-/** 梅花易数的 markdown 渲染（0.6.0）。 */
+/** 梅花易数的 markdown 渲染（0.6.0；0.38.0 起兼容报数起卦）。 */
 export function renderMeihua(value: MeihuaResult): string {
   const lines: string[] = []
-  lines.push(`## ☯ 梅花易数 · ${value.solarText} ${String(value.hour).padStart(2, '0')}:00`)
+  // 起卦方式（0.38.0）：旧回放数据无 mode 字段，按时间起卦处理
+  const cast = value.mode === 'number' ? value.castNumbers : undefined
+  lines.push(`## ☯ 梅花易数${cast !== undefined ? '（报数起卦）' : ''} · ${value.solarText} ${String(value.hour).padStart(2, '0')}:00`)
   lines.push('')
   lines.push(`农历 ${value.lunarText} · ${value.shiChen}`)
   lines.push('')
   lines.push('**起卦**')
-  lines.push(`年支 ${value.yearBranch}(${value.numbers.year}) + 月 ${value.numbers.month} + 日 ${value.numbers.day} = ${value.numbers.upperSum} → 上卦 ${value.upperNum}`)
-  lines.push(`再加时 ${value.numbers.hour} = ${value.numbers.totalSum} → 下卦 ${value.lowerNum}，动爻 ${value.movingLine}`)
+  if (cast !== undefined) {
+    const upperRem = cast.upper % 8
+    const lowerRem = cast.lower % 8
+    lines.push(`所报两数：上卦数 ${cast.upper}，下卦数 ${cast.lower}`)
+    lines.push(`${cast.upper} ÷ 8 余 ${upperRem}${upperRem === 0 ? '（余 0 作 8）' : ''} → 上卦 ${value.original.upper}　${cast.lower} ÷ 8 余 ${lowerRem}${lowerRem === 0 ? '（余 0 作 8）' : ''} → 下卦 ${value.original.lower}`)
+    lines.push(`${cast.upper} + ${cast.lower}${cast.hourAdded > 0 ? ` + 时辰 ${cast.hourAdded}` : ''} = ${value.numbers.totalSum} → 动爻 ${value.movingLine}${cast.hourAdded > 0 ? '（动爻已加时辰数）' : '（动爻未加时辰数）'}`)
+  } else {
+    lines.push(`年支 ${value.yearBranch}(${value.numbers.year}) + 月 ${value.numbers.month} + 日 ${value.numbers.day} = ${value.numbers.upperSum} → 上卦 ${value.upperNum}`)
+    lines.push(`再加时 ${value.numbers.hour} = ${value.numbers.totalSum} → 下卦 ${value.lowerNum}，动爻 ${value.movingLine}`)
+  }
   lines.push('')
   lines.push('```')
   lines.push(...drawLines(parseLineText(value.original.lines), value.movingLine))
@@ -541,8 +551,17 @@ interface InsightLike {
     yearRelation?: { text: string }
     dayBranchRelation?: { text: string }
     xiYongNote?: string
+    /** 犯太岁（0.38.0，可选：range 不带、旧回放数据没有） */
+    taiSui?: { yearGanZhi: string; isFan: boolean; relations?: string[] }
   }
-  relatives?: { label: string; zodiac: string; isChong: boolean; note?: string; relation?: string }[]
+  relatives?: {
+    label: string
+    zodiac: string
+    isChong: boolean
+    note?: string
+    relation?: string
+    taiSui?: { yearGanZhi: string; isFan: boolean; relations?: string[] }
+  }[]
   summaryLines?: string[]
   notes?: string[]
 }
@@ -554,12 +573,25 @@ function renderOneInsight(item: InsightLike): string[] {
     if (item.self.yearRelation !== undefined) lines.push(`    ${item.self.yearRelation.text}`)
     if (item.self.dayBranchRelation !== undefined) lines.push(`    ${item.self.dayBranchRelation.text}`)
     if (item.self.xiYongNote !== undefined) lines.push(`    ${item.self.xiYongNote}`)
+    if (item.self.taiSui !== undefined) {
+      const ts = item.self.taiSui
+      lines.push(ts.isFan
+        ? `    流年 ${ts.yearGanZhi}：本人${(ts.relations ?? []).join('、')}`
+        : `    流年 ${ts.yearGanZhi}：本人不犯太岁`)
+    }
   }
-  if (Array.isArray(item.relatives) && item.relatives.length > 0) {
-    const chong = item.relatives.filter(r => r.isChong).map(r => `${r.label}（肖${r.zodiac}）`)
+  const relatives = Array.isArray(item.relatives) ? item.relatives : []
+  if (relatives.length > 0) {
+    const chong = relatives.filter(r => r.isChong).map(r => `${r.label}（肖${r.zodiac}）`)
     lines.push(chong.length > 0
-      ? `  · 亲友避冲：今日冲 ${chong.join('、')}${item.relatives.length > chong.length ? `；其余亲友：${item.relatives.filter(r => !r.isChong).map(r => `${r.label}${r.relation !== undefined ? r.relation : '无冲合'}`).join('、')}` : ''}`
-      : `  · 亲友：${item.relatives.map(r => `${r.label}（${r.relation ?? '无冲合'}）`).join('、')}`)
+      ? `  · 亲友避冲：今日冲 ${chong.join('、')}${relatives.length > chong.length ? `；其余亲友：${relatives.filter(r => !r.isChong).map(r => `${r.label}${r.relation !== undefined ? r.relation : '无冲合'}`).join('、')}` : ''}`
+      : `  · 亲友：${relatives.map(r => `${r.label}（${r.relation ?? '无冲合'}）`).join('、')}`)
+    if (relatives.some(r => r.taiSui !== undefined)) {
+      const fans = relatives.filter(r => r.taiSui?.isFan === true)
+      lines.push(fans.length > 0
+        ? `  · 流年犯太岁：${fans.map(r => `${r.label}（${(r.taiSui?.relations ?? []).join('、')}）`).join('、')}`
+        : '  · 流年犯太岁：亲友均不犯')
+    }
   }
   return lines
 }

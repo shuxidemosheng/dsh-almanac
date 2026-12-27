@@ -15,7 +15,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { buildAlmanac, buildBazi, pickDays, ZODIAC_LIST } from './lunar-core.js'
 import { buildXiaoLiuRen } from './xiao-liu-ren.js'
-import { buildMeihua } from './meihua.js'
+import { buildMeihua, type MeihuaNumberInput } from './meihua.js'
 import { buildLiuyao } from './liuyao.js'
 import { fortuneDraw } from './fortune.js'
 import { renderAlmanac, renderBazi, renderFortune, renderPick, renderXiaoLiuRen, renderGua } from './render.js'
@@ -175,6 +175,29 @@ export function parseLiurenArgs(raw: string): ParsedLiurenArgs {
   return args
 }
 
+/** 正整数词 → 数值；不是规范十进制正整数（如 "03"、"1.5"、"3a"）返回 undefined。 */
+function positiveIntOf(token: string): number | undefined {
+  const value = Number(token)
+  return Number.isInteger(value) && value >= 1 && String(value) === token ? value : undefined
+}
+
+/**
+ * 解析梅花报数起卦的命令参数（0.38.0）：形如「报数 3 5」「数 12 7」，末尾可带「加时」
+ * （动爻加起卦时刻的时辰数）。首词不是"报数 / 数"返回 null，交给时间起卦的解析；
+ * 是报数但两个数不合法时抛错，由命令层转成提示——不能悄悄退回时间起卦。
+ */
+export function parseMeihuaCastArgs(raw: string): MeihuaNumberInput | null {
+  const tokens = raw.trim().split(/[\s,，]+/).filter(Boolean)
+  if (tokens.length === 0 || (tokens[0] !== '报数' && tokens[0] !== '数')) return null
+  const rest = tokens.slice(1)
+  const addHour = rest.includes('加时') || rest.includes('加时辰')
+  const nums = rest.filter(token => token !== '加时' && token !== '加时辰').map(positiveIntOf)
+  if (nums.length !== 2 || nums[0] === undefined || nums[1] === undefined) {
+    throw new Error('报数起卦需要两个正整数，如：/gua 报数 3 5（末尾加「加时」则动爻加时辰数）')
+  }
+  return { upper: nums[0], lower: nums[1], ...(addHour ? { addHour: true } : {}) }
+}
+
 function buildCommands(): CommandSpec[] {
   return [
     {
@@ -252,9 +275,14 @@ function buildCommands(): CommandSpec[] {
     },
     {
       name: 'gua',
-      description: '梅花易数时间起卦：/gua 或 /gua 2026-12-01 14点（给本卦/互卦/变卦与体用关系）',
-      hint: '可选 日期 [小时]',
+      description: '梅花易数起卦：/gua 或 /gua 2026-12-01 14点（时间起卦）；/gua 报数 3 5（报数起卦，末尾加「加时」则动爻加时辰数）',
+      hint: '可选 日期 [小时] ｜ 报数 上数 下数 [加时]',
       run(rawInput) {
+        // 报数起卦（0.38.0）：首词是"报数/数"就走报数口径
+        const cast = parseMeihuaCastArgs(rawInput)
+        if (cast !== null) {
+          return renderGua({ method: 'meihua', meihua: buildMeihua(undefined, undefined, undefined, cast) })
+        }
         // 日期+小时的解析与小六壬同形，直接复用
         const { date, hour } = parseLiurenArgs(rawInput)
         return renderGua({ method: 'meihua', meihua: buildMeihua(date, hour) })

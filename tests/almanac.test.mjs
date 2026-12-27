@@ -30,8 +30,9 @@ import { fortuneDraw } from '../lib/fortune.js'
 import { dailyFortune } from '../lib/fortune-daily.js'
 import { applyCheckIn, checkInsInMonth, effectiveStreak, loadCheckIn, milestoneFor, totalCheckIns, yearSummary } from '../lib/checkin-core.js'
 import { dailyQuote, QUOTE_COUNT, QUOTE_LIST } from '../lib/quotes.js'
-import { parseBaziArgs, parseLiurenArgs, parsePickArgs } from '../lib/commands.js'
-import { renderAlmanac, renderBazi, renderCalendarEvent, renderMeihua, renderPick, renderXiaoLiuRen, digestOf } from '../lib/render.js'
+import { parseBaziArgs, parseLiurenArgs, parseMeihuaCastArgs, parsePickArgs } from '../lib/commands.js'
+import { taiSuiRelations } from '../lib/ganzhi-utils.js'
+import { renderAlmanac, renderBazi, renderCalendarEvent, renderMeihua, renderMyAlmanac, renderPick, renderXiaoLiuRen, digestOf } from '../lib/render.js'
 import { holidayOf, announcedYears } from '../lib/festival-data.js'
 import { buildMonthGrid, shiftMonth } from '../lib/calendar-month.js'
 import { applyEventPatch, describeCalendarEvent, eventsOnDate, eventOccursOn, lunarLeapLabel, lunarMonthDayOf, matchesCalendarFilter, nextOccurrence, normalizeEventInput, repeatLabel, ymdOfLocalDate } from '../lib/calendar-core.js'
@@ -40,7 +41,7 @@ import { collectDueReminders, computeSinceMs, formatRemindBefore, trimNotified }
 import { PENDING_LIMIT, ackPending, addPending, emptyReminderState, loadReminderState, prunePending, saveReminderState } from '../lib/reminder-store.js'
 import { runReminderTick, startReminderScheduler } from '../lib/reminders-server.js'
 import { buildNotifyCommand } from '../lib/notify.js'
-import { clashTargetsForDay, computePersonChart, monthPersonalMark, normalizeProfile, personalDayInsight, WU_XING_LIST } from '../lib/my-almanac-core.js'
+import { clashTargetsForDay, computePersonChart, monthPersonalMark, normalizeProfile, personalDayInsight, taiSuiOf, WU_XING_LIST } from '../lib/my-almanac-core.js'
 import { createProfileRpcHandler, loadProfile, updateProfile } from '../lib/my-almanac-store.js'
 import { myAlmanacPrompt, pickPlanAskPrompt, hourRhythmPrompt } from '../lib/ask-prompt.js'
 import { buildHourRhythm } from '../lib/hour-rhythm-core.js'
@@ -700,6 +701,166 @@ test('四柱旬空（0.38.0）：每柱按所在旬给两个空亡地支；rende
   assert.deepEqual(out.xunKong, { year: '申酉', month: '子丑', day: '辰巳', time: '寅卯' })
 })
 
+test('犯太岁（0.38.0）：值/冲/刑/害/破按地支表判定，多者并记；流年按立春换年；只进 day 不进 range', async () => {
+  // 2026 丙午年：鼠冲、牛害、兔破、马值；寅/戌 与午三合、未 与午六合，都不犯
+  for (const [relation, branch] of Object.entries({ 冲太岁: '子', 害太岁: '丑', 破太岁: '卯', 值太岁: '午' })) {
+    assert.deepEqual(taiSuiRelations(branch, '午'), [relation], branch)
+  }
+  for (const branch of ['寅', '辰', '巳', '未', '申', '酉', '戌', '亥']) assert.deepEqual(taiSuiRelations(branch, '午'), [], branch)
+  // 2027 丁未年：牛冲且刑（丑戌未三刑）、狗刑且破、鼠害——多者并记，不取舍
+  assert.deepEqual(taiSuiRelations('丑', '未'), ['冲太岁', '刑太岁'])
+  assert.deepEqual(taiSuiRelations('戌', '未'), ['刑太岁', '破太岁'])
+  assert.deepEqual(taiSuiRelations('子', '未'), ['害太岁'])
+  assert.deepEqual(taiSuiRelations('未', '未'), ['值太岁'])
+  // 寅遇申年：冲 + 刑（寅巳申三刑）；子卯相刑；子酉六破
+  assert.deepEqual(taiSuiRelations('寅', '申'), ['冲太岁', '刑太岁'])
+  assert.deepEqual(taiSuiRelations('子', '卯'), ['刑太岁'])
+  assert.deepEqual(taiSuiRelations('酉', '子'), ['破太岁'])
+  // 自刑按经典定义只认同支：辰遇午年不记刑
+  assert.deepEqual(taiSuiRelations('辰', '午'), [])
+  const info = taiSuiOf('子', '丙午')
+  assert.deepEqual([info.yearGanZhi, info.yearBranch, info.taiSuiZodiac, info.branch, info.relations, info.isFan], ['丙午', '午', '马', '子', ['冲太岁'], true])
+  assert.ok(info.note.includes('冲太岁：年支与流年地支六冲'))
+  assert.equal(taiSuiOf('寅', '丙午').isFan, false)
+
+  // 本人 1996-02-10 生（丙子年，立春后）→ 年支子；亲友：妈妈属牛、同桌属龙
+  const profile = normalizeProfile({ self: { birthDate: '1996-02-10' }, relatives: [{ label: '妈妈', zodiac: '牛' }, { label: '同桌', zodiac: '龙' }] })
+  assert.equal(profile.ok, true)
+  const day2026 = personalDayInsight(profile.value, '2026-12-26')
+  assert.equal(day2026.self.taiSui.yearGanZhi, '丙午')
+  assert.deepEqual(day2026.self.taiSui.relations, ['冲太岁'])
+  assert.equal(day2026.self.taiSui.isFan, true)
+  assert.deepEqual(day2026.relatives.map(r => `${r.label}:${r.taiSui.relations.join('+') || '-'}`), ['妈妈:害太岁', '同桌:-'])
+  assert.equal(day2026.relatives[1].taiSui.isFan, false)
+  // 立春前仍是旧年（2027-01-15 丙午）；立春后换年（2027-02-10 丁未）
+  assert.equal(personalDayInsight(profile.value, '2027-01-15').self.taiSui.yearGanZhi, '丙午')
+  const day2027 = personalDayInsight(profile.value, '2027-02-10')
+  assert.equal(day2027.self.taiSui.yearGanZhi, '丁未')
+  assert.deepEqual(day2027.self.taiSui.relations, ['害太岁'])
+  assert.deepEqual(day2027.relatives[0].taiSui.relations, ['冲太岁', '刑太岁'])
+  // range 口径：不带 taiSui，也不带那条口径说明
+  const ranged = personalDayInsight(profile.value, '2026-12-26', { taiSui: false })
+  assert.equal(ranged.self.taiSui, undefined)
+  assert.equal(ranged.relatives[0].taiSui, undefined)
+  assert.equal(ranged.notes.some(note => note.includes('犯太岁')), false)
+  assert.equal(day2026.notes.some(note => note.includes('犯太岁')), true)
+  // 没有本人档案时只算亲友
+  const noSelf = normalizeProfile({ relatives: [{ label: '爸爸', zodiac: '马' }] })
+  const insight = personalDayInsight(noSelf.value, '2026-12-26')
+  assert.equal(insight.self, undefined)
+  assert.deepEqual(insight.relatives[0].taiSui.relations, ['值太岁'])
+  // render 与发给模型的提问文本都列出
+  const text = renderMyAlmanac({ message: 'x', ok: true, day: day2026 })
+  assert.ok(text.includes('流年 丙午：本人冲太岁'))
+  assert.ok(text.includes('流年犯太岁：妈妈（害太岁）'))
+  const prompt = myAlmanacPrompt(day2026)
+  assert.ok(prompt.includes('本人冲太岁'))
+  assert.ok(prompt.includes('流年犯太岁：妈妈（害太岁）'))
+  // 旧回放数据没有 taiSui：render / 提问文本不抛错、不出太岁字样
+  const legacy = { ...day2026, self: { ...day2026.self }, relatives: day2026.relatives.map(r => ({ ...r })) }
+  delete legacy.self.taiSui
+  for (const r of legacy.relatives) delete r.taiSui
+  const legacyText = renderMyAlmanac({ message: 'x', ok: true, day: legacy })
+  assert.equal(legacyText.includes('太岁'), false)
+  assert.equal(myAlmanacPrompt(legacy).includes('流年太岁：'), false)
+
+  // 工具：day 带 taiSui 且合 schema；range 不带
+  const dir = mkdtempSync(join(tmpdir(), 'almanac-taisui-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    const mod = await import('../lib/index.js')
+    const tools = new Map()
+    mod.apply({ tools: { get: n => tools.get(n), register: t => tools.set(t.name, t) }, logger: { info() {}, warn() {}, error() {} }, inject() {} }, undefined)
+    const tool = tools.get('my_almanac')
+    await tool.execute({ action: 'save', self: { birthDate: '1996-02-10' }, relatives: [{ label: '妈妈', zodiac: '牛' }] })
+    const dayOut = await tool.execute({ action: 'day', date: '2026-12-26' })
+    assert.equal(checkSchema(tool.output.schema, dayOut), null)
+    assert.deepEqual(dayOut.day.self.taiSui.relations, ['冲太岁'])
+    assert.deepEqual(dayOut.day.relatives[0].taiSui.relations, ['害太岁'])
+    const rangeOut = await tool.execute({ action: 'range', startDate: '2026-12-26', endDate: '2026-12-28' })
+    assert.equal(checkSchema(tool.output.schema, rangeOut), null)
+    assert.equal(rangeOut.days.length, 3)
+    assert.equal(rangeOut.days.every(item => item.self.taiSui === undefined && item.relatives[0].taiSui === undefined), true)
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('梅花报数起卦（0.38.0）：两数除 8 定上下卦、合计算动爻；加时辰数可切换；非法报数报错', async () => {
+  // 先天卦数：乾 1 兑 2 离 3 震 4 巽 5 坎 6 艮 7 坤 8
+  const byNumber = buildMeihua('2026-12-26', 14, undefined, { upper: 3, lower: 5 })
+  assert.equal(byNumber.mode, 'number')
+  assert.deepEqual(byNumber.castNumbers, { upper: 3, lower: 5, hourAdded: 0 })
+  assert.deepEqual([byNumber.upperNum, byNumber.lowerNum], [3, 5])
+  assert.equal(byNumber.original.name, '火风鼎') // 上离下巽
+  assert.equal(byNumber.changed.name, '火山旅') // 二爻动：下巽（阴阳阳）中爻由阳变阴 → 下艮（阴阴阳）
+  assert.equal(byNumber.movingLine, 2) // (3 + 5) ÷ 6 余 2
+  // 动爻在下卦（第 2 爻）→ 下卦为用、上卦为体；用木生体火
+  assert.deepEqual([byNumber.ti, byNumber.yong, byNumber.tiWuXing, byNumber.yongWuXing, byNumber.relation], ['离', '巽', '火', '木', '木生火'])
+  assert.deepEqual([byNumber.numbers.upperSum, byNumber.numbers.totalSum], [3, 8])
+  // 同一时刻的时间起卦不受影响
+  const byTime = buildMeihua('2026-12-26', 14)
+  assert.equal(byTime.mode, 'time')
+  assert.equal(byTime.castNumbers, undefined)
+  assert.equal(byTime.numbers.upperSum, byTime.numbers.year + byTime.numbers.month + byTime.numbers.day)
+  // 加时辰数：14 点为未时（序 8），动爻 = (3 + 5 + 8) ÷ 6 余 4
+  const withHour = buildMeihua('2026-12-26', 14, undefined, { upper: 3, lower: 5, addHour: true })
+  assert.deepEqual(withHour.castNumbers, { upper: 3, lower: 5, hourAdded: 8 })
+  assert.equal(withHour.movingLine, 4)
+  assert.equal(withHour.numbers.totalSum, 16)
+  // 余 0 作 8 / 作 6：8 与 16 都整除 → 上下皆坤，(8 + 16) ÷ 6 余 0 → 第 6 爻
+  const whole = buildMeihua('2026-12-26', 14, undefined, { upper: 8, lower: 16 })
+  assert.deepEqual([whole.upperNum, whole.lowerNum, whole.movingLine, whole.original.name, whole.changed.name], [8, 8, 6, '坤为地', '山地剥'])
+  // 第 6 爻在上卦 → 上卦为用、下卦为体，皆土
+  assert.deepEqual([whole.ti, whole.yong, whole.relation], ['坤', '坤', '土同土'])
+  // 大数按余数：17 ÷ 8 余 1、25 ÷ 8 余 1 → 乾为天
+  assert.equal(buildMeihua('2026-12-26', 14, undefined, { upper: 17, lower: 25 }).original.name, '乾为天')
+  // 非法报数：0 / 负数 / 小数 / 超上限都报错，不悄悄退回时间起卦
+  for (const bad of [{ upper: 0, lower: 5 }, { upper: 3, lower: -1 }, { upper: 3.5, lower: 5 }, { upper: 10000, lower: 1 }]) {
+    assert.throws(() => buildMeihua('2026-12-26', 14, undefined, bad), /报数/)
+  }
+  // render：标明报数起卦与两个数的算法；旧回放数据无 mode 按时间起卦渲染、不抛错
+  const text = renderMeihua(byNumber)
+  assert.ok(text.includes('梅花易数（报数起卦）'))
+  assert.ok(text.includes('所报两数：上卦数 3，下卦数 5'))
+  assert.ok(text.includes('动爻 2（动爻未加时辰数）'))
+  const legacy = { ...byTime }
+  delete legacy.mode
+  assert.doesNotThrow(() => renderMeihua(legacy))
+  assert.equal(renderMeihua(legacy).includes('报数'), false)
+  // 发给模型的提问文本说明起卦方式
+  assert.ok(meihuaAskPrompt(byNumber).includes('报数起卦——上卦数 3，下卦数 5，动爻未加时辰数'))
+  assert.ok(meihuaAskPrompt(withHour).includes('动爻加时辰数 8'))
+  // /gua 报数 3 5：命令参数解析
+  assert.deepEqual(parseMeihuaCastArgs('报数 3 5'), { upper: 3, lower: 5 })
+  assert.deepEqual(parseMeihuaCastArgs('数 12，7 加时'), { upper: 12, lower: 7, addHour: true })
+  assert.equal(parseMeihuaCastArgs('2026-12-01 14点'), null)
+  assert.equal(parseMeihuaCastArgs(''), null)
+  assert.throws(() => parseMeihuaCastArgs('报数 3'), /两个正整数/)
+  assert.throws(() => parseMeihuaCastArgs('报数 3 x'), /两个正整数/)
+
+  // 工具：numbers 走报数口径且输出合 schema；数量不对报错；不给 numbers 仍是时间起卦
+  const mod = await import('../lib/index.js')
+  const tools = new Map()
+  mod.apply({ tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) }, logger: { info() {}, warn() {}, error() {}, debug() {} }, get: () => undefined }, undefined)
+  const tool = tools.get('gua_divine')
+  const out = await tool.execute({ method: 'meihua', numbers: [3, 5], hour: 14 })
+  assert.equal(checkSchema(tool.output.schema, out), null)
+  assert.deepEqual([out.meihua.mode, out.meihua.original.name], ['number', '火风鼎'])
+  const outHour = await tool.execute({ method: 'meihua', numbers: [3, 5], hour: 14, addHour: true })
+  assert.equal(checkSchema(tool.output.schema, outHour), null)
+  assert.equal(outHour.meihua.movingLine, 4)
+  const outTime = await tool.execute({ method: 'meihua', date: '2026-12-26', hour: 14 })
+  assert.equal(checkSchema(tool.output.schema, outTime), null)
+  assert.equal(outTime.meihua.mode, 'time')
+  // defineTool 把 execute 包成 Promise：参数错误以 rejection 抛出
+  await assert.rejects(tool.execute({ method: 'meihua', numbers: [3] }), /两个整数/)
+  await assert.rejects(tool.execute({ method: 'meihua', numbers: [3, 0] }), /报数/)
+})
+
 test('checkin 里程碑：7/30/100 有真实引文彩蛋，其余天数无', () => {
   assert.equal(milestoneFor(6), undefined)
   assert.equal(milestoneFor(8), undefined)
@@ -1106,15 +1267,36 @@ test('合婚：六冲与六合能正确识别', () => {
   assert.equal(he.compatibility.yearBranches.relation, '六合')
 })
 
-test('民俗节日：人日/上巳/中元/寒衣带习俗说明；主表节日不重复', () => {
+test('节日习俗：人日/上巳/中元/寒衣带习俗说明；0.38.0 起主表节日（春节/端午/中秋/腊八/除夕…）同样带习俗', () => {
   assert.equal(buildAlmanac('2026-02-23').folkFestivals[0].name, '人日')
   assert.ok(buildAlmanac('2026-04-19').folkFestivals[0].custom.includes('祓禊'))
   assert.equal(buildAlmanac('2026-08-27').folkFestivals[0].name, '中元节')
   assert.equal(buildAlmanac('2026-11-09').folkFestivals[0].name, '寒衣节')
-  // 腊八在主表 festivals 里，不应重复进 folkFestivals
+  // 主表节日此前只有名字，现在也进 folkFestivals（键按库的名称：二月初二是"龙头节"）
+  const spring = buildAlmanac('2026-02-17')
+  assert.ok(spring.festivals.includes('春节'))
+  assert.deepEqual(spring.folkFestivals, [{ name: '春节', custom: spring.folkFestivals[0].custom }])
+  assert.ok(spring.folkFestivals[0].custom.includes('拜年'))
+  assert.ok(renderAlmanac(spring).includes('春节：'))
   const laba = buildAlmanac('2027-01-15')
   assert.ok(laba.festivals.includes('腊八节'))
-  assert.equal(laba.folkFestivals, undefined)
+  assert.equal(laba.folkFestivals?.[0]?.name, '腊八节')
+  assert.ok(laba.folkFestivals[0].custom.includes('腊八粥'))
+  for (const [date, name, keyword] of [
+    ['2026-03-03', '元宵节', '汤圆'], ['2026-03-20', '龙头节', '龙抬头'], ['2026-06-19', '端午节', '粽子'],
+    ['2026-08-19', '七夕节', '乞巧'], ['2026-09-25', '中秋节', '月饼'], ['2026-10-18', '重阳节', '登高'],
+    ['2027-02-05', '除夕', '年夜饭'],
+  ]) {
+    const day = buildAlmanac(date)
+    assert.equal(day.folkFestivals?.[0]?.name, name, date)
+    assert.ok(day.folkFestivals[0].custom.includes(keyword), `${name}: ${day.folkFestivals[0].custom}`)
+    // 同一节日只出现一次（主表与次要表都有时去重）
+    assert.equal(day.folkFestivals.filter(item => item.name === name).length, 1, date)
+  }
+  // 库给了名字但习俗表没收的（如二月初二的"社日节"，日期按固定日给是错的）不输出
+  assert.equal(buildAlmanac('2026-03-20').folkFestivals.some(item => item.name === '社日节'), false)
+  // 普通日子仍不挂字段
+  assert.equal(buildAlmanac('2026-12-18').folkFestivals, undefined)
 })
 
 // —— 0.6.0：梅花易数 / 六爻 ——

@@ -22,7 +22,7 @@ export declare function renderBazi(value: BaziChart): string;
 export declare function renderRange(value: RangeResult): string;
 /** 小六壬的 markdown 渲染（0.6.0）。 */
 export declare function renderXiaoLiuRen(value: XiaoLiuRenResult): string;
-/** 梅花易数的 markdown 渲染（0.6.0）。 */
+/** 梅花易数的 markdown 渲染（0.6.0；0.38.0 起兼容报数起卦）。 */
 export declare function renderMeihua(value: MeihuaResult): string;
 /** 六爻排盘的 markdown 渲染（0.7.0：含纳甲、六亲、六神、世应）。 */
 export declare function renderLiuyao(value: LiuyaoResult): string;
@@ -60,6 +60,12 @@ interface InsightLike {
             text: string;
         };
         xiYongNote?: string;
+        /** 犯太岁（0.38.0，可选：range 不带、旧回放数据没有） */
+        taiSui?: {
+            yearGanZhi: string;
+            isFan: boolean;
+            relations?: string[];
+        };
     };
     relatives?: {
         label: string;
@@ -67,6 +73,11 @@ interface InsightLike {
         isChong: boolean;
         note?: string;
         relation?: string;
+        taiSui?: {
+            yearGanZhi: string;
+            isFan: boolean;
+            relations?: string[];
+        };
     }[];
     summaryLines?: string[];
     notes?: string[];

@@ -64,6 +64,11 @@ const XIANG_XING: readonly (readonly string[])[] = [
 ]
 const SELF_XING: readonly string[] = ['辰', '午', '酉', '亥']
 
+/** 六破：子酉、午卯、寅亥、巳申、辰丑、戌未（犯太岁用到）。 */
+const LIU_PO: readonly (readonly [string, string])[] = [
+  ['子', '酉'], ['午', '卯'], ['寅', '亥'], ['巳', '申'], ['辰', '丑'], ['戌', '未'],
+]
+
 /** 无序对是否命中某张成对表。 */
 function hitsPair(a: string, b: string, pairs: readonly (readonly [string, string])[]): boolean {
   return pairs.some(([x, y]) => (x === a && y === b) || (x === b && y === a))
@@ -97,4 +102,35 @@ export const RELATION_NOTES: Readonly<Record<BranchRelation, string>> = {
   六害: '六害，传统视为易生细碎摩擦',
   相刑: '相刑，传统视为易起口角争执',
   自刑: '自刑（同支），传统视为自我消耗，与对方无直接冲合',
+}
+
+/** 犯太岁的五类传统说法（按惯用顺序）。 */
+export type TaiSuiRelation = '值太岁' | '冲太岁' | '刑太岁' | '害太岁' | '破太岁'
+export const TAI_SUI_RELATIONS: readonly TaiSuiRelation[] = ['值太岁', '冲太岁', '刑太岁', '害太岁', '破太岁']
+
+/**
+ * 本命年支对流年地支（太岁）的"犯太岁"关系（0.38.0）。
+ *
+ * 与 branchRelation 的取舍不同：这里不挑主关系，命中的全部列出——
+ * 寅遇申年既是冲太岁也是刑太岁，民间黄历两种都写，取一个会丢信息。
+ * 同支只记「值太岁」（本命年），不再另记自刑；自刑按经典定义只认同支，
+ * 辰午酉亥四支互见不计刑——部分历书把互见也记作刑太岁，口径不同，这里从严。
+ */
+export function taiSuiRelations(personBranch: string, yearBranch: string): TaiSuiRelation[] {
+  if (personBranch === yearBranch) return ['值太岁']
+  const out: TaiSuiRelation[] = []
+  if (hitsPair(personBranch, yearBranch, LIU_CHONG)) out.push('冲太岁')
+  if (XIANG_XING.some(group => group.includes(personBranch) && group.includes(yearBranch))) out.push('刑太岁')
+  if (hitsPair(personBranch, yearBranch, LIU_HAI)) out.push('害太岁')
+  if (hitsPair(personBranch, yearBranch, LIU_PO)) out.push('破太岁')
+  return out
+}
+
+/** 犯太岁各类型的中性释义（只描述地支关系，不评价好坏）。 */
+export const TAI_SUI_NOTES: Readonly<Record<TaiSuiRelation, string>> = {
+  值太岁: '值太岁（本命年）：年支与流年地支相同',
+  冲太岁: '冲太岁：年支与流年地支六冲',
+  刑太岁: '刑太岁：年支与流年地支相刑',
+  害太岁: '害太岁：年支与流年地支六害',
+  破太岁: '破太岁：年支与流年地支六破',
 }

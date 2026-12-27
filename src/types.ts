@@ -201,7 +201,7 @@ export interface AlmanacDay {
   /** 传统节日 / 其他节日 */
   festivals: string[]
   otherFestivals: string[]
-  /** 民俗节日（0.6.0）：次要节日 + 一句习俗；无则字段不出现 */
+  /** 民俗节日（0.6.0；0.38.0 起主表节日也带习俗）：节日 + 一句习俗，按主表在前排列；无则字段不出现 */
   folkFestivals?: FolkFestivalInfo[]
   /** 程序员视角的宜忌翻译（0.5.0）：仅 developerView 开启且词条命中映射表时出现 */
   devHints?: { yi: DevHint[]; ji: DevHint[] }
@@ -385,8 +385,13 @@ export interface HexagramBrief {
   lines: string
 }
 
-/** 梅花易数时间起卦的结果（含卦象结构与体用关系，不含断语）。 */
+/**
+ * 梅花易数起卦的结果（含卦象结构与体用关系，不含断语）。
+ * 两种起卦方式共用同一输出形状：mode = time（年月日时起卦）| number（报数起卦，0.38.0）。
+ */
 export interface MeihuaResult {
+  /** 起卦方式；旧回放数据无此字段，按 time 处理 */
+  mode: 'time' | 'number'
   solarText: string
   lunarText: string
   /** 年支 */
@@ -395,7 +400,10 @@ export interface MeihuaResult {
   lunarDay: number
   shiChen: string
   hour: number
-  /** 起卦用的四个数及其和 */
+  /**
+   * 起卦用的四个数及其和。报数模式下 year/month/day/hour 仍是起卦时刻的农历数（只作记录），
+   * upperSum / totalSum 则是实际用来取卦的报数之和。
+   */
   numbers: {
     year: number
     month: number
@@ -404,6 +412,8 @@ export interface MeihuaResult {
     upperSum: number
     totalSum: number
   }
+  /** 报数起卦（仅 mode = number）：所报两数；hourAdded = 动爻加进的时辰数（不加为 0） */
+  castNumbers?: { upper: number; lower: number; hourAdded: number }
   upperNum: number
   lowerNum: number
   movingLine: number

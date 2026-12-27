@@ -15,7 +15,7 @@
  */
 import lunarPkg from 'lunar-javascript'
 import { buildBazi, resolveSolar } from './lunar-core.js'
-import { EARTH_BRANCHES, branchOfGanZhi, branchRelation, type BranchRelation } from './ganzhi-utils.js'
+import { EARTH_BRANCHES, TAI_SUI_NOTES, branchOfGanZhi, branchRelation, taiSuiRelations, type BranchRelation, type TaiSuiRelation } from './ganzhi-utils.js'
 
 const { LunarUtil } = lunarPkg as { LunarUtil: { SHI_SHEN: Record<string, string> } }
 
@@ -296,6 +296,8 @@ export interface PersonalDayInsight {
     yearRelation: RelationItem
     dayBranchRelation: RelationItem
     xiYongNote?: string
+    /** 犯太岁（0.38.0）：range 查询不带，避免 31 天 × 12 亲友的重复输出 */
+    taiSui?: TaiSuiInfo
   }
   relatives: {
     id: string
@@ -306,10 +308,58 @@ export interface PersonalDayInsight {
     /** 今日日支是否与 TA 生肖六冲 */
     isChong: boolean
     note: string
+    taiSui?: TaiSuiInfo
   }[]
   /** 日卡精简摘要（2-4 行短句） */
   summaryLines: string[]
   notes: string[]
+}
+
+/**
+ * 犯太岁（0.38.0）：本命年支与「该日所在流年」地支（太岁）的关系。
+ * 流年干支取 lunar-javascript 的年柱口径（立春换年），与本人生肖口径同源。
+ * 只列传统说法（值/冲/刑/害/破），不判断吉凶；「安太岁」是民俗，不是建议。
+ */
+export interface TaiSuiInfo {
+  /** 该日所在流年干支，如 "丙午" */
+  yearGanZhi: string
+  /** 流年地支（太岁所在支） */
+  yearBranch: string
+  /** 太岁生肖，如 "马" */
+  taiSuiZodiac: string
+  /** 本命年支（本人年柱地支 / 亲友生肖） */
+  branch: string
+  /** 命中的犯太岁类型；空数组 = 不犯 */
+  relations: TaiSuiRelation[]
+  isFan: boolean
+  note: string
+}
+
+/** 算某个年支在某流年的犯太岁关系。 */
+export function taiSuiOf(branch: string, yearGanZhi: string): TaiSuiInfo {
+  const yearBranch = branchOfGanZhi(yearGanZhi)
+  const relations = taiSuiRelations(branch, yearBranch)
+  const who = `年支${branch}（${zodiacOfBranch(branch)}）对流年${yearGanZhi}（${zodiacOfBranch(yearBranch)}）`
+  return {
+    yearGanZhi,
+    yearBranch,
+    taiSuiZodiac: zodiacOfBranch(yearBranch),
+    branch,
+    relations,
+    isFan: relations.length > 0,
+    note: relations.length === 0
+      ? `${who}：无值/冲/刑/害/破关系，不犯太岁`
+      : `${who}：${relations.join('、')}（${relations.map(item => TAI_SUI_NOTES[item]).join('；')}）`,
+  }
+}
+
+/** personalDayInsight 的可选行为开关。 */
+export interface PersonalDayInsightOptions {
+  /**
+   * 是否附带犯太岁信息（默认 true）。range 查询传 false：
+   * 太岁是整年不变的事实，逐日 × 逐亲友重复会让输出膨胀。
+   */
+  taiSui?: boolean
 }
 
 /** 天干 → 五行（甲乙木、丙丁火、戊己土、庚辛金、壬癸水）。 */
@@ -335,13 +385,20 @@ export function dayWuXingPair(dayGanZhi: string): { gan: string; zhi: string } {
  * 性能说明：本人四柱只用缓存的 chart 参数（WeakMap 按 profile 对象引用缓存），
  * 切日期时不会重复排八字，只取当日干支做一次十神与地支关系查表，毫秒级完成。
  */
-export function personalDayInsight(profile: MyProfile, date: string): PersonalDayInsight {
+export function personalDayInsight(
+  profile: MyProfile,
+  date: string,
+  options?: PersonalDayInsightOptions,
+): PersonalDayInsight {
   const solar = resolveSolar(date, 'date')
   const lunar = solar.getLunar()
   const dayGanZhi = lunar.getDayInGanZhi() as string
   const dayGan = dayGanZhi.slice(0, 1)
   const dayBranch = branchOfGanZhi(dayGanZhi)
   const ymd = `${solar.getYear()}-${String(solar.getMonth()).padStart(2, '0')}-${String(solar.getDay()).padStart(2, '0')}`
+  // 犯太岁（0.38.0）：流年干支按年柱口径（立春换年）；range 查询关掉。
+  const includeTaiSui = options?.taiSui !== false
+  const yearGanZhi = includeTaiSui ? (lunar.getYearInGanZhi() as string) : ''
 
   const notes: string[] = [
     '关系均按八字立春口径与传统地支/十神规则列出，只描述传统说法，不判断吉凶。',
@@ -394,6 +451,7 @@ export function personalDayInsight(profile: MyProfile, date: string): PersonalDa
       yearRelation: yearItem,
       dayBranchRelation: dayItem,
       ...(xiYongNote !== undefined ? { xiYongNote } : {}),
+      ...(includeTaiSui ? { taiSui: taiSuiOf(chart.yearBranch, yearGanZhi) } : {}),
     }
 
     // 日卡第一行：十神 + 本人年支主关系
@@ -423,7 +481,13 @@ export function personalDayInsight(profile: MyProfile, date: string): PersonalDa
       ...(relation !== undefined ? { relation } : {}),
       isChong,
       note,
+      ...(includeTaiSui && branch !== '' ? { taiSui: taiSuiOf(branch, yearGanZhi) } : {}),
     })
+  }
+
+  if (includeTaiSui && (profile.self !== undefined || profile.relatives.length > 0)) {
+    notes.push('犯太岁按流年地支（立春换年）与本命年支的值/冲/刑/害/破关系列出；自刑按经典定义只认同支（即值太岁），'
+      + '部分历书把辰午酉亥互见也记作刑太岁，口径不同。只描述传统说法，不判断吉凶；「安太岁」是民间习俗。')
   }
 
   const clashed = out.relatives.filter(item => item.isChong)

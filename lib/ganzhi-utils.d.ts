@@ -33,3 +33,17 @@ export type BranchRelation = '六合' | '三合' | '六冲' | '六害' | '相刑
 export declare function branchRelation(a: string, b: string): BranchRelation | undefined;
 /** 关系的中性释义（只描述传统说法，不评价好坏）。 */
 export declare const RELATION_NOTES: Readonly<Record<BranchRelation, string>>;
+/** 犯太岁的五类传统说法（按惯用顺序）。 */
+export type TaiSuiRelation = '值太岁' | '冲太岁' | '刑太岁' | '害太岁' | '破太岁';
+export declare const TAI_SUI_RELATIONS: readonly TaiSuiRelation[];
+/**
+ * 本命年支对流年地支（太岁）的"犯太岁"关系（0.38.0）。
+ *
+ * 与 branchRelation 的取舍不同：这里不挑主关系，命中的全部列出——
+ * 寅遇申年既是冲太岁也是刑太岁，民间黄历两种都写，取一个会丢信息。
+ * 同支只记「值太岁」（本命年），不再另记自刑；自刑按经典定义只认同支，
+ * 辰午酉亥四支互见不计刑——部分历书把互见也记作刑太岁，口径不同，这里从严。
+ */
+export declare function taiSuiRelations(personBranch: string, yearBranch: string): TaiSuiRelation[];
+/** 犯太岁各类型的中性释义（只描述地支关系，不评价好坏）。 */
+export declare const TAI_SUI_NOTES: Readonly<Record<TaiSuiRelation, string>>;

@@ -33,7 +33,7 @@ import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactElement, 
 import { createRoot } from 'react-dom/client'
 import { buildAlmanac, dayOccasionOf, daysBetween, ZODIAC_LIST, dayGanOf, DISCLAIMER, buildZiweiAtClock, castClockOf } from './lunar-core.js'
 import { buildLiuyao } from './liuyao.js'
-import { buildMeihua } from './meihua.js'
+import { buildMeihua, MEIHUA_NUMBER_MAX, type MeihuaNumberInput } from './meihua.js'
 import { buildXiaoLiuRen } from './xiao-liu-ren.js'
 import { pickSign, type SignRecord } from './fortune-core.js'
 // 签库：客户端从打包的 JSON 直接内联（服务端仍读 data/ 下的同名文件，两者同源）。
@@ -2127,6 +2127,13 @@ function AlmanacCardBody({ almanac, palette, showDev, events, myProfile }: {
               ...rowLabelStyle, display: 'inline-block', padding: '0 5px', borderRadius: 4, fontSize: 10,
               background: `color-mix(in srgb, ${palette.gold} 20%, transparent)`, color: palette.gold,
             }}>与我</span>
+            {/* 犯太岁（0.38.0）：本人今年犯太岁时挂一个小标签（整年不变，只提醒不断吉凶） */}
+            {myInsight.self?.taiSui?.isFan === true && (
+              <span
+                title={myInsight.self.taiSui.note}
+                style={{ fontSize: 10, padding: '0 5px', borderRadius: 4, border: `1px solid ${palette.gold}`, color: palette.gold }}
+              >流年 · {myInsight.self.taiSui.relations.join('·')}</span>
+            )}
             <span style={{ flex: 1 }} />
             <button
               type="button"
@@ -3666,6 +3673,9 @@ function MyAlmanacView({ palette, snapshot, onBack }: {
     if (profile.self === undefined) return null
     try { return computePersonChart(profile.self) } catch { return null }
   }, [profile.self])
+  // 犯太岁（0.38.0）：本人单列在上，亲友里今年犯太岁的收成一排标签
+  const taiSuiFans = insight === null ? [] : insight.relatives.filter(rel => rel.taiSui?.isFan === true)
+  const taiSuiAny = insight !== null && insight.relatives.some(rel => rel.taiSui !== undefined)
 
   const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
   const fieldStyle: CSSProperties = {
@@ -3768,6 +3778,12 @@ function MyAlmanacView({ palette, snapshot, onBack }: {
                 <div>{insight.self.yearRelation.text}</div>
                 <div>{insight.self.dayBranchRelation.text}</div>
                 {insight.self.xiYongNote !== undefined && <div style={{ color: secondary }}>{insight.self.xiYongNote}</div>}
+                {/* 犯太岁（0.38.0）：流年按立春换年；犯太岁用金色强调，不等于凶 */}
+                {insight.self.taiSui !== undefined && (
+                  <div style={{ color: insight.self.taiSui.isFan ? palette.gold : undefined }} title={insight.self.taiSui.note}>
+                    流年 {insight.self.taiSui.yearGanZhi}（{insight.self.taiSui.taiSuiZodiac}年）：{insight.self.taiSui.isFan ? `你${insight.self.taiSui.relations.join('、')}` : '你不犯太岁'}
+                  </div>
+                )}
               </div>
             ) : (
               <div style={{ color: secondary }}>尚未填写本人出生日期（下方填写后可看十神与本人生肖/日支关系）</div>
@@ -3788,6 +3804,24 @@ function MyAlmanacView({ palette, snapshot, onBack }: {
                     >{rel.label}·{rel.relation ?? '平'}</span>
                   ))}
                 </div>
+                {/* 流年太岁（0.38.0）：只列今年犯太岁的亲友；都不犯时一句话带过 */}
+                {taiSuiAny && (
+                  <div style={{ marginTop: 4 }}>
+                    <span style={{ color: secondary, fontSize: 10, marginRight: 4 }}>流年太岁</span>
+                    {taiSuiFans.length === 0 ? (
+                      <span style={{ color: secondary, fontSize: 10 }}>亲友今年不犯太岁</span>
+                    ) : taiSuiFans.map(rel => (
+                      <span
+                        key={`taiSui-${rel.id}`}
+                        title={rel.taiSui?.note}
+                        style={{
+                          display: 'inline-block', marginRight: 4, padding: '1px 6px', borderRadius: 4, fontSize: 10,
+                          border: `1px solid ${palette.gold}`, color: palette.gold,
+                        }}
+                      >{rel.label}·{rel.taiSui?.relations.join('、')}</span>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
             <div style={{ marginTop: 6, display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -5648,7 +5682,9 @@ function MeihuaBoard({ result, question, direction, caseParams }: { result: Meih
   // 0.28.0：卦例库草稿（只存起卦输入参数 + 所问/方向）
   const caseDraft = {
     kind: 'meihua' as const,
-    label: `梅花 · ${result.original.name}`,
+    label: result.mode === 'number' && result.castNumbers !== undefined
+      ? `梅花 · 报数 ${result.castNumbers.upper}·${result.castNumbers.lower} · ${result.original.name}`
+      : `梅花 · ${result.original.name}`,
     question: question ?? '',
     direction: direction ?? '综合',
     params: caseParams ?? {},
@@ -5723,8 +5759,19 @@ function MeihuaBoard({ result, question, direction, caseParams }: { result: Meih
         paddingTop: 10, fontSize: 11, lineHeight: 1.9,
         color: 'var(--dsw-alias-label-tertiary, #9ca3af)',
       }}>
-        <div>年 {result.numbers.year} · 月 {result.numbers.month} · 日 {result.numbers.day} · 时 {result.numbers.hour}</div>
-        <div>上卦和 {result.numbers.upperSum}　总数 {result.numbers.totalSum}</div>
+        {/* 报数起卦（0.38.0）：摊开两个数怎么取的卦；时间起卦仍是年月日时四项 */}
+        {result.mode === 'number' && result.castNumbers !== undefined ? (
+          <>
+            <div>所报两数：上卦数 {result.castNumbers.upper} · 下卦数 {result.castNumbers.lower}</div>
+            <div>{result.castNumbers.upper} ÷ 8 → 上卦 {result.upperNum}　{result.castNumbers.lower} ÷ 8 → 下卦 {result.lowerNum}</div>
+            <div>动爻：{result.castNumbers.upper} + {result.castNumbers.lower}{result.castNumbers.hourAdded > 0 ? ` + 时辰 ${result.castNumbers.hourAdded}` : ''} = {result.numbers.totalSum} → 第 {result.movingLine} 爻</div>
+          </>
+        ) : (
+          <>
+            <div>年 {result.numbers.year} · 月 {result.numbers.month} · 日 {result.numbers.day} · 时 {result.numbers.hour}</div>
+            <div>上卦和 {result.numbers.upperSum}　总数 {result.numbers.totalSum}</div>
+          </>
+        )}
         <div>{result.solarText} · {result.lunarText} · {result.shiChen}</div>
         {result.solarTime !== undefined && result.solarTime.notes.length > 0 && (
           <div>真太阳时：{result.solarTime.notes.join('；')}</div>
@@ -5740,32 +5787,78 @@ function MeihuaBoard({ result, question, direction, caseParams }: { result: Meih
   )
 }
 
-/** 梅花交互：默认按当前时刻起卦，也可指定日期时辰复盘。 */
+/** 梅花起卦方式（0.38.0）：时间起卦（年月日时）/ 报数起卦（两个数）。 */
+type MeihuaCastMode = 'time' | 'number'
+
+/** 一次起卦的全部输入（按钮、示例、「最近排过」、卦例库重排四条路径共用）。 */
+interface MeihuaCastInput {
+  mode: MeihuaCastMode
+  date: string
+  hour: string
+  longitude: string
+  /** 报数起卦的两个数（原文，未解析） */
+  upper: string
+  lower: string
+  addHour: boolean
+}
+
+/** 「最近排过」/ 卦例库里存的字符串参数 → 起卦输入（缺的字段按时间起卦的默认值）。 */
+function meihuaCastInputOf(params: Record<string, string>): MeihuaCastInput {
+  return {
+    mode: params.mode === 'number' ? 'number' : 'time',
+    date: params.date ?? '',
+    hour: params.hour ?? '',
+    longitude: params.longitude ?? '',
+    upper: params.upper ?? '',
+    lower: params.lower ?? '',
+    addHour: params.addHour === '1',
+  }
+}
+
+/** 梅花交互：默认按当前时刻起卦，也可指定日期时辰复盘；0.38.0 起可切到报数起卦。 */
 function MeihuaPanel({ replay }: { replay?: { nonce: number; params: Record<string, string> } }): ReactElement {
   const [result, setResult] = useState<MeihuaResult | null>(null)
+  const [mode, setMode] = useState<MeihuaCastMode>('time')
   const [date, setDate] = useState('')
   const [hour, setHour] = useState('')
   const [longitude, setLongitude] = useState('')
+  const [upper, setUpper] = useState('')
+  const [lower, setLower] = useState('')
+  const [addHour, setAddHour] = useState(false)
   // 0.26.0：所问之事 + 询问方向（改问题/方向不重起卦，只影响解读与提问文本）
   const [question, setQuestion] = useState('')
   const [direction, setDirection] = useState<DivinationDirection>('综合')
   const [hint, setHint] = useState('')
   const { items: recent, remember, forget } = useRecent('meihua')
 
-  // 起卦逻辑抽成带参函数：按钮、示例、点击「最近排过」三条路径共用
-  const runCast = (dayRaw: string, hourRaw: string, lngRaw?: string, override?: { question?: string; direction?: DivinationDirection }): void => {
-    const day = dayRaw.trim()
-    const hourText = hourRaw.trim()
+  // 起卦逻辑抽成带参函数：按钮、示例、点击「最近排过」、卦例库重排四条路径共用
+  const runCast = (input: MeihuaCastInput, override?: { question?: string; direction?: DivinationDirection }): void => {
+    const day = input.date.trim()
+    const hourText = input.hour.trim()
     const hourNum = hourText === '' ? undefined : Number(hourText)
     if (hourNum !== undefined && (!Number.isInteger(hourNum) || hourNum < 0 || hourNum > 23)) {
       setHint('时辰取 0–23 的整数，留空按当前时辰')
       return
     }
-    const lngText = (lngRaw ?? longitude).trim()
+    const lngText = input.longitude.trim()
     const lng = parseLongitude(lngText)
     if (lng.error !== undefined) {
       setHint(lng.error)
       return
+    }
+    // 报数起卦（0.38.0）：两个正整数；不合法就停在提示，不悄悄退回时间起卦
+    const upperText = input.upper.trim()
+    const lowerText = input.lower.trim()
+    let cast: MeihuaNumberInput | undefined
+    if (input.mode === 'number') {
+      const upperNum = Number(upperText)
+      const lowerNum = Number(lowerText)
+      const valid = (value: number, text: string): boolean => text !== '' && Number.isInteger(value) && value >= 1 && value <= MEIHUA_NUMBER_MAX
+      if (!valid(upperNum, upperText) || !valid(lowerNum, lowerText)) {
+        setHint(`报数起卦需要两个 1–${MEIHUA_NUMBER_MAX} 的整数`)
+        return
+      }
+      cast = { upper: upperNum, lower: lowerNum, addHour: input.addHour }
     }
     try {
       setHint('')
@@ -5773,26 +5866,38 @@ function MeihuaPanel({ replay }: { replay?: { nonce: number; params: Record<stri
         day === '' ? undefined : day,
         hourNum,
         lng.value === undefined ? undefined : { longitude: lng.value },
+        cast,
       )
       setResult(next)
+      setMode(input.mode)
       setDate(day)
       setHour(hourText)
       setLongitude(lngText)
+      setUpper(upperText)
+      setLower(lowerText)
+      setAddHour(input.addHour)
       const q = (override?.question ?? question).trim()
       const dir = override?.direction ?? direction
+      const momentLabel = input.mode === 'number'
+        ? `报数 ${upperText}·${lowerText}${input.addHour ? ' 加时' : ''}`
+        : `${day === '' ? '此刻' : day} ${hourText === '' ? '' : `${hourText}时`}`
       remember({
-        key: `${day}|${hourText}|${lngText}`,
-        label: `${day === '' ? '此刻' : day} ${hourText === '' ? '' : `${hourText}时`}${lngText === '' ? '' : ` · 经度 ${lngText}`} · ${next.original.name}`,
-        params: { date: day, hour: hourText, longitude: lngText, question: q, direction: dir },
+        key: input.mode === 'number' ? `n|${upperText}|${lowerText}|${input.addHour ? '1' : '0'}|${lngText}` : `${day}|${hourText}|${lngText}`,
+        label: `${momentLabel}${lngText === '' ? '' : ` · 经度 ${lngText}`} · ${next.original.name}`,
+        params: {
+          mode: input.mode, date: day, hour: hourText, longitude: lngText,
+          upper: upperText, lower: lowerText, addHour: input.addHour ? '1' : '',
+          question: q, direction: dir,
+        },
       })
     } catch (error) {
       setHint(error instanceof Error ? error.message : '起卦失败')
     }
   }
 
-  const cast = (): void => { runCast(date, hour, longitude) }
+  const cast = (): void => { runCast({ mode, date, hour, longitude, upper, lower, addHour }) }
 
-  // 0.28.0：卦例库「重排」回填（梅花按时间起卦，同参数重算即同一卦）
+  // 0.28.0：卦例库「重排」回填（时间起卦与报数起卦都是同参数重算即同一卦）
   useEffect(() => {
     if (replay === undefined) return
     const p = replay.params
@@ -5800,7 +5905,7 @@ function MeihuaPanel({ replay }: { replay?: { nonce: number; params: Record<stri
     const dir = normalizeDirection(p.direction)
     setQuestion(q)
     setDirection(dir)
-    runCast(p.date ?? '', p.hour ?? '', p.longitude ?? '', { question: q, direction: dir })
+    runCast(meihuaCastInputOf(p), { question: q, direction: dir })
   }, [replay?.nonce])
 
   const FIELD: CSSProperties = {
@@ -5820,6 +5925,37 @@ function MeihuaPanel({ replay }: { replay?: { nonce: number; params: Record<stri
       }}>
         <AskContextFields question={question} onQuestion={setQuestion} direction={direction} onDirection={setDirection} />
 
+        {/* 起卦方式（0.38.0）：时间起卦 / 报数起卦 */}
+        <PaperSelect
+          value={mode}
+          options={[{ value: 'time', label: '时间起卦 · 年月日时' }, { value: 'number', label: '报数起卦 · 两个数' }]}
+          onChange={value => setMode(value === 'number' ? 'number' : 'time')}
+          ariaLabel="起卦方式"
+          style={{ padding: '8px 10px', fontSize: 12, borderRadius: 'var(--dsw-radius-sm, 8px)', background: 'transparent' }}
+        />
+
+        {mode === 'number' && (
+          <>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              <input value={upper} onChange={event => { setUpper(event.target.value) }} placeholder="上卦数 如 3" inputMode="numeric" aria-label="上卦数" style={FIELD} />
+              <input value={lower} onChange={event => { setLower(event.target.value) }} placeholder="下卦数 如 5" inputMode="numeric" aria-label="下卦数" style={FIELD} />
+            </div>
+            <button
+              type="button"
+              onClick={() => setAddHour(prev => !prev)}
+              aria-pressed={addHour}
+              title="流派之别：把起卦时刻的时辰数（子 1 … 亥 12）加进动爻之和；默认不加"
+              style={{
+                padding: '4px 8px', fontSize: 11, cursor: 'pointer', alignSelf: 'flex-start',
+                borderRadius: 6,
+                border: `1px solid ${addHour ? 'var(--dsw-alias-brand-primary, #4f6ef7)' : 'var(--dsw-alias-border-l2, rgba(128,128,128,0.32))'}`,
+                background: 'transparent',
+                color: 'var(--dsw-alias-label-primary, #1f2328)',
+              }}
+            >动爻加时辰数{addHour ? ' ✓' : ''}</button>
+          </>
+        )}
+
         <button
           type="button"
           onClick={cast}
@@ -5831,16 +5967,21 @@ function MeihuaPanel({ replay }: { replay?: { nonce: number; params: Record<stri
             color: 'var(--dsw-alias-label-primary, #1f2328)',
             cursor: 'pointer',
           }}
-        >时间起卦</button>
+        >{mode === 'number' ? '报数起卦' : '时间起卦'}</button>
 
         <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)', textAlign: 'center' }}>
-          或在下方指定时刻
+          {mode === 'number' ? '起卦时刻默认此刻；开了「加时」才用到' : '或在下方指定时刻'}
         </div>
         <input value={date} onChange={event => { setDate(event.target.value) }} placeholder="日期 2026-12-11" style={FIELD} />
         <input value={hour} onChange={event => { setHour(event.target.value) }} placeholder="时辰 14（0–23）" style={FIELD} />
         <input value={longitude} onChange={event => { setLongitude(event.target.value) }} placeholder="经度 116.4（可选）" style={FIELD} />
 
-        <ExampleButton onClick={() => { runCast('1998-08-23', '14', '') }} />
+        {/* 示例按当前起卦方式给：时间起卦看指定时刻，报数起卦看 3·5 */}
+        <ExampleButton onClick={() => {
+          runCast(mode === 'number'
+            ? { mode: 'number', date: '', hour: '', longitude: '', upper: '3', lower: '5', addHour: false }
+            : { mode: 'time', date: '1998-08-23', hour: '14', longitude: '', upper: '', lower: '', addHour: false })
+        }} />
 
         {hint !== '' && <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-error, #dc2626)' }}>{hint}</div>}
 
@@ -5851,13 +5992,16 @@ function MeihuaPanel({ replay }: { replay?: { nonce: number; params: Record<stri
             const dir = normalizeDirection(entry.params.direction)
             setQuestion(q)
             setDirection(dir)
-            runCast(entry.params.date ?? '', entry.params.hour ?? '', entry.params.longitude ?? '', { question: q, direction: dir })
+            runCast(meihuaCastInputOf(entry.params), { question: q, direction: dir })
           }}
           onClear={forget}
         />
 
         <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.7, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
-          年支序数 + 农历月 + 农历日 起上卦，加时辰数起下卦，总数取动爻。经度仅用于真太阳时校正，不填按钟表时间。
+          {mode === 'number'
+            ? '两数各除 8 取余定上下卦（余 0 作 8），两数之和除 6 取动爻（余 0 作 6）；默认不加时辰数。'
+            : '年支序数 + 农历月 + 农历日 起上卦，加时辰数起下卦，总数取动爻。'}
+          经度仅用于真太阳时校正，不填按钟表时间。
         </div>
       </div>
 
@@ -5869,11 +6013,11 @@ function MeihuaPanel({ replay }: { replay?: { nonce: number; params: Record<stri
               <div style={{ padding: '80px 0', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
                 <MeihuaEmblem />
                 <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
-                  点「时间起卦」，或指定日期时辰
+                  {mode === 'number' ? '填两个数，点「报数起卦」' : '点「时间起卦」，或指定日期时辰'}
                 </div>
               </div>
             )
-            : <MeihuaBoard result={result} question={question} direction={direction} caseParams={{ date, hour, longitude, question, direction }} />}
+            : <MeihuaBoard result={result} question={question} direction={direction} caseParams={{ mode, date, hour, longitude, upper, lower, addHour: addHour ? '1' : '', question, direction }} />}
         </div>
       </div>
     </div>

@@ -364,8 +364,9 @@ export function buildAlmanac(
   // 法定节假日（0.5.0）：纯查表，不是法定假日/调休上班日就不挂字段。
   const holiday = holidayOf(result.date)
   if (holiday !== undefined) result.holiday = holiday
-  // 民俗节日（0.6.0）：给次要节日补一句习俗；库里没有可说明的就整体不挂字段。
-  const folkFestivals = folkFestivalsOf(result.otherFestivals)
+  // 民俗节日（0.6.0；0.38.0 起主表节日也补习俗）：主表在前、次要节日在后，统一按名称查习俗表；
+  // 一个都查不到就整体不挂字段。
+  const folkFestivals = folkFestivalsOf([...result.festivals, ...result.otherFestivals])
   if (folkFestivals.length > 0) result.folkFestivals = folkFestivals
   if (hour !== undefined) {
     const times = lunar.getTimes() as any[]

@@ -21,7 +21,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { buildAlmanac, buildBazi, buildRange, daysBetween, pickDays, resolveSolar, ZODIAC_LIST, DISCLAIMER } from './lunar-core.js'
 import { buildXiaoLiuRen, hourBranchName } from './xiao-liu-ren.js'
-import { buildMeihua } from './meihua.js'
+import { buildMeihua, type MeihuaNumberInput } from './meihua.js'
 import { buildLiuyao } from './liuyao.js'
 import { castClockOf, dayGanOf } from './lunar-core.js'
 import type { SolarCorrectionOptions } from './solar-time.js'
@@ -37,6 +37,7 @@ import { describeCalendarEvent } from './calendar-core.js'
 import { startReminderScheduler } from './reminders-server.js'
 import { createProfileRpcHandler, loadProfile, updateProfile } from './my-almanac-store.js'
 import { branchOfZodiac, computePersonChart, normalizeProfile, personalDayInsight, WU_XING_LIST, MAX_RELATIVES } from './my-almanac-core.js'
+import { TAI_SUI_RELATIONS } from './ganzhi-utils.js'
 import { participantsFromProfile, planPickDays } from './pick-workbench-core.js'
 import type { AlmanacConfig } from './types.js'
 import type { BaziInput } from './lunar-core.js'
@@ -185,8 +186,12 @@ const DESCRIBE_XIAOLIUREN =
 
 const DESCRIBE_GUA =
   'Cast a hexagram (起卦), two methods. '
-  + 'meihua = 梅花易数 time-based casting: from lunar year-branch number, lunar month, lunar day and 时辰 number '
-  + 'it derives 上卦/下卦/动爻, then returns 本卦/互卦/变卦 with 体/用 and their WuXing relation. '
+  + 'meihua = 梅花易数. Default is time-based casting: from lunar year-branch number, lunar month, lunar day and 时辰 number '
+  + 'it derives 上卦/下卦/动爻. Alternatively number-based (报数起卦): pass `numbers: [a, b]`, the two integers the user reports — '
+  + 'a ÷ 8 remainder = 上卦, b ÷ 8 remainder = 下卦 (remainder 0 → 8), (a + b) ÷ 6 remainder = 动爻 (remainder 0 → 6); '
+  + '`addHour: true` adds the 时辰 number of the casting moment to the moving-line sum (a school variant, default off). '
+  + 'When the user wants 报数, ask them for two numbers — never invent the numbers yourself. '
+  + 'Both return 本卦/互卦/变卦 with 体/用 and their WuXing relation. '
   + 'liuyao = 六爻 coin tossing: pass 6 line values (6=老阴, 7=少阳, 8=少阴, 9=老阳, bottom-up) '
   + 'or omit them to let the program toss; returns full 装卦 — 八宫归属, 纳甲, 六亲, 世应, 六神, '
   + 'plus 变卦 装好（六亲按变卦自身宫）, and a `trace` chain (八宫→世应→纳甲→六亲→六神→变卦) '
@@ -394,7 +399,7 @@ function buildTodayTool(toolName: string, developerView: boolean) {
           },
           festivals: { type: 'array', required: true, items: { type: 'string' } },
           otherFestivals: { type: 'array', required: true, items: { type: 'string' } },
-          // 0.6.0 可选字段：民俗节日 + 一句习俗（仅次要节日出现）
+          // 0.6.0 可选字段：节日 + 一句习俗（0.38.0 起主表节日也出现）
           folkFestivals: {
             type: 'array',
             items: {
@@ -1356,7 +1361,7 @@ function buildGuaTool(toolName: string) {
         type: 'string',
         required: true,
         enum: ['meihua', 'liuyao'],
-        description: 'meihua = 梅花易数 time-based casting; liuyao = 六爻 coin tossing.',
+        description: 'meihua = 梅花易数 (time-based by default, or 报数起卦 with `numbers`); liuyao = 六爻 coin tossing.',
       },
       date: {
         type: 'string',
@@ -1365,6 +1370,15 @@ function buildGuaTool(toolName: string) {
       hour: {
         type: 'integer',
         description: 'meihua only: hour 0-23; omit for the current hour.',
+      },
+      numbers: {
+        type: 'array',
+        items: { type: 'integer' },
+        description: 'meihua only — 报数起卦 (0.38.0): exactly two positive integers the user reports (e.g. [3, 5]). first ÷ 8 remainder = 上卦, second ÷ 8 remainder = 下卦 (remainder 0 → 8); (first + second) ÷ 6 remainder = 动爻 (remainder 0 → 6). Replaces the time-based casting; date/hour then only record the casting moment (and feed addHour).',
+      },
+      addHour: {
+        type: 'boolean',
+        description: 'meihua 报数 only (0.38.0): add the 时辰 number (子=1 … 亥=12) of the casting moment to the two numbers before taking the 动爻 — a school-dependent variant; default false.',
       },
       lines: {
         type: 'array',
@@ -1395,6 +1409,8 @@ function buildGuaTool(toolName: string) {
             type: 'object',
             additionalProperties: false,
             properties: {
+              // 0.38.0：起卦方式（time = 年月日时起卦，number = 报数起卦）
+              mode: { type: 'string', required: true, enum: ['time', 'number'] },
               solarText: { type: 'string', required: true },
               lunarText: { type: 'string', required: true },
               yearBranch: { type: 'string', required: true },
@@ -1413,6 +1429,16 @@ function buildGuaTool(toolName: string) {
                   hour: { type: 'integer', required: true },
                   upperSum: { type: 'integer', required: true },
                   totalSum: { type: 'integer', required: true },
+                },
+              },
+              // 0.38.0 可选字段：报数起卦时出现
+              castNumbers: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  upper: { type: 'integer', required: true },
+                  lower: { type: 'integer', required: true },
+                  hourAdded: { type: 'integer', required: true },
                 },
               },
               upperNum: { type: 'integer', required: true },
@@ -1504,7 +1530,16 @@ function buildGuaTool(toolName: string) {
         const dayGan = dayGanOf(undefined, undefined, correction)
         return Promise.resolve({ method: 'liuyao' as const, liuyao: buildLiuyao(args.lines, dayGan, clock.adjustment) })
       }
-      return Promise.resolve({ method: 'meihua' as const, meihua: buildMeihua(args.date, args.hour, correction) })
+      // 报数起卦（0.38.0）：给了 numbers 就走报数口径；数量不对时报明确错误，而不是悄悄退回时间起卦。
+      let cast: MeihuaNumberInput | undefined
+      if (args.numbers !== undefined) {
+        if (!Array.isArray(args.numbers) || args.numbers.length !== 2) {
+          throw new Error('numbers 需为用户所报的两个整数（如 [3, 5]）')
+        }
+        const [upper, lower] = args.numbers as number[]
+        cast = { upper: upper!, lower: lower!, ...(args.addHour !== undefined ? { addHour: args.addHour } : {}) }
+      }
+      return Promise.resolve({ method: 'meihua' as const, meihua: buildMeihua(args.date, args.hour, correction, cast) })
     },
     presentCall: () => ({ card: 'generic', title: CARD_TITLES.gua, kind: 'other' }),
   })
@@ -1681,6 +1716,8 @@ const DESCRIBE_MY_ALMANAC =
   + 'Zodiac uses the BaZi LiChun (立春) year-pillar boundary, NOT Chinese New Year. Ten Gods use the same LunarUtil table as bazi_chart. '
   + 'XiYong (喜用五行) is NEVER inferred by the plugin — it is only reported when the user explicitly supplies xiYongWuXing. '
   + 'Output lists verifiable branch relations and Ten God meanings only; never turn them into deterministic good/bad verdicts. '
+  + 'For action=day, each person also carries `taiSui`: whether their year branch 值/冲/刑/害/破 the Tai Sui (the year branch, LiChun boundary; '
+  + 'the same-branch case is 值太岁 = 本命年). Report the relation and its literal meaning; 安太岁 is a folk custom, not advice — never predict misfortune from it. '
   + 'Profile is stored locally in $DSH_HOME/almanac-profile.json and shared with the desktop card. Pure local computation, no network.'
 
 const PROFILE_SELF_SCHEMA = {
@@ -1716,6 +1753,21 @@ const RELATION_HIT_SCHEMA = {
   },
 } as const
 
+/** 犯太岁（0.38.0）：可选字段，只在 action=day 出现（range 不带）。 */
+const TAI_SUI_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    yearGanZhi: { type: 'string', required: true },
+    yearBranch: { type: 'string', required: true },
+    taiSuiZodiac: { type: 'string', required: true },
+    branch: { type: 'string', required: true },
+    relations: { type: 'array', required: true, items: { type: 'string', enum: [...TAI_SUI_RELATIONS] } },
+    isFan: { type: 'boolean', required: true },
+    note: { type: 'string', required: true },
+  },
+} as const
+
 const INSIGHT_ITEM_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -1743,6 +1795,7 @@ const INSIGHT_ITEM_SCHEMA = {
         yearRelation: RELATION_HIT_SCHEMA,
         dayBranchRelation: RELATION_HIT_SCHEMA,
         xiYongNote: { type: 'string' },
+        taiSui: TAI_SUI_SCHEMA,
       },
     },
     relatives: {
@@ -1759,6 +1812,7 @@ const INSIGHT_ITEM_SCHEMA = {
           relation: { type: 'string', enum: ['六合', '三合', '六冲', '六害', '相刑', '自刑'] },
           isChong: { type: 'boolean', required: true },
           note: { type: 'string', required: true },
+          taiSui: TAI_SUI_SCHEMA,
         },
       },
     },
@@ -1945,7 +1999,8 @@ function buildMyAlmanacTool(toolName: string) {
       for (let i = 0; i < span; i += 1) {
         const s = startSolar.next(i)
         const ymd = `${s.getYear()}-${String(s.getMonth()).padStart(2, '0')}-${String(s.getDay()).padStart(2, '0')}`
-        days.push(personalDayInsight(profile, ymd))
+        // range 不带犯太岁：整年不变的事实逐日 × 逐亲友重复只会撑大输出（要太岁用 action=day）。
+        days.push(personalDayInsight(profile, ymd, { taiSui: false }))
       }
       return Promise.resolve({
         action: 'range' as const,
