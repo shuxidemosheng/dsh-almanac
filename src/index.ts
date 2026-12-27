@@ -863,7 +863,7 @@ function buildBaziTool(toolName: string) {
       },
       ziwei: {
         type: 'boolean',
-        description: 'When true, add a 紫微斗数 chart: 命宫/身宫, 五行局, twelve palaces, fourteen major stars, 四化, 六吉/禄存/羊陀, 火星/铃星/地空/地劫/天马 and 命主/身主. No 庙旺/大限流年/格局.',
+        description: 'When true, add a 紫微斗数 chart: 命宫/身宫, 五行局, twelve palaces, fourteen major stars (with 庙旺利陷 brightness), 四化, 六吉/禄存/羊陀, 火星/铃星/地空/地劫/天马 and 命主/身主. No 大限流年/格局.',
       },
       ziweiLeapMonth: {
         type: 'string',
@@ -1111,6 +1111,7 @@ function buildBaziTool(toolName: string) {
                           name: { type: 'string', required: true },
                           type: { type: 'string', required: true },
                           hua: { type: 'string' },
+                          brightness: { type: 'string' },
                         },
                       },
                     },

@@ -338,6 +338,8 @@ export interface ZiweiStar {
     type: string;
     /** 四化：禄/权/科/忌（无四化时不出现） */
     hua?: string;
+    /** 庙旺利陷：庙/旺/得/利/平/不/陷（0.40.0，只标主星） */
+    brightness?: string;
 }
 /** 紫微十二宫之一。 */
 export interface ZiweiPalace {

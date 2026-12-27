@@ -134,10 +134,10 @@ export function ziweiAskPrompt(chart: ZiweiChart): string {
   for (const palace of chart.palaces) {
     const stars = palace.stars.length === 0
       ? '（空宫）'
-      : palace.stars.map(star => `${star.name}${star.hua !== undefined && star.hua !== '' ? `化${star.hua}` : ''}`).join('、')
+      : palace.stars.map(star => `${star.name}${star.brightness === undefined ? '' : `（${star.brightness}）`}${star.hua !== undefined && star.hua !== '' ? `化${star.hua}` : ''}`).join('、')
     lines.push(`  ${palace.name}（${palace.branch}·${palace.ganZhi}）：${stars}`)
   }
-  lines.push('注：本盘只排命身宫、十二宫、主星与四化，不含庙旺利陷、大限流年与格局，请不要臆造这些内容。')
+  lines.push('注：本盘只排命身宫、十二宫、主星（含庙旺利陷）与四化，不含大限流年与格局，请不要臆造这些内容。')
   lines.push(COMMON_TAIL)
   return lines.join('\n')
 }

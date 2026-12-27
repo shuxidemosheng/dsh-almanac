@@ -2,11 +2,13 @@
  * 紫微斗数排盘（0.6.0）。
  *
  * 实现范围（刻意收窄，理由见下）：
- *   定命宫/身宫、五行局、十二宫、十四主星、四化，
- *   以及左辅右弼、文昌文曲、天魁天钺、禄存、擎羊、陀罗。
+ *   定命宫/身宫、五行局、十二宫、十四主星（含庙旺利陷）、四化，
+ *   以及左辅右弼、文昌文曲、天魁天钺、禄存、擎羊、陀罗、火星、铃星、地空、地劫、天马。
  *
- * **未实现**：火星铃星与地空地劫（各家起法差异大，容易排错却无从核对）、
- * 星曜庙旺利陷、大限流年、格局判断。这些不是"来不及"，是"没有可靠底本就不给"——
+ * 庙旺利陷（0.40.0）：只标十四主星；表取自 iztro 2.7.1（MIT）STARS_INFO 亮度表（全书派口径），
+ * 按地支子起每星 12 字（庙/旺/得/利/平/不/陷）。辅煞星各派差异大，不标。
+ *
+ * **未实现**：大限流年、格局判断。这些不是"来不及"，是"没有可靠底本就不给"——
  * 一个看起来完整但错了几颗星的盘，比一个明确标注缺项的盘更糟。
  *
  * 排盘规则采用通行本（安命宫"寅起正月顺数、子时逆数"；紫微定位用"局数除日取商余、
@@ -77,6 +79,30 @@ const TIAN_MA: Readonly<Record<string, string>> = {
   申: '寅', 子: '寅', 辰: '寅',
   巳: '亥', 酉: '亥', 丑: '亥',
   亥: '巳', 卯: '巳', 未: '巳',
+}
+
+/**
+ * 十四主星庙旺利陷（0.40.0）。
+ *
+ * 每个字符串 12 字，按 BRANCHES 顺序（子丑寅卯辰巳午未申酉戌亥）：庙 / 旺 / 得 / 利 / 平 / 不 / 陷。
+ * 底本：iztro 2.7.1（MIT）data.STARS_INFO 的 brightness 表（原文按寅起，此处已转为子起）；
+ * 只标十四主星——辅煞星各派差异大（iztro 自身也只给部分辅星亮度），不标。
+ */
+const BRIGHTNESS: Readonly<Record<string, string>> = {
+  紫微: '平庙旺旺得旺庙庙旺旺得旺',
+  天机: '庙陷得旺利平庙陷得旺利平',
+  太阳: '陷不旺庙旺旺旺得得平不陷',
+  武曲: '旺庙得利庙平旺庙得利庙平',
+  天同: '旺不利平平庙陷不旺平平庙',
+  廉贞: '平利庙平利陷平利庙平利陷',
+  天府: '庙庙庙得庙得旺庙得旺庙得',
+  太阴: '庙庙旺陷陷陷不不利旺旺庙',
+  贪狼: '旺庙平利庙陷旺庙平利庙陷',
+  巨门: '旺不庙庙陷旺旺不庙庙陷旺',
+  天相: '庙庙庙陷得得庙得庙陷得得',
+  天梁: '庙旺庙庙庙陷庙旺陷得庙陷',
+  七杀: '旺庙庙旺庙平旺庙庙旺庙平',
+  破军: '庙旺得陷旺平庙旺得陷旺平',
 }
 
 /**
@@ -261,16 +287,21 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
 
   // 星曜先按宫位收拢，最后一次性铺到十二宫。
   const starMap = new Map<number, ZiweiStar[]>()
-  const put = (index: number, name: string, type: string): void => {
+  const put = (index: number, name: string, type: string, brightness?: string): void => {
     const list = starMap.get(index) ?? []
-    list.push({ name, type })
+    list.push({ name, type, ...(brightness === undefined ? {} : { brightness }) })
     starMap.set(index, list)
   }
 
-  put(ziwei, '紫微', '主星')
-  for (const [name, delta] of ZIWEI_SERIES) put(ring(ziwei + delta), name, '主星')
-  put(tianfu, '天府', '主星')
-  for (const [name, delta] of TIANFU_SERIES) put(ring(tianfu + delta), name, '主星')
+  // 主星带庙旺利陷（0.40.0）：按星名查表、以宫位地支下标（子=0）取字；表里没有的星不标。
+  const putMajor = (index: number, name: string): void => {
+    put(index, name, '主星', BRIGHTNESS[name]?.[index])
+  }
+
+  putMajor(ziwei, '紫微')
+  for (const [name, delta] of ZIWEI_SERIES) putMajor(ring(ziwei + delta), name)
+  putMajor(tianfu, '天府')
+  for (const [name, delta] of TIANFU_SERIES) putMajor(ring(tianfu + delta), name)
 
   // 六吉：左辅右弼按月（与命宫同用调整后的月份，否则闰月盘会自相矛盾），
   // 文昌文曲按生时，天魁天钺按年干。
@@ -349,9 +380,9 @@ export function buildZiwei(input: ZiweiInput): ZiweiChart {
       : '闰月采用折中法：初一至十五按本月、十六至三十按下月。'
 
   const notes: string[] = [
-    '排盘含十四主星、四化、左辅右弼、文昌文曲、天魁天钺、禄存、擎羊、陀罗、火星、铃星、地空、地劫、天马。',
+    '排盘含十四主星（标庙旺利陷，仅主星）、四化、左辅右弼、文昌文曲、天魁天钺、禄存、擎羊、陀罗、火星、铃星、地空、地劫、天马。',
     `${leapNote}年干支按农历年（正月初一换年），与八字的立春换年不同。`,
-    '星曜庙旺利陷、大限流年、格局尚未实现。',
+    '大限流年、格局尚未实现。',
   ]
 
   return {

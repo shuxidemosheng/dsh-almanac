@@ -1614,6 +1614,33 @@ test('紫微：火铃空劫天马与命主身主（戊寅年七月初二未时�
   assert.equal(ziwei.shenZhu, '天梁')
 })
 
+// —— 0.40.0：紫微庙旺利陷 ——
+
+test('紫微庙旺（0.40.0）：十四主星全标庙旺，辅煞不标；1998-08-23 未时与 iztro 2.7.1 口径一致', () => {
+  const ziwei = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, ziwei: true }).ziwei
+  const stars = ziwei.palaces.flatMap(palace => palace.stars)
+  const main = stars.filter(star => star.type === '主星')
+  assert.equal(main.length, 14)
+  for (const star of main) {
+    assert.ok(['庙', '旺', '得', '利', '平', '不', '陷'].includes(star.brightness), `${star.name} 缺庙旺`)
+  }
+  for (const star of stars.filter(item => item.type !== '主星')) {
+    assert.equal(star.brightness, undefined, `${star.name} 不应标庙旺`)
+  }
+  // 与 iztro 2.7.1 逐星对拍（1998-08-23 未时）：紫微天相在辰得、天府庙、武曲旺、太阳不、太阴庙、贪狼平、天梁陷
+  const byName = new Map(main.map(star => [star.name, star.brightness]))
+  assert.equal(byName.get('紫微'), '得')
+  assert.equal(byName.get('天相'), '得')
+  assert.equal(byName.get('天府'), '庙')
+  assert.equal(byName.get('武曲'), '旺')
+  assert.equal(byName.get('太阳'), '不')
+  assert.equal(byName.get('太阴'), '庙')
+  assert.equal(byName.get('贪狼'), '平')
+  assert.equal(byName.get('天梁'), '陷')
+  // 文本渲染：星名后带庙旺
+  assert.ok(renderBazi(buildBazi({ year: 1998, month: 8, day: 23, hour: 14, ziwei: true })).includes('紫微(得)'))
+})
+
 // —— 0.11.0：真太阳时与夏令时 ——
 
 test('真太阳时：夏令时期间回拨 60 分钟，时柱随之退一位', () => {
@@ -2265,7 +2292,7 @@ test('发给模型解读：梅花 / 小六壬 / 紫微 / 灵签 prompt 均含关
   assert.ok(z.includes('命宫：子（丙子）'))
   assert.ok(z.includes('紫微化权'))
   assert.ok(z.includes('（空宫）'))
-  assert.ok(z.includes('不含庙旺利陷'))
+  assert.ok(z.includes('不含大限流年与格局'))
   assert.ok(z.includes('不要断言吉凶'))
 
   const sign = { number: 7, title: '宋太祖黄袍加身', level: '上上', poem: ['云开月出正分明'], gloss: '前路渐明。', xiang: '云开月出之象。', items: [{ key: '家宅', value: '安' }] }

@@ -254,7 +254,7 @@ export function renderBazi(value: BaziChart): string {
     for (const palace of ziwei.palaces) {
       const stars = palace.stars.length === 0
         ? '—'
-        : palace.stars.map(star => `${star.name}${star.hua === undefined ? '' : `(${star.hua})`}`).join(' ')
+        : palace.stars.map(star => `${star.name}${star.brightness === undefined ? '' : `(${star.brightness})`}${star.hua === undefined ? '' : `(${star.hua})`}`).join(' ')
       lines.push(`${palace.name}(${palace.branch}) ${stars}`)
     }
     lines.push(`> ${ziwei.notes.join(' ')}`)

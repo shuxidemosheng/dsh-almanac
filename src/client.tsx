@@ -6558,6 +6558,9 @@ function ZiweiCell({ palace }: { palace: ZiweiPalace }): ReactElement {
           }}
         >
           {star.name}
+          {star.brightness !== undefined && (
+            <span style={{ marginLeft: 2, fontSize: 9, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>{star.brightness}</span>
+          )}
           {star.hua !== undefined && (
             // 四化从彩色小字改成实底色块：白字 + 3px 圆角，扫一眼就能看出哪宫有四化
             <span style={{
@@ -6681,7 +6684,7 @@ function ZiweiBoard({ chart, leapCompare, solarCompare, caseParams }: { chart: Z
           <div style={{ marginTop: 6, fontSize: 11, lineHeight: 1.9, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
             <div>底色：命宫 朱红边框 + 7% 浅红；三方四正（命宫、财帛、官禄、迁移）6% 淡金</div>
             <div>四化：色块徽章（禄 绿 · 权 蓝 · 科 青 · 忌 红）</div>
-            <div>只排命身宫、五行局、十二宫、主星与四化；没有庙旺利陷、大限流年、格局。</div>
+            <div>主星标庙旺利陷（庙/旺/得/利/平/不/陷，仅主星）；大限流年、格局未做。</div>
           </div>
         )}
       </div>
