@@ -39,3 +39,11 @@ export declare function shiftMonth(year: number, month: number, delta: number): 
     year: number;
     month: number;
 };
+/**
+ * 把 YYYY-MM-DD 解析成 { year, month }（日期选择器打开时定位到当前值所在月）。
+ * 非法格式或不存在的日期（如 2026-02-30）返回 null，由调用方回退到「今天」。
+ */
+export declare function monthOfYmd(ymd: string): {
+    year: number;
+    month: number;
+} | null;

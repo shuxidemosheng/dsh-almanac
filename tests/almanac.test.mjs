@@ -41,7 +41,7 @@ import { parseBaziArgs, parseLiurenArgs, parseMeihuaCastArgs, parsePickArgs } fr
 import { taiSuiRelations } from '../lib/ganzhi-utils.js'
 import { renderAlmanac, renderBazi, renderCalendarEvent, renderMeihua, renderMyAlmanac, renderPick, renderXiaoLiuRen, digestOf } from '../lib/render.js'
 import { holidayOf, announcedYears } from '../lib/festival-data.js'
-import { buildMonthGrid, shiftMonth } from '../lib/calendar-month.js'
+import { buildMonthGrid, monthOfYmd, shiftMonth } from '../lib/calendar-month.js'
 import { applyEventPatch, describeCalendarEvent, eventsOnDate, eventOccursOn, lunarLeapLabel, lunarMonthDayOf, matchesCalendarFilter, nextOccurrence, normalizeEventInput, repeatLabel, ymdOfLocalDate } from '../lib/calendar-core.js'
 import { addCalendarEvent, createCalendarRpcHandler, loadCalendarEvents } from '../lib/calendar-store.js'
 import { collectDueReminders, computeSinceMs, formatRemindBefore, trimNotified } from '../lib/reminder-core.js'
@@ -3613,4 +3613,15 @@ test('影子盘 ID（2026-12-31）：五类盘面确定性指纹、前缀区分�
   assert.equal(validateCase({ ...base, boardId: '   ' }), null)
   assert.equal(validateCase({ ...base, boardId: 123 }), null)
   assert.equal(validateCase({ ...base, boardId: undefined }).boardId, undefined)
+})
+
+// —— 2026-12-31：日期选择器（纸本自绘）——
+test('monthOfYmd（2026-12-31）：日期选择器初始定位月的解析与非法日期回退', () => {
+  assert.deepEqual(monthOfYmd('2026-12-31'), { year: 2026, month: 12 })
+  assert.deepEqual(monthOfYmd(' 1990-06-15 '), { year: 1990, month: 6 })
+  assert.deepEqual(monthOfYmd('2024-02-29'), { year: 2024, month: 2 }) // 闰年 2 月 29 日合法
+  // 格式不符 / 溢出日期 → null（调用方回退到今天）
+  for (const bad of ['', '2026-1-5', '2026/12/31', '2026-13-01', '2026-00-10', '2026-02-30', '2025-02-29', '2026-04-31', 'abc']) {
+    assert.equal(monthOfYmd(bad), null, bad)
+  }
 })

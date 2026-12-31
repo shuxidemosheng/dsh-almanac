@@ -122,3 +122,20 @@ export function shiftMonth(year: number, month: number, delta: number): { year: 
   const d = new Date(Date.UTC(year, month - 1 + delta, 1))
   return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1 }
 }
+
+/**
+ * 把 YYYY-MM-DD 解析成 { year, month }（日期选择器打开时定位到当前值所在月）。
+ * 非法格式或不存在的日期（如 2026-02-30）返回 null，由调用方回退到「今天」。
+ */
+export function monthOfYmd(ymd: string): { year: number; month: number } | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd.trim())
+  if (match === null) return null
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null
+  // 用 UTC 构造回读，校验该日真实存在（排除 2 月 30 日这类溢出日期）
+  const probe = new Date(Date.UTC(year, month - 1, day))
+  if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return null
+  return { year, month }
+}

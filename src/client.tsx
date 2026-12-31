@@ -40,7 +40,7 @@ import { pickSign, type SignRecord } from './fortune-core.js'
 // esbuild 打包时会把 JSON 编译进 bundle，运行时不再读磁盘。
 // `with { type: 'json' }` 是 NodeNext 模块解析的硬性要求，缺了 tsc 报 TS1543。
 import signData from '../data/guanyin-100.json' with { type: 'json' }
-import { buildMonthGrid, shiftMonth } from './calendar-month.js'
+import { buildMonthGrid, monthOfYmd, shiftMonth } from './calendar-month.js'
 import { dailyFortune } from './fortune-daily.js'
 import { applyCheckIn, checkInsInMonth, effectiveStreak, loadCheckIn, milestoneFor, totalCheckIns, yearSummary } from './checkin-core.js'
 import {
@@ -1846,6 +1846,207 @@ function PaperTimePicker({ value, onChange, ariaLabel }: {
         style={{ ...cellStyle, opacity: hourValue === '' ? 0.45 : 1 }}
       />
     </div>
+  )
+}
+
+/** 日期选择器弹层宽度（7 列 × 约 32px + 内边距）。 */
+const DATE_PANEL_WIDTH = 252
+/** 日期选择器弹层估算高度（用于判断向下展开还是向上展开）。 */
+const DATE_PANEL_HEIGHT = 304
+
+/**
+ * 纸本日期选择器（2026-12-31，路线图第六项）：替代原生 input[type=date]。
+ * 原生日期弹层由系统绘制（浅色高亮 + 系统字体），与黄历纸本主题割裂；这里自绘：
+ * 按钮 + fixed 定位的月历弹层（复用 buildMonthGrid 的 6×7 网格、农历日与节气小字），
+ * 可翻月、点日选中、「今天」一键回今天；配色走纸本 CSS 变量，与 PaperSelect 一致。
+ * 打开时视图定位到当前值所在月（无值/非法则今天所在月）。
+ */
+function PaperDatePicker({ value, onChange, ariaLabel, style, disabled }: {
+  value: string
+  onChange: (value: string) => void
+  ariaLabel?: string
+  style?: CSSProperties
+  disabled?: boolean
+}): ReactElement {
+  const [open, setOpen] = useState(false)
+  const [panel, setPanel] = useState<{ left: number; top: number } | null>(null)
+  const [view, setView] = useState<{ year: number; month: number }>(() => monthOfYmd(value) ?? monthOfYmd(todayYmd()) ?? { year: 2026, month: 1 })
+  const buttonRef = useRef<HTMLButtonElement | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  const today = todayYmd()
+  // 只在月份 / 今天变化时重算 42 格（农历与节气）
+  const grid = useMemo(() => buildMonthGrid(view.year, view.month, today), [view.year, view.month, today])
+
+  const toggle = (): void => {
+    if (disabled === true) return
+    if (open) {
+      setOpen(false)
+      return
+    }
+    // 每次打开都把视图对到当前值所在月，避免停留在上次翻到的月份
+    setView(monthOfYmd(value) ?? monthOfYmd(today) ?? view)
+    const rect = buttonRef.current?.getBoundingClientRect()
+    if (rect === undefined) return
+    const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - DATE_PANEL_WIDTH - 8))
+    const spaceBelow = window.innerHeight - rect.bottom
+    const top = spaceBelow >= DATE_PANEL_HEIGHT + 8
+      ? rect.bottom + 4
+      : Math.max(8, rect.top - 4 - DATE_PANEL_HEIGHT)
+    setPanel({ left, top })
+    setOpen(true)
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target as Node
+      if (buttonRef.current?.contains(target) === true || panelRef.current?.contains(target) === true) return
+      setOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        setOpen(false)
+        buttonRef.current?.focus()
+      }
+    }
+    const onScroll = (event: Event): void => {
+      const target = event.target
+      if (target instanceof Node && panelRef.current?.contains(target) === true) return
+      setOpen(false)
+    }
+    const onResize = (): void => { setOpen(false) }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown)
+    window.addEventListener('resize', onResize)
+    window.addEventListener('scroll', onScroll, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('resize', onResize)
+      window.removeEventListener('scroll', onScroll, true)
+    }
+  }, [open])
+
+  const pick = (next: string): void => {
+    onChange(next)
+    setOpen(false)
+    buttonRef.current?.focus()
+  }
+
+  const baseButton: CSSProperties = {
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6,
+    width: '100%', boxSizing: 'border-box', textAlign: 'left',
+    padding: '7px 9px', fontSize: 12, lineHeight: 1.5, fontFamily: 'inherit',
+    borderRadius: 'var(--dsw-radius-sm, 8px)',
+    border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))',
+    background: 'color-mix(in srgb, var(--dsh-almanac-paper-gold, #96762e) 5%, transparent)',
+    color: 'var(--dsw-alias-label-primary, #1f2328)',
+    cursor: 'pointer', appearance: 'none', WebkitAppearance: 'none',
+  }
+  const gold = 'var(--dsh-almanac-paper-gold, #96762e)'
+  const secondary = 'var(--dsw-alias-label-tertiary, #9ca3af)'
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={ariaLabel ?? '选择日期'}
+        disabled={disabled === true}
+        onClick={toggle}
+        style={{ ...baseButton, ...style, cursor: disabled === true ? 'default' : 'pointer' }}
+      >
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value === '' ? '选择日期' : value}</span>
+        <span aria-hidden="true" style={{ fontSize: 9, opacity: 0.65, flexShrink: 0, transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s ease' }}>▾</span>
+      </button>
+      {open && panel !== null && (
+        <div
+          ref={panelRef}
+          role="dialog"
+          aria-label={ariaLabel !== undefined ? `${ariaLabel}（月历）` : '选择日期'}
+          style={{
+            position: 'fixed', left: panel.left, top: panel.top, width: DATE_PANEL_WIDTH, zIndex: 100000,
+            padding: 8, boxSizing: 'border-box', borderRadius: 10,
+            border: '1px solid var(--dsw-alias-border-l2, rgba(120,95,40,0.4))',
+            background: 'var(--dsh-almanac-paper-bg, #f8f2e4)',
+            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.22), 0 0 0 1px color-mix(in srgb, var(--dsh-almanac-paper-gold, #96762e) 14%, transparent)',
+            fontFamily: 'inherit',
+            color: 'var(--dsw-alias-label-primary, #1f2328)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 4 }}>
+            <button
+              type="button"
+              title="上个月"
+              aria-label="上个月"
+              onClick={() => setView(prev => shiftMonth(prev.year, prev.month, -1))}
+              style={{ border: 'none', background: 'transparent', color: secondary, cursor: 'pointer', fontSize: 14, lineHeight: 1, padding: '0 6px' }}
+            >‹</button>
+            <span style={{ flex: 1, textAlign: 'center', fontSize: 12, fontWeight: 600 }}>{view.year}年{view.month}月</span>
+            <button
+              type="button"
+              title="下个月"
+              aria-label="下个月"
+              onClick={() => setView(prev => shiftMonth(prev.year, prev.month, 1))}
+              style={{ border: 'none', background: 'transparent', color: secondary, cursor: 'pointer', fontSize: 14, lineHeight: 1, padding: '0 6px' }}
+            >›</button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 1 }}>
+            {WEEK_HEADS.map(head => (
+              <div key={head} style={{ textAlign: 'center', fontSize: 10, paddingBottom: 2, color: secondary }}>{head}</div>
+            ))}
+            {grid.cells.map(cell => {
+              const selected = cell.date === value
+              return (
+                <button
+                  key={cell.date}
+                  type="button"
+                  title={`${cell.date} ${cell.lunarLabel}`}
+                  aria-label={cell.date}
+                  aria-pressed={selected}
+                  onClick={() => pick(cell.date)}
+                  style={{
+                    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+                    padding: '2px 0', minHeight: 32, borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit',
+                    border: selected
+                      ? `1px solid ${gold}`
+                      : cell.isToday
+                        ? `1px solid color-mix(in srgb, ${gold} 55%, transparent)`
+                        : '1px solid transparent',
+                    background: selected ? `color-mix(in srgb, ${gold} 20%, transparent)` : 'transparent',
+                    color: 'var(--dsw-alias-label-primary, #1f2328)',
+                    // 上下月补白弱化，避免误认成本月日期
+                    opacity: cell.inMonth ? 1 : 0.35,
+                  }}
+                >
+                  <span style={{ fontSize: 11, lineHeight: 1.2, fontWeight: selected || cell.isToday ? 700 : 400 }}>{cell.day}</span>
+                  <span style={{
+                    fontSize: 8, lineHeight: 1.2, whiteSpace: 'nowrap',
+                    color: cell.isJieQi ? gold : secondary,
+                  }}>{cell.lunarLabel}</span>
+                </button>
+              )
+            })}
+          </div>
+          <div style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 4, paddingTop: 4,
+            borderTop: `1px solid color-mix(in srgb, ${gold} 18%, transparent)`,
+          }}>
+            <span style={{ fontSize: 10, color: secondary }}>{value === '' ? '未选日期' : value}</span>
+            <button
+              type="button"
+              onClick={() => pick(today)}
+              style={{
+                border: `1px solid ${gold}`, background: 'transparent', color: gold,
+                borderRadius: 6, padding: '2px 8px', fontSize: 11, cursor: 'pointer', fontFamily: 'inherit',
+              }}
+            >今天</button>
+          </div>
+        </div>
+      )}
+    </>
   )
 }
 
@@ -4774,12 +4975,11 @@ function EventsView({ palette, snapshot, onBack }: {
               maxLength={80}
               onChange={event => setTitle(event.target.value)}
             />
-            <input
-              style={eventFieldStyle}
-              type="date"
+            <PaperDatePicker
               value={date}
-              title="日期"
-              onChange={event => setDate(event.target.value)}
+              onChange={setDate}
+              ariaLabel="日期"
+              style={{ padding: '3px 6px', fontSize: 11, borderRadius: 6, background: 'transparent' }}
             />
             <PaperTimePicker value={time} onChange={setTime} ariaLabel="时间" />
             <PaperSelect
