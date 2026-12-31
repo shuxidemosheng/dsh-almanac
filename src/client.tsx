@@ -7654,46 +7654,51 @@ function applyInner(ctx: ClientCtx): void {
     }, DivinationView)
   })
   // 跨天检测：60s 轮询一次日期串，变了就重算当日黄历并广播。
-  // interval / 观察器同样防跨实例重入（apply 被宿主重复调用时不叠加）。
+  // interval / 监听 / 观察器统一收口到一个 cleanup：apply 重入时先调旧 cleanup（防跨实例叠加），
+  // 宿主支持 ctx.on('dispose') 时挂卸载清理（与 index.ts 服务端调度器的 dispose 写法一致）。
   const win = window as unknown as {
-    __dshAlmanacTick?: number
-    __dshAlmanacThemeObserver?: MutationObserver
-    __dshAlmanacCalendarTimer?: number
-    __dshAlmanacCalendarVisHandler?: () => void
-    __dshAlmanacCalendarFocusHandler?: () => void
+    __dshAlmanacCleanup?: () => void
   }
-  if (win.__dshAlmanacTick !== undefined) window.clearInterval(win.__dshAlmanacTick)
-  win.__dshAlmanacTick = window.setInterval(() => { almanacStore.tick() }, 60_000)
+  win.__dshAlmanacCleanup?.()
+
+  const tickTimer = window.setInterval(() => { almanacStore.tick() }, 60_000)
 
   // 日程与提醒（0.18.0）：记住客户端 ctx 供 RPC 使用；拉取事件列表并启动提醒轮询。
   clientCtx = ctx
   void calendarStore.refresh().then(() => { pollCalendarReminders() })
-  if (win.__dshAlmanacCalendarTimer !== undefined) window.clearInterval(win.__dshAlmanacCalendarTimer)
-  win.__dshAlmanacCalendarTimer = window.setInterval(() => {
-    // 每 15s 顺带刷新列表（模型工具/其他窗口可能改过日程；内容没变不会触发重渲染）
+  const calTimer = window.setInterval(() => {
+    // 页面可见时每 15s 顺带刷新列表（模型工具/其他窗口可能改过日程；内容没变不会触发重渲染）。
+    // 页面隐藏（最小化/关闭到托盘）时跳过本轮 RPC：系统通知由服务端后台调度器负责，
+    // 恢复可见时 onCalendarVisible 立即补拉 pending 提醒；本地兜底 lastCheck 未推进也不会漏。
+    if (document.visibilityState === 'hidden') return
     void calendarStore.refresh().then(() => { pollCalendarReminders() })
   }, 15_000)
   const onCalendarVisible = (): void => {
     if (document.visibilityState === 'hidden') return
     void calendarStore.refresh().then(() => { pollCalendarReminders() })
   }
-  if (win.__dshAlmanacCalendarVisHandler !== undefined) {
-    document.removeEventListener('visibilitychange', win.__dshAlmanacCalendarVisHandler)
-  }
-  win.__dshAlmanacCalendarVisHandler = onCalendarVisible
   document.addEventListener('visibilitychange', onCalendarVisible)
-  if (win.__dshAlmanacCalendarFocusHandler !== undefined) {
-    window.removeEventListener('focus', win.__dshAlmanacCalendarFocusHandler)
-  }
-  win.__dshAlmanacCalendarFocusHandler = onCalendarVisible
   window.addEventListener('focus', onCalendarVisible)
   // 主题切换即时重绘：观察宿主 body 的 data-ds-dark-theme 属性（0.4.1 配色按主题分支）。
+  let themeObserver: MutationObserver | null = null
   try {
-    win.__dshAlmanacThemeObserver?.disconnect()
-    const observer = new MutationObserver(() => { uiStore.set({}, { persist: false }) })
-    observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] })
-    win.__dshAlmanacThemeObserver = observer
+    themeObserver = new MutationObserver(() => { uiStore.set({}, { persist: false }) })
+    themeObserver.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] })
   } catch { /* 老宿主无该机制时忽略：主题色随下次交互刷新 */ }
+
+  const cleanup = (): void => {
+    window.clearInterval(tickTimer)
+    window.clearInterval(calTimer)
+    document.removeEventListener('visibilitychange', onCalendarVisible)
+    window.removeEventListener('focus', onCalendarVisible)
+    themeObserver?.disconnect()
+    if (win.__dshAlmanacCleanup === cleanup) delete win.__dshAlmanacCleanup
+  }
+  win.__dshAlmanacCleanup = cleanup
+  try {
+    const onDispose = (ctx as unknown as { on?: (event: string, listener: () => void) => unknown }).on
+    if (typeof onDispose === 'function') onDispose.call(ctx, 'dispose', cleanup)
+  } catch { /* 旧宿主无 dispose 事件：靠重入清理与页面生命周期兜底 */ }
 }
 
 export const inject = ['slots']
