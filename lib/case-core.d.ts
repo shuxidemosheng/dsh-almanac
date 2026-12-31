@@ -6,13 +6,24 @@
  * - 手动「存入卦例库」才记，不自动收；本机最多 480 条，超出淘汰最旧的一条；
  * - 存储层按「外部输入」对待：逐字段校验，坏条目整条丢弃，不让畸形参数排出不存在的盘；
  * - 应验状态四值：待验 / 应验 / 未应 / 作废；
- * - 导出 JSONL：每行一条 `{id, at, atISO?, kind, label, question, direction?, status, note?, params}`。
+ * - 标签（2026-12-31）：人工标注，去重、最多 8 个、每个 ≤ 20 字；搜索匹配 卦名/所问/备注/方向/标签，
+ *   多选标签按「同时包含」筛（AND）；
+ * - 导出 JSONL：每行一条 `{id, at, atISO?, kind, label, question, direction?, status, note?, tags?, params}`。
  */
 import type { DivinationCase, CaseKind, CaseStatus } from './case-types.js';
 export declare const CASE_STATUSES: readonly ["pending", "hit", "miss", "void"];
 export declare const CASE_STATUS_LABELS: Readonly<Record<CaseStatus, string>>;
 export declare const CASE_KIND_LABELS: Readonly<Record<CaseKind, string>>;
 export declare const CASES_LIMIT = 480;
+/** 每条卦例最多标签数（2026-12-31）。 */
+export declare const CASE_TAGS_LIMIT = 8;
+/** 每个标签最大字数（2026-12-31）。 */
+export declare const CASE_TAG_MAX_LEN = 20;
+/**
+ * 归一化标签（2026-12-31）：接受字符串（逗号 / 顿号 / 分号 / 空白分隔）或字符串数组，
+ * 去空白、去重、每项截断到 CASE_TAG_MAX_LEN 字、最多保留 CASE_TAGS_LIMIT 个（保序）。
+ */
+export declare function normalizeTags(input: string | readonly string[]): string[];
 /** 逐字段校验一条卦例；任何字段不合法整条丢弃（返回 null）。 */
 export declare function validateCase(raw: unknown): DivinationCase | null;
 /** 从 localStorage 原始字符串解析卦例列表；坏条目整条丢弃，非法 JSON 视为空。 */
@@ -20,7 +31,20 @@ export declare function parseCases(raw: string | null): DivinationCase[];
 export declare function serializeCases(cases: readonly DivinationCase[]): string;
 /** 导出 JSONL：每行一条完整卦例（末尾带换行）；空列表返回空串。 */
 export declare function casesToJsonl(cases: readonly DivinationCase[]): string;
-export declare function filterCases(cases: readonly DivinationCase[], status: CaseStatus | 'all'): DivinationCase[];
+/**
+ * 卦例筛选（2026-12-31 扩展）：按应验状态 + 关键词 + 标签。
+ * - `query`：大小写不敏感，匹配 label / question / note / direction / tags；
+ * - `tags`：多选时要求「同时包含」全部所选标签（AND）；
+ * - 旧调用 `filterCases(cases, status)` 行为不变。
+ */
+export declare function filterCases(cases: readonly DivinationCase[], status: CaseStatus | 'all', options?: {
+    query?: string;
+    tags?: readonly string[];
+}): DivinationCase[];
+/** 改标签（2026-12-31）：先 normalizeTags；归一化后为空则删除 tags 字段。 */
+export declare function setCaseTags(cases: readonly DivinationCase[], id: string, tags: string | readonly string[]): DivinationCase[];
+/** 全部标签（2026-12-31）：去重，按出现次数降序、同次数按字典序。 */
+export declare function allTags(cases: readonly DivinationCase[]): string[];
 /** 新增（或按 id 覆盖）一条，放最前，超出上限淘汰最旧。 */
 export declare function addCase(cases: readonly DivinationCase[], entry: DivinationCase, limit?: number): DivinationCase[];
 export declare function setCaseStatus(cases: readonly DivinationCase[], id: string, status: CaseStatus): DivinationCase[];

@@ -56,7 +56,7 @@ import { ALMANAC_TERMS } from '../lib/lunar-core.js'
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from '../lib/ritual-core.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide } from '../lib/reading-guide.js'
 import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, DIVINATION_DIRECTIONS } from '../lib/ask-prompt.js'
-import { CASE_STATUSES, CASES_LIMIT, addCase, casesToJsonl, filterCases, makeCaseId, parseCases, removeCase, serializeCases, setCaseNote, setCaseStatus, validateCase } from '../lib/case-core.js'
+import { CASE_STATUSES, CASES_LIMIT, CASE_TAG_MAX_LEN, CASE_TAGS_LIMIT, addCase, allTags, casesToJsonl, filterCases, makeCaseId, normalizeTags, parseCases, removeCase, serializeCases, setCaseNote, setCaseStatus, setCaseTags, validateCase } from '../lib/case-core.js'
 import { compareZiweiRules, compareZiweiSolarTime } from '../lib/ziwei-compare.js'
 import { shortHexagramName, zhouyiEntry, zhouyiReading, zhouyiReadingText, zhouyiSource } from '../lib/zhouyi.js'
 
@@ -3537,4 +3537,44 @@ test('配色对比度（WCAG 2.1 AA）：纸本浅/深主题文字色 ≥ 4.5（
     const ratio = contrastRatio('#ffffff', color)
     assert.ok(ratio >= 4.5, `四化 ${hua} 白字对比度 ${ratio.toFixed(2)}`)
   }
+})
+
+// —— 2026-12-31：卦例库搜索 / 标签 ——
+
+test('卦例库搜索与标签（2026-12-31）：normalizeTags / setCaseTags / allTags / filterCases', () => {
+  // normalizeTags：逗号/顿号/分号/空白分隔、trim、去重、限长限量
+  assert.deepEqual(normalizeTags('工作, 应验， 工作  、长期'), ['工作', '应验', '长期'])
+  assert.equal(normalizeTags(Array.from({ length: 12 }, (_, i) => `标签${i}`)).length, CASE_TAGS_LIMIT)
+  assert.equal(normalizeTags(['x'.repeat(30)])[0].length, CASE_TAG_MAX_LEN)
+
+  const mk = (id, over = {}) => ({
+    id, at: '2026-12-31T10:00:00.000Z', kind: 'liuyao', label: `六爻 · 卦${id}`, question: '', status: 'pending',
+    params: {}, ...over,
+  })
+  let cases = [
+    mk('a', { question: '这次面试', tags: ['工作', '应验'] }),
+    mk('b', { question: '搬家', status: 'hit', note: '顺利', tags: ['生活'] }),
+    mk('c', { question: '面试复试', tags: ['工作'] }),
+  ]
+  // 关键词：匹配所问 / 备注 / 标签
+  assert.deepEqual(filterCases(cases, 'all', { query: '面试' }).map(c => c.id), ['a', 'c'])
+  assert.deepEqual(filterCases(cases, 'all', { query: '顺利' }).map(c => c.id), ['b'])
+  assert.deepEqual(filterCases(cases, 'all', { query: '应验' }).map(c => c.id), ['a'])
+  // 标签：多选为同时包含（AND）；与状态组合；旧调用兼容
+  assert.deepEqual(filterCases(cases, 'all', { tags: ['工作'] }).map(c => c.id), ['a', 'c'])
+  assert.deepEqual(filterCases(cases, 'all', { tags: ['工作', '应验'] }).map(c => c.id), ['a'])
+  assert.deepEqual(filterCases(cases, 'hit', { tags: ['工作'] }), [])
+  assert.deepEqual(filterCases(cases, 'pending').map(c => c.id), ['a', 'c'])
+  // setCaseTags：设置 / 清空（空则删除 tags 字段）
+  cases = setCaseTags(cases, 'b', '生活，旅行')
+  assert.deepEqual(cases.find(c => c.id === 'b').tags, ['生活', '旅行'])
+  cases = setCaseTags(cases, 'b', '   ')
+  assert.equal('tags' in cases.find(c => c.id === 'b'), false)
+  // allTags：去重、按出现次数降序（工作 2 次在前）
+  assert.deepEqual(allTags(cases), ['工作', '应验'])
+  // validateCase：tags 非数组 / 含非字符串整条丢弃；合法 tags 归一化后保留；旧数据（无 tags）兼容
+  assert.equal(validateCase({ ...mk('d'), tags: 'x' }), null)
+  assert.equal(validateCase({ ...mk('d'), tags: [1] }), null)
+  assert.deepEqual(validateCase({ ...mk('d'), tags: [' 工作 ', '工作', ''] }).tags, ['工作'])
+  assert.equal(validateCase(mk('e')).tags, undefined)
 })

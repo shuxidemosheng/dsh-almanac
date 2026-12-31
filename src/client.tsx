@@ -58,7 +58,7 @@ import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, 
 import { buildHourRhythm, type HourCell, type HourRhythm } from './hour-rhythm-core.js'
 import { computePersonChart, monthPersonalMark, personalDayInsight, WU_XING_LIST, type MyProfile, type WuXing } from './my-almanac-core.js'
 import { planPickDays, timeWindowLabel, type PickPlanResult, type PlanCandidate, type PlanTimeWindow } from './pick-workbench-core.js'
-import { CASE_KIND_LABELS, CASE_STATUSES, CASE_STATUS_LABELS, addCase, casesToJsonl, filterCases, makeCaseId, parseCases, removeCase, serializeCases, setCaseNote, setCaseStatus, type CaseKind, type CaseStatus, type DivinationCase } from './case-core.js'
+import { CASE_KIND_LABELS, CASE_STATUSES, CASE_STATUS_LABELS, CASE_TAG_MAX_LEN, CASE_TAGS_LIMIT, addCase, allTags, casesToJsonl, filterCases, makeCaseId, parseCases, removeCase, serializeCases, setCaseNote, setCaseStatus, setCaseTags, type CaseKind, type CaseStatus, type DivinationCase } from './case-core.js'
 import { compareZiweiRules, compareZiweiSolarTime, type CompareRow, type ZiweiLeapCompare, type ZiweiSolarCompare } from './ziwei-compare.js'
 import { zhouyiReading, type ZhouyiReading } from './zhouyi.js'
 import type { CheckInState } from './checkin-core.js'
@@ -1124,6 +1124,7 @@ const caseStore = {
   add(entry: DivinationCase): void { caseStore.replace(addCase(caseList, entry)) },
   setStatus(id: string, status: CaseStatus): void { caseStore.replace(setCaseStatus(caseList, id, status)) },
   setNote(id: string, note: string): void { caseStore.replace(setCaseNote(caseList, id, note)) },
+  setTags(id: string, tags: string): void { caseStore.replace(setCaseTags(caseList, id, tags)) },
   remove(id: string): void { caseStore.replace(removeCase(caseList, id)) },
 }
 
@@ -1231,11 +1232,15 @@ function CaseLibraryModal(): ReactElement | null {
   const cases = useSyncExternalStore(caseStore.subscribe, caseStore.getSnapshot)
   const [filter, setFilter] = useState<CaseStatus | 'all'>('all')
   const [exported, setExported] = useState<'idle' | 'done' | 'copied' | 'failed'>('idle')
+  // 2026-12-31：搜索关键词与标签筛选（标签多选为「同时包含」）
+  const [query, setQuery] = useState('')
+  const [tagFilter, setTagFilter] = useState<string[]>([])
   if (!open) return null
 
   const counts: Record<CaseStatus | 'all', number> = { all: cases.length, pending: 0, hit: 0, miss: 0, void: 0 }
   for (const entry of cases) counts[entry.status] += 1
-  const visible = filterCases(cases, filter)
+  const visible = filterCases(cases, filter, { query, tags: tagFilter })
+  const tags = allTags(cases)
   const gold = 'var(--dsh-almanac-paper-gold, #96762e)'
   const ink = 'var(--dsw-alias-label-primary, #1f2328)'
   const ink2 = 'var(--dsw-alias-label-secondary, #6b7280)'
@@ -1319,6 +1324,56 @@ function CaseLibraryModal(): ReactElement | null {
             )
           })}
         </div>
+        {/* 2026-12-31：搜索关键词（卦名 / 所问 / 备注 / 方向 / 标签） */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '0 16px 8px' }}>
+          <input
+            value={query}
+            onChange={event => { setQuery(event.target.value) }}
+            placeholder="搜索：卦名 / 所问 / 备注 / 标签"
+            style={{
+              flex: 1, minWidth: 0, padding: '4px 8px', fontSize: 11, borderRadius: 6, fontFamily: 'inherit',
+              border: `1px solid ${line}`, background: 'transparent', color: ink,
+            }}
+          />
+          {query !== '' && (
+            <button
+              type="button"
+              onClick={() => { setQuery('') }}
+              style={{ padding: '2px 8px', fontSize: 11, borderRadius: 6, border: `1px solid ${line}`, background: 'transparent', color: ink2, cursor: 'pointer' }}
+            >清空</button>
+          )}
+        </div>
+        {tags.length > 0 && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', padding: '0 16px 8px' }}>
+            <span style={{ fontSize: 10, color: ink3 }}>标签</span>
+            {tags.map(tag => {
+              const selected = tagFilter.includes(tag)
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  title={selected ? '取消按此标签筛选' : '按此标签筛选（多选为同时包含）'}
+                  onClick={() => {
+                    setTagFilter(prev => selected ? prev.filter(item => item !== tag) : [...prev, tag])
+                  }}
+                  style={{
+                    padding: '2px 8px', fontSize: 10, borderRadius: 999,
+                    border: `1px solid ${selected ? `color-mix(in srgb, ${gold} 55%, transparent)` : line}`,
+                    background: selected ? `color-mix(in srgb, ${gold} 14%, transparent)` : 'transparent',
+                    color: selected ? gold : ink2, fontWeight: selected ? 600 : 400, cursor: 'pointer',
+                  }}
+                >{tag}</button>
+              )
+            })}
+            {tagFilter.length > 0 && (
+              <button
+                type="button"
+                onClick={() => { setTagFilter([]) }}
+                style={{ padding: '2px 8px', fontSize: 10, borderRadius: 6, border: `1px solid ${line}`, background: 'transparent', color: ink2, cursor: 'pointer' }}
+              >清除标签</button>
+            )}
+          </div>
+        )}
         <div style={{ flex: 1, overflowY: 'auto', padding: '0 16px 10px' }}>
           {cases.length === 0 && (
             <div style={{ padding: '24px 8px', textAlign: 'center', fontSize: 12, lineHeight: 1.9, color: ink3 }}>
@@ -1326,7 +1381,9 @@ function CaseLibraryModal(): ReactElement | null {
             </div>
           )}
           {cases.length > 0 && visible.length === 0 && (
-            <div style={{ padding: '20px 8px', textAlign: 'center', fontSize: 12, color: ink3 }}>这个状态下还没有卦例。</div>
+            <div style={{ padding: '20px 8px', textAlign: 'center', fontSize: 12, color: ink3 }}>
+              {query.trim() !== '' || tagFilter.length > 0 || filter !== 'all' ? '没有匹配的卦例（可清空搜索、标签或状态筛选）。' : '这个状态下还没有卦例。'}
+            </div>
           )}
           {visible.map(entry => (
             <div key={entry.id} style={{
@@ -1339,6 +1396,9 @@ function CaseLibraryModal(): ReactElement | null {
                   border: `1px solid color-mix(in srgb, ${gold} 45%, transparent)`,
                 }}>{CASE_KIND_LABELS[entry.kind]}</span>
                 <span style={{ fontSize: 12, fontWeight: 600 }}>{entry.label}</span>
+                {entry.tags?.map(tag => (
+                  <span key={tag} style={{ fontSize: 10, padding: '0 6px', borderRadius: 999, color: ink2, border: `1px solid ${line}` }}>{tag}</span>
+                ))}
                 <span style={{ fontSize: 10, color: ink3 }}>{entry.at.slice(0, 16).replace('T', ' ')}</span>
                 <span style={{ flex: 1 }} />
                 <PaperSelect
@@ -1383,11 +1443,22 @@ function CaseLibraryModal(): ReactElement | null {
                   border: `1px solid ${line}`, background: 'transparent', color: ink,
                 }}
               />
+              <input
+                key={`${entry.id}-tags-${(entry.tags ?? []).join(',')}`}
+                defaultValue={(entry.tags ?? []).join(', ')}
+                placeholder={`标签（逗号分隔，最多 ${CASE_TAGS_LIMIT} 个、每个 ≤ ${CASE_TAG_MAX_LEN} 字；失焦保存）`}
+                onBlur={event => { caseStore.setTags(entry.id, event.target.value) }}
+                style={{
+                  marginTop: 4, width: '100%', boxSizing: 'border-box',
+                  padding: '4px 8px', fontSize: 11, borderRadius: 6, fontFamily: 'inherit',
+                  border: `1px solid ${line}`, background: 'transparent', color: ink,
+                }}
+              />
             </div>
           ))}
         </div>
         <div style={{ padding: '8px 16px 12px', borderTop: `1px dashed ${line}`, fontSize: 10, lineHeight: 1.7, color: ink3 }}>
-          只存本机、只存输入参数不存盘面；重排时用同一组参数重算。最多 480 条，超出淘汰最旧。灵签签号随机，只能重摇。
+          只存本机、只存输入参数不存盘面；重排时用同一组参数重算。最多 480 条，超出淘汰最旧。灵签签号随机，只能重摇。标签按逗号分隔、每条最多 8 个；搜索匹配卦名/所问/备注/方向/标签，多选标签为同时包含。
         </div>
       </div>
     </div>

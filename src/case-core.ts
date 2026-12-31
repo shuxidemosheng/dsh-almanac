@@ -6,7 +6,9 @@
  * - 手动「存入卦例库」才记，不自动收；本机最多 480 条，超出淘汰最旧的一条；
  * - 存储层按「外部输入」对待：逐字段校验，坏条目整条丢弃，不让畸形参数排出不存在的盘；
  * - 应验状态四值：待验 / 应验 / 未应 / 作废；
- * - 导出 JSONL：每行一条 `{id, at, atISO?, kind, label, question, direction?, status, note?, params}`。
+ * - 标签（2026-12-31）：人工标注，去重、最多 8 个、每个 ≤ 20 字；搜索匹配 卦名/所问/备注/方向/标签，
+ *   多选标签按「同时包含」筛（AND）；
+ * - 导出 JSONL：每行一条 `{id, at, atISO?, kind, label, question, direction?, status, note?, tags?, params}`。
  */
 import type { DivinationCase, CaseKind, CaseStatus } from './case-types.js'
 
@@ -25,9 +27,28 @@ export const CASE_KIND_LABELS: Readonly<Record<CaseKind, string>> = {
   ziwei: '紫微',
 }
 export const CASES_LIMIT = 480
+/** 每条卦例最多标签数（2026-12-31）。 */
+export const CASE_TAGS_LIMIT = 8
+/** 每个标签最大字数（2026-12-31）。 */
+export const CASE_TAG_MAX_LEN = 20
 
 const KIND_SET: ReadonlySet<string> = new Set(Object.keys(CASE_KIND_LABELS))
 const STATUS_SET: ReadonlySet<string> = new Set(CASE_STATUSES)
+
+/**
+ * 归一化标签（2026-12-31）：接受字符串（逗号 / 顿号 / 分号 / 空白分隔）或字符串数组，
+ * 去空白、去重、每项截断到 CASE_TAG_MAX_LEN 字、最多保留 CASE_TAGS_LIMIT 个（保序）。
+ */
+export function normalizeTags(input: string | readonly string[]): string[] {
+  const raw = typeof input === 'string' ? input.split(/[,，、;；\s]+/) : [...input]
+  const out: string[] = []
+  for (const item of raw) {
+    const tag = item.trim().slice(0, CASE_TAG_MAX_LEN)
+    if (tag !== '' && !out.includes(tag)) out.push(tag)
+    if (out.length >= CASE_TAGS_LIMIT) break
+  }
+  return out
+}
 
 /** 逐字段校验一条卦例；任何字段不合法整条丢弃（返回 null）。 */
 export function validateCase(raw: unknown): DivinationCase | null {
@@ -41,6 +62,7 @@ export function validateCase(raw: unknown): DivinationCase | null {
   if (typeof r.status !== 'string' || !STATUS_SET.has(r.status)) return null
   if (r.direction !== undefined && typeof r.direction !== 'string') return null
   if (r.note !== undefined && typeof r.note !== 'string') return null
+  if (r.tags !== undefined && (!Array.isArray(r.tags) || r.tags.some(item => typeof item !== 'string'))) return null
   if (r.params === null || typeof r.params !== 'object' || Array.isArray(r.params)) return null
   const params: Record<string, string> = {}
   for (const [key, value] of Object.entries(r.params as Record<string, unknown>)) {
@@ -58,6 +80,10 @@ export function validateCase(raw: unknown): DivinationCase | null {
   }
   if (typeof r.direction === 'string' && r.direction !== '') out.direction = r.direction
   if (typeof r.note === 'string' && r.note !== '') out.note = r.note
+  if (r.tags !== undefined) {
+    const tags = normalizeTags(r.tags as string[])
+    if (tags.length > 0) out.tags = tags
+  }
   return out
 }
 
@@ -88,8 +114,56 @@ export function casesToJsonl(cases: readonly DivinationCase[]): string {
   return cases.map(entry => JSON.stringify(entry)).join('\n') + '\n'
 }
 
-export function filterCases(cases: readonly DivinationCase[], status: CaseStatus | 'all'): DivinationCase[] {
-  return status === 'all' ? [...cases] : cases.filter(entry => entry.status === status)
+/**
+ * 卦例筛选（2026-12-31 扩展）：按应验状态 + 关键词 + 标签。
+ * - `query`：大小写不敏感，匹配 label / question / note / direction / tags；
+ * - `tags`：多选时要求「同时包含」全部所选标签（AND）；
+ * - 旧调用 `filterCases(cases, status)` 行为不变。
+ */
+export function filterCases(
+  cases: readonly DivinationCase[],
+  status: CaseStatus | 'all',
+  options?: { query?: string; tags?: readonly string[] },
+): DivinationCase[] {
+  const query = (options?.query ?? '').trim().toLowerCase()
+  const tags = options?.tags ?? []
+  return cases.filter(entry => {
+    if (status !== 'all' && entry.status !== status) return false
+    if (tags.length > 0) {
+      const own = entry.tags ?? []
+      if (!tags.every(tag => own.includes(tag))) return false
+    }
+    if (query !== '') {
+      const haystack = [entry.label, entry.question, entry.note ?? '', entry.direction ?? '', ...(entry.tags ?? [])]
+        .join('\n')
+        .toLowerCase()
+      if (!haystack.includes(query)) return false
+    }
+    return true
+  })
+}
+
+/** 改标签（2026-12-31）：先 normalizeTags；归一化后为空则删除 tags 字段。 */
+export function setCaseTags(cases: readonly DivinationCase[], id: string, tags: string | readonly string[]): DivinationCase[] {
+  const normalized = normalizeTags(tags)
+  return cases.map(entry => {
+    if (entry.id !== id) return entry
+    const next: DivinationCase = { ...entry }
+    if (normalized.length === 0) delete next.tags
+    else next.tags = normalized
+    return next
+  })
+}
+
+/** 全部标签（2026-12-31）：去重，按出现次数降序、同次数按字典序。 */
+export function allTags(cases: readonly DivinationCase[]): string[] {
+  const counts = new Map<string, number>()
+  for (const entry of cases) {
+    for (const tag of entry.tags ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1)
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-Hans-CN'))
+    .map(([tag]) => tag)
 }
 
 /** 新增（或按 id 覆盖）一条，放最前，超出上限淘汰最旧。 */

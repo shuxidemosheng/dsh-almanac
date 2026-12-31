@@ -13,6 +13,8 @@ export interface DivinationCase {
     direction?: string;
     status: CaseStatus;
     note?: string;
+    /** 标签（2026-12-31）：人工标注，去重、最多 CASE_TAGS_LIMIT 个、每个不超过 CASE_TAG_MAX_LEN 字 */
+    tags?: string[];
     /** 重排参数（各面板自行约定字段） */
     params: Record<string, string>;
 }

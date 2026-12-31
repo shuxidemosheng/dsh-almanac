@@ -383,6 +383,9 @@ user-invocable: true
   （客户端 `useNarrow` 用 ResizeObserver 监听容器宽度，不注入 `<style>`）。
 - 配色对比度：纸本浅/深主题文字色与四化徽章白字经 WCAG 2.1 AA 校验（`src/contrast.ts` 计算、`src/paper-theme.ts` 色板；
   测试断言正文墨色 ≥ 7:1、其余 ≥ 4.5:1）。
+- 卦例库搜索 / 标签（`src/case-core.ts` + 客户端 `CaseLibraryModal`）：每条卦例可填 `tags`（逗号分隔，最多 8 个、每个 ≤ 20 字）；
+  弹层顶部可按关键词搜索（匹配卦名 / 所问 / 备注 / 方向 / 标签）与按标签多选筛选（同时包含，AND）；旧数据无 `tags` 兼容，
+  非法 `tags` 整条丢弃。用户问「找之前的卦例 / 按标签看」时引导打开卦例库弹层用搜索框与标签栏。
 
 ## 边界与免责
 
