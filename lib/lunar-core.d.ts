@@ -57,6 +57,18 @@ export declare function castSolar(date: string | undefined, hour: number | undef
  * @param options 真太阳时/夏令时校正（0.14.0）：给了经度按校正后的时刻取日干
  */
 export declare function dayGanOf(date?: string, hour?: number, options?: SolarCorrectionOptions): string;
+/**
+ * 起卦时刻的月建 / 日辰干支（与 dayGanOf 同一精确口径）：
+ * - `dayGanZhi` 用 `getDayInGanZhiExact()`（23 点晚子时换日，与 `getDayGanExact()` 同源，
+ *   保证天干、地支、旬空、六神同属一个日柱，不会在 23:00–24:00 出现干是次日、支是当天的错位）；
+ * - `monthGanZhi` 用 `getMonthInGanZhiExact()`（按十二「节」精确到交节时刻换月柱，如惊蛰交节后才换卯月），
+ *   与六爻月建口径一致；`dayGan` 直接取 `dayGanZhi[0]`。
+ */
+export declare function guaPillarsOf(date?: string, hour?: number, options?: SolarCorrectionOptions): {
+    dayGan: string;
+    dayGanZhi: string;
+    monthGanZhi: string;
+};
 export declare function resolveSolar(date: string | undefined, label: string): any;
 /** buildAlmanac 的可选行为开关（0.5.0）。 */
 export interface BuildAlmanacOptions {

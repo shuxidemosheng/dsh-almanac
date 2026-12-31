@@ -23,7 +23,7 @@ import { buildAlmanac, buildBazi, buildRange, daysBetween, pickDays, resolveSola
 import { buildXiaoLiuRen, hourBranchName } from './xiao-liu-ren.js'
 import { buildMeihua, type MeihuaNumberInput } from './meihua.js'
 import { buildLiuyao } from './liuyao.js'
-import { castClockOf, dayGanOf } from './lunar-core.js'
+import { castClockOf, guaPillarsOf } from './lunar-core.js'
 import type { SolarCorrectionOptions } from './solar-time.js'
 import { fortuneDraw } from './fortune.js'
 import { dailyQuote } from './quotes.js'
@@ -1530,6 +1530,11 @@ function buildGuaTool(toolName: string) {
                     liuQin: { type: 'string', required: true },
                     liuShen: { type: 'string', required: true },
                     shiYing: { type: 'string', enum: ['世', '应'] },
+                    // 0.42.0 可选客观标记：月令旺相休囚死 / 月破 / 逢日冲 / 旬空（纯查表与六冲，不含吉凶断语）
+                    yueState: { type: 'string', enum: ['旺', '相', '休', '囚', '死'] },
+                    yuePo: { type: 'boolean' },
+                    riChong: { type: 'boolean' },
+                    xunKong: { type: 'boolean' },
                   },
                 },
               },
@@ -1543,6 +1548,9 @@ function buildGuaTool(toolName: string) {
               shi: { type: 'integer', required: true },
               ying: { type: 'integer', required: true },
               dayGan: { type: 'string', required: true },
+              monthGanZhi: { type: 'string' },
+              dayGanZhi: { type: 'string' },
+              xunKong: { type: 'string' },
               changedPalace: { type: 'string' },
               changedLines: {
                 type: 'array',
@@ -1580,8 +1588,11 @@ function buildGuaTool(toolName: string) {
       const correction = solarCorrectionOf(args)
       if (args.method === 'liuyao') {
         const clock = castClockOf(undefined, undefined, correction)
-        const dayGan = dayGanOf(undefined, undefined, correction)
-        return Promise.resolve({ method: 'liuyao' as const, liuyao: buildLiuyao(args.lines, dayGan, clock.adjustment) })
+        const pillars = guaPillarsOf(undefined, undefined, correction)
+        return Promise.resolve({
+          method: 'liuyao' as const,
+          liuyao: buildLiuyao(args.lines, pillars.dayGan, clock.adjustment, { monthGanZhi: pillars.monthGanZhi, dayGanZhi: pillars.dayGanZhi }),
+        })
       }
       // 报数起卦（0.38.0）：给了 numbers 就走报数口径；数量不对时报明确错误，而不是悄悄退回时间起卦。
       let cast: MeihuaNumberInput | undefined

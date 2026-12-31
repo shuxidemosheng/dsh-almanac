@@ -13,7 +13,7 @@
  * - 命令名必须匹配 /^[a-z][a-z0-9_-]*$/——中文命令名宿主不收，用拼音。
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { buildAlmanac, buildBazi, pickDays, ZODIAC_LIST } from './lunar-core.js'
+import { buildAlmanac, buildBazi, pickDays, ZODIAC_LIST, guaPillarsOf, castClockOf } from './lunar-core.js'
 import { buildXiaoLiuRen } from './xiao-liu-ren.js'
 import { buildMeihua, type MeihuaNumberInput } from './meihua.js'
 import { buildLiuyao } from './liuyao.js'
@@ -295,7 +295,10 @@ function buildCommands(): CommandSpec[] {
       run(rawInput) {
         const text = rawInput.trim()
         const values = text === '' ? undefined : text.split(/[\s,，]+/).map(Number)
-        return renderGua({ method: 'liuyao', liuyao: buildLiuyao(values) })
+        // 0.42.0 修复：原先未传 dayGan 会退回默认「甲」起六神；现与工具/面板一致按当前时刻日干起六神并附月建/日辰层
+        const p = guaPillarsOf()
+        const adjustment = castClockOf(undefined, undefined).adjustment
+        return renderGua({ method: 'liuyao', liuyao: buildLiuyao(values, p.dayGan, adjustment, { monthGanZhi: p.monthGanZhi, dayGanZhi: p.dayGanZhi }) })
       },
     },
   ]

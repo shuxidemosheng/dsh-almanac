@@ -514,6 +514,14 @@ export interface LiuyaoLine {
     liuShen: string;
     /** 世爻或应爻标记 */
     shiYing?: '世' | '应';
+    /** 月令旺相休囚死（按爻五行的固定季节表：春木旺火相…四季土月土旺；客观查表，非吉凶判断） */
+    yueState?: '旺' | '相' | '休' | '囚' | '死';
+    /** 月破：爻支与月支六冲（true/false，未提供月支时不挂） */
+    yuePo?: boolean;
+    /** 逢日冲：爻支与日支六冲（只标事实，不判暗动/日破） */
+    riChong?: boolean;
+    /** 旬空：爻支落入本日旬空的两个地支 */
+    xunKong?: boolean;
 }
 /** 真太阳时/夏令时校正摘要（0.14.0）：仅在真的发生校正时附带。 */
 export interface SolarTimeAdjustment {
@@ -551,6 +559,12 @@ export interface LiuyaoResult {
     ying: number;
     /** 起六神用的日干 */
     dayGan: string;
+    /** 月建干支（按十二节精确到交节时刻换月，提供 pillars 时挂载） */
+    monthGanZhi?: string;
+    /** 日辰干支（23 点晚子时换日口径，与 dayGan 同属一柱） */
+    dayGanZhi?: string;
+    /** 日辰旬空的两个地支（如 "戌亥"） */
+    xunKong?: string;
     /** 变卦所属宫（无动爻时缺省） */
     changedPalace?: string;
     /** 变卦六爻的纳甲与六亲（无动爻时缺省） */

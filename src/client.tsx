@@ -31,7 +31,7 @@
 import { useLayoutEffect, useSyncExternalStore, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactElement, ReactNode, PointerEvent as ReactPointerEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { buildAlmanac, dayOccasionOf, daysBetween, ZODIAC_LIST, dayGanOf, DISCLAIMER, buildZiweiAtClock, castClockOf } from './lunar-core.js'
+import { buildAlmanac, dayOccasionOf, daysBetween, ZODIAC_LIST, guaPillarsOf, DISCLAIMER, buildZiweiAtClock, castClockOf } from './lunar-core.js'
 import { buildLiuyao } from './liuyao.js'
 import { buildMeihua, MEIHUA_NUMBER_MAX, type MeihuaNumberInput } from './meihua.js'
 import { buildXiaoLiuRen } from './xiao-liu-ren.js'
@@ -5708,6 +5708,8 @@ function LiuyaoBoard({ result, question, direction, longitude }: { result: Liuya
     params: {
       manual: result.lines.map(line => String(line.value)).join(''),
       dayGan: result.dayGan,
+      dayGanZhi: result.dayGanZhi ?? '',
+      monthGanZhi: result.monthGanZhi ?? '',
       longitude: longitude ?? '',
       question: question ?? '',
       direction: direction ?? '综合',
@@ -5718,9 +5720,17 @@ function LiuyaoBoard({ result, question, direction, longitude }: { result: Liuya
       <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 4 }}>
         {result.original.name} <span style={{ fontSize: 20 }}>{result.original.symbol}</span>
       </div>
-      <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)', marginBottom: 14 }}>
+      <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)', marginBottom: result.monthGanZhi !== undefined || result.dayGanZhi !== undefined ? 4 : 14 }}>
         {result.palace}宫（{result.palaceWuXing}）· {result.positionName} · 世{result.shi} 应{result.ying} · {result.dayGan}日
       </div>
+      {(result.monthGanZhi !== undefined || result.dayGanZhi !== undefined) && (
+        <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-secondary, #6b7280)', marginBottom: 14 }}>
+          {result.monthGanZhi !== undefined ? `月建 ${result.monthGanZhi}` : ''}
+          {result.monthGanZhi !== undefined && result.dayGanZhi !== undefined ? ' · ' : ''}
+          {result.dayGanZhi !== undefined ? `日辰 ${result.dayGanZhi}${result.xunKong !== undefined ? `（旬空 ${result.xunKong}）` : ''}` : ''}
+          <span style={{ color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>　标记：旺相休囚死 · 月破 · 旬空 · 日冲（客观规则，不断吉凶）</span>
+        </div>
+      )}
       {result.solarTime !== undefined && result.solarTime.notes.length > 0 && (
         <div style={{ fontSize: 11, marginBottom: 10, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
           真太阳时：{result.solarTime.notes.join('；')}（日干按校正后日辰起六神）
@@ -5754,6 +5764,16 @@ function LiuyaoBoard({ result, question, direction, longitude }: { result: Liuya
             <span style={{ width: 40, fontSize: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>{line.liuShen}</span>
             <span style={{ width: 26, fontSize: 12, color: 'var(--dsw-alias-label-error, #dc2626)' }}>{line.shiYing ?? ''}</span>
             <span style={{ fontSize: 12, color: 'var(--dsw-alias-state-warn-label, #d97706)' }}>{line.moving ? '○ 动' : ''}</span>
+            {(line.yueState !== undefined || line.yuePo === true || line.xunKong === true || line.riChong === true) && (
+              <span style={{ marginLeft: 'auto', fontSize: 11, textAlign: 'right', color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+                {[
+                  line.yueState,
+                  line.yuePo === true ? '月破' : '',
+                  line.xunKong === true ? '旬空' : '',
+                  line.riChong === true ? '日冲' : '',
+                ].filter(Boolean).join(' · ')}
+              </span>
+            )}
           </div>
         ))}
       </div>
@@ -5952,11 +5972,14 @@ function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<stri
   const [hint, setHint] = useState('')
   const { items: recent, remember, forget } = useRecent('liuyao')
 
-  /** 按当前（可选经度校正后的）起卦时刻取日干与校正摘要。 */
-  const clockOf = (lng: number | undefined): { dayGan: string; adjustment?: LiuyaoResult['solarTime'] } => {
+  /** 按当前（可选经度校正后的）起卦时刻取日干、月建/日辰干支与校正摘要（与工具 guaPillarsOf 同源）。 */
+  const clockOf = (lng: number | undefined): { dayGan: string; dayGanZhi: string; monthGanZhi: string; adjustment?: LiuyaoResult['solarTime'] } => {
     const correction = lng === undefined ? undefined : { longitude: lng }
+    const p = guaPillarsOf(undefined, undefined, correction)
     return {
-      dayGan: dayGanOf(undefined, undefined, correction),
+      dayGan: p.dayGan,
+      dayGanZhi: p.dayGanZhi,
+      monthGanZhi: p.monthGanZhi,
       adjustment: castClockOf(undefined, undefined, correction).adjustment,
     }
   }
@@ -5975,8 +5998,8 @@ function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<stri
     setHint('')
     setTossing(true)
     window.setTimeout(() => {
-      const { dayGan, adjustment } = clockOf(lng.value)
-      setResult(buildLiuyao(undefined, dayGan, adjustment))
+      const { dayGan, dayGanZhi, monthGanZhi, adjustment } = clockOf(lng.value)
+      setResult(buildLiuyao(undefined, dayGan, adjustment, { dayGanZhi, monthGanZhi }))
       setTossing(false)
     }, 900)
   }
@@ -6002,8 +6025,8 @@ function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<stri
       return
     }
     setHint('')
-    const { dayGan, adjustment } = clockOf(lng.value)
-    const next = buildLiuyao([...compact].map(Number), dayGan, adjustment)
+    const { dayGan, dayGanZhi, monthGanZhi, adjustment } = clockOf(lng.value)
+    const next = buildLiuyao([...compact].map(Number), dayGan, adjustment, { dayGanZhi, monthGanZhi })
     setResult(next)
     setLongitude(lngText)
     // 摇卦是随机的、没法回放；只有手输的六爻值可复现，才记入「最近」
@@ -6029,7 +6052,11 @@ function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<stri
     setDirection(dir)
     if (!/^[6-9]{6}$/.test(compact)) return
     const dayGan = p.dayGan !== undefined && p.dayGan !== '' ? p.dayGan : undefined
-    const next = buildLiuyao([...compact].map(Number), dayGan)
+    // 新卦例带有日辰/月建干支时一并还原旬空与月破等客观层；旧卦例无这两个参数则只还原六神（向后兼容）
+    const pillars = p.dayGanZhi !== undefined && p.dayGanZhi !== '' && p.monthGanZhi !== undefined && p.monthGanZhi !== '' && dayGan !== undefined
+      ? { dayGanZhi: p.dayGanZhi, monthGanZhi: p.monthGanZhi }
+      : undefined
+    const next = buildLiuyao([...compact].map(Number), dayGan, undefined, pillars)
     setResult(next)
     remember({
       key: `${compact}|${p.longitude ?? ''}`,

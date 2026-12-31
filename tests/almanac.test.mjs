@@ -3700,3 +3700,99 @@ test('工具 schema 合规（2026-12-31）：10 个工具全部注册，paramete
     if (tool.output !== undefined && tool.output.schema !== undefined) checkNode(tool.output.schema, `${name}.output.schema`)
   }
 })
+
+// —— 2026-12-31：六爻月建 / 日辰客观层（旬空 / 月破 / 日冲 / 月令旺相休囚死）——
+test('六爻月建日辰客观层（第 178 条）：旬空六十甲子公式、月令旺衰生克推导、六冲与换日/换月口径', async () => {
+  const { xunKongBranchesOf, buildLiuyao: build } = await import('../lib/liuyao.js')
+  // 1) 六旬旬空标准表核对：每个旬首起连续 10 个干支都必须得到该旬的旬空二支
+  const expectedXunKong = {
+    甲子: '戌亥', 甲戌: '申酉', 甲申: '午未', 甲午: '辰巳', 甲辰: '寅卯', 甲寅: '子丑',
+  }
+  const G = '甲乙丙丁戊己庚辛壬癸'
+  const Z = '子丑寅卯辰巳午未申酉戌亥'
+  for (const [head, kong] of Object.entries(expectedXunKong)) {
+    const headIdx = ['甲子', '甲戌', '甲申', '甲午', '甲辰', '甲寅'].indexOf(head) * 10
+    for (let offset = 0; offset < 10; offset += 1) {
+      const j = headIdx + offset
+      const gz = `${G[j % 10]}${Z[j % 12]}`
+      assert.equal(xunKongBranchesOf(gz).join(''), kong, `${gz} 应空 ${kong}`)
+    }
+  }
+  assert.throws(() => xunKongBranchesOf('甲丑'), /60-jiazi/)
+
+  // 2) 乾为天（六爻纳甲：子水、寅木、辰土、午火、申金、戌土），月建庚子（子月）、日辰戊午（甲寅旬空子丑）
+  const qian = build([7, 7, 7, 7, 7, 7], '戊', undefined, { monthGanZhi: '庚子', dayGanZhi: '戊午' })
+  assert.equal(qian.monthGanZhi, '庚子')
+  assert.equal(qian.dayGanZhi, '戊午')
+  assert.equal(qian.xunKong, '子丑')
+  assert.deepEqual(qian.lines.map(l => l.yueState), ['旺', '相', '囚', '死', '休', '囚']) // 子月水令：水旺、木相、金休、土囚（土克令）、火死
+  assert.deepEqual(qian.lines.map(l => l.yuePo), [false, false, false, true, false, false]) // 子月冲午（四爻）
+  assert.deepEqual(qian.lines.map(l => l.xunKong), [true, false, false, false, false, false]) // 子丑空，初爻子
+  assert.deepEqual(qian.lines.map(l => l.riChong), [true, false, false, false, false, false]) // 午日冲子（初爻子），四爻为午同支不冲
+  assert.ok(qian.trace.some(s => s.label === '月建日辰' && s.detail.includes('月破') && s.detail.includes('旬空')))
+
+  // 3) 旺相休囚死换令复核：卯月（春木旺）土爻死、金爻囚、木爻旺、火爻相、水爻休
+  const mao = build([7, 7, 7, 7, 7, 7], '戊', undefined, { monthGanZhi: '辛卯' })
+  assert.deepEqual(mao.lines.map(l => l.yueState), ['休', '旺', '死', '相', '囚', '死'])
+  assert.equal(mao.xunKong, undefined) // 只给月建时不挂日辰层
+  assert.equal(mao.lines[0].xunKong, undefined)
+  assert.equal(mao.lines[0].riChong, undefined)
+
+  // 4) 兼容与防呆：不传 pillars 旧调用无新字段；日辰天干与六神日干冲突报错
+  const legacy = build([9, 7, 8, 6, 7, 8], '戊')
+  assert.equal(legacy.monthGanZhi, undefined)
+  assert.equal(legacy.lines[0].yueState, undefined)
+  assert.throws(() => build([7, 7, 7, 7, 7, 7], '戊', undefined, { dayGanZhi: '己卯' }), /dayGan/)
+
+  // 5) 换日（23 点晚子）与换月（节令交节）口径
+  const { guaPillarsOf } = await import('../lib/lunar-core.js')
+  const { dayGanOf } = await import('../lib/lunar-core.js')
+  const late = guaPillarsOf('2026-12-18', 23)
+  assert.equal(late.dayGan, dayGanOf('2026-12-18', 23))
+  assert.equal(late.dayGanZhi.slice(0, 1), late.dayGan)
+  assert.equal(guaPillarsOf('2026-03-05', 17).monthGanZhi, '庚寅') // 惊蛰交节前仍寅月
+  assert.equal(guaPillarsOf('2026-03-05', 22).monthGanZhi, '辛卯') // 惊蛰交节后换卯月
+})
+
+test('六爻月建日辰出口同步（第 179 条）：工具 schema、文本渲染、证据卡、提问文本与 /liuyao 斜杠命令日干修复', async () => {
+  const { liuyaoEvidenceCard } = await import('../lib/evidence-card.js')
+  const { liuyaoAskPrompt } = await import('../lib/ask-prompt.js')
+  const { renderGua } = await import('../lib/render.js')
+  const { guaPillarsOf } = await import('../lib/lunar-core.js')
+  const mod = await import('../lib/index.js')
+  const tools = new Map()
+  mod.apply({
+    tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
+    logger: { info() {}, warn() {}, error() {} },
+    get: () => undefined,
+  }, undefined)
+  const gua = tools.get('gua_divine')
+  const out = await gua.execute({ method: 'liuyao', lines: [9, 7, 8, 6, 7, 8] })
+  const ly = out.liuyao
+  assert.equal(typeof ly.monthGanZhi, 'string')
+  assert.equal(ly.dayGanZhi.length, 2)
+  assert.equal(ly.dayGan, ly.dayGanZhi[0])
+  assert.equal(ly.xunKong.length, 2)
+  for (const line of ly.lines) {
+    assert.ok(['旺', '相', '休', '囚', '死'].includes(line.yueState))
+    assert.equal(typeof line.yuePo, 'boolean')
+    assert.equal(typeof line.riChong, 'boolean')
+    assert.equal(typeof line.xunKong, 'boolean')
+  }
+  const text = renderGua(out)
+  assert.ok(text.includes('月建 ') && text.includes('日辰 ') && text.includes('月建日辰'))
+  assert.ok(liuyaoEvidenceCard(ly).text.includes('月建 / 日辰'))
+  assert.ok(liuyaoAskPrompt(ly).includes('月建 / 日辰'))
+
+  // /liuyao 斜杠命令：修复原先不传 dayGan 导致恒按甲日（青龙起初爻）的问题
+  const { registerCommands } = await import('../lib/commands.js')
+  const registered = new Map()
+  registerCommands({ get: () => ({ register: def => registered.set(def.name, def) }), logger: { warn() {} } })
+  const lyCmd = registered.get('liuyao')
+  assert.ok(lyCmd !== undefined)
+  const cmdResult = await lyCmd.handler({ rawInput: '9 7 8 6 7 8' })
+  assert.equal(cmdResult.kind, 'success')
+  const cmdText = cmdResult.text
+  assert.ok(cmdText.includes(`· ${guaPillarsOf().dayGan}日`), `斜杠命令应使用当前日干，实际输出：${cmdText.slice(0, 120)}`)
+  assert.ok(cmdText.includes('月建 '))
+})
