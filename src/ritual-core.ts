@@ -9,6 +9,7 @@ import type { AlmanacDay, FortuneSign } from './types.js'
 import { dailyQuote } from './quotes.js'
 import { dayOccasionOf } from './lunar-core.js'
 import { yearSummary, type YearRun } from './checkin-core.js'
+import { journalMoodStats, type JournalEntry } from './journal-core.js'
 
 // —— 节气 / 节日问候卡 ——
 
@@ -219,7 +220,7 @@ export interface YearLetter {
  * 生成年度信：只基于本机打卡历史、节令相遇与当年最后一天的古语，确定性生成。
  * 没打卡也有一封短信，不责怪、不硬凑数据。
  */
-export function yearLetter(history: readonly string[], year: number): YearLetter {
+export function yearLetter(history: readonly string[], year: number, journalEntries?: readonly JournalEntry[]): YearLetter {
   const summary = yearSummary(history, year)
   const quote = dailyQuote(`${year}-12-31`)
   const salutation = `${year} 年的你：`
@@ -257,6 +258,32 @@ export function yearLetter(history: readonly string[], year: number): YearLetter
     paragraphs.push(`第一次是 ${summary.first}，最近一次是 ${summary.last}。`)
     paragraphs.push('愿你在新的一年里，仍有余暇抬头看看天时，也记得照顾自己。')
   }
+  // 手账摘录（0.43.0 候选）：不传 journalEntries（或当年无手账）时不追加任何段落，输出与旧版逐字一致。
+  const yJournal = (journalEntries ?? [])
+    .filter(entry => typeof entry.date === 'string' && entry.date.startsWith(`${String(year).padStart(4, '0')}-`))
+    .slice()
+    .sort((a, b) => a.date.localeCompare(b.date))
+  if (yJournal.length > 0) {
+    const stats = journalMoodStats(yJournal)
+    const moodText = stats.topMoods.length > 0
+      ? `出现得最多的心情是${stats.topMoods.map(t => `「${t.mood}」${t.count} 次`).join('、')}。` // 每种心情都只是被记下，不评好坏
+      : ''
+    paragraphs.push(`除了打卡，这一年你还有 ${stats.totalDays} 天在手账里写下了自己的心情或想说的话。${moodText}它们没有对错，都是那一年真实的你。`)
+    // 摘三处代表（最早的一篇、中间的一篇、最近的一篇，去重），原文短摘不改写，让用户看见自己怎么走过来
+    const written = yJournal.filter(entry => entry.event !== '')
+    const picks: JournalEntry[] = []
+    for (const candidate of [written[0], written[Math.floor(written.length / 2)], written[written.length - 1]]) {
+      if (candidate !== undefined && !picks.some(p => p.date === candidate.date)) picks.push(candidate)
+    }
+    if (picks.length > 0) {
+      const snippets = picks.map(entry => {
+        const body = entry.event.length > 36 ? `${entry.event.slice(0, 36)}…` : entry.event
+        return `${entry.date.slice(5).replace('-', '月')}日写过「${body}」`
+      })
+      paragraphs.push(`有些句子也许你还记得：${snippets.join('；')}。当时觉得难挨的时刻，你一天一天走过来了。`)
+    }
+  }
+
   const text = [
     salutation,
     ...paragraphs,

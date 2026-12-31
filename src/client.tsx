@@ -35,7 +35,8 @@ import { buildAlmanac, dayOccasionOf, daysBetween, ZODIAC_LIST, guaPillarsOf, DI
 import { buildLiuyao } from './liuyao.js'
 import {
   MOOD_OPTIONS, NEED_OPTIONS, JOURNAL_EVENT_MAX, upsertJournalEntry, mergeJournalEntries,
-  mergeFutureLetters, validateJournalEntry, journalSharePrompt,
+  mergeFutureLetters, validateJournalEntry, journalSharePrompt, dueUnopenedLetters, daysUntilLetterOpen,
+  isValidJournalDate, LETTER_BODY_MAX,
   type JournalEntry, type FutureLetter,
 } from './journal-core.js'
 import {
@@ -4424,6 +4425,210 @@ function JournalSection({ palette }: { palette: Palette }): ReactElement {
   )
 }
 
+// —— 写给未来自己的信（时间胶囊，P1）：存在同一个 almanac-journal.json 的 letters 字段里 ——
+
+/** 今天加 N 天的本地 YYYY-MM-DD（用本地年月日构造，跨月跨年自动进位）。 */
+function shiftLocalTodayYmd(days: number): string {
+  const now = new Date()
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}`
+}
+
+/**
+ * 未来信到期轻提醒（每天最多一次，不刷屏）：
+ * 在 localStorage 记录当天已提示过的日期；只在存在「已到开启日且未拆」信件时提示一次。
+ * 走 showReminder(..., { system: false })：只显示卡片横幅（且尊重用户「提醒自动展开」开关），不弹系统通知。
+ */
+function checkDueLettersOnceToday(): void {
+  try {
+    const today = todayYmd()
+    const key = 'dsh-almanac-letter-notified-date'
+    if (window.localStorage.getItem(key) === today) return
+    const due = dueUnopenedLetters(journalData.letters, today)
+    if (due.length === 0) return
+    window.localStorage.setItem(key, today)
+    showReminder(
+      due.length === 1
+        ? `你有一封 ${due[0]!.createdAt.slice(0, 10)} 写给自己的信到了开启日，点标题栏「卡」拆开看看。`
+        : `你有 ${due.length} 封写给自己的信到了开启日，点标题栏「卡」拆开看看。`,
+      { system: false },
+    )
+  } catch { /* localStorage 不可用时静默 */ }
+}
+
+function FutureLetterSection({ palette }: { palette: Palette }): ReactElement {
+  const state = useSyncExternalStore(journalStore.subscribe, journalStore.getSnapshot)
+  const today = todayYmd()
+  const [body, setBody] = useState('')
+  const [openOn, setOpenOn] = useState(() => shiftLocalTodayYmd(30))
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [hint, setHint] = useState('')
+  const [justSaved, setJustSaved] = useState(false)
+  const secondary = 'var(--dsw-alias-label-secondary, #6b7280)'
+
+  const dueList = dueUnopenedLetters(state.letters, today)
+  const btn: CSSProperties = {
+    padding: '3px 9px', fontSize: 11, borderRadius: 6, cursor: 'pointer',
+    border: `1px solid ${palette.revealBorder}`, background: 'transparent', color: palette.ink,
+  }
+
+  const handleSeal = (): void => {
+    const text = body.trim()
+    if (text === '') {
+      setHint('先给未来的自己写几句话再封存。')
+      return
+    }
+    if (!isValidJournalDate(openOn) || daysUntilLetterOpen(openOn, today) < 1) {
+      setHint('开启日期请选择明天或以后的日期（今天写完明天拆也很好）。')
+      return
+    }
+    setHint('')
+    const nowIso = new Date().toISOString()
+    journalStore.saveLetter({
+      id: `fl-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
+      createdAt: nowIso,
+      openOn,
+      body: text,
+    })
+    setBody('')
+    setJustSaved(true)
+    window.setTimeout(() => setJustSaved(false), 2200)
+  }
+
+  const openLetter = (id: string): void => {
+    journalStore.markLetterOpened(id)
+    setExpandedId(id)
+  }
+
+  const removeLetter = (l: FutureLetter): void => {
+    if (!window.confirm('确定删除这封信吗？删除后无法恢复（可先用上方「导出手账备份 JSON」备份）。')) return
+    journalStore.deleteLetter(l.id)
+    if (expandedId === l.id) setExpandedId(null)
+  }
+
+  return (
+    <div style={{
+      marginTop: 10, padding: '10px 12px', borderRadius: 10,
+      border: `1px solid ${palette.revealBorder}`,
+      background: `color-mix(in srgb, ${palette.gold} 4%, transparent)`,
+    }}>
+      <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>写给未来的自己</div>
+      <div style={{ fontSize: 10, color: secondary, marginBottom: 8, lineHeight: 1.55 }}>
+        把此刻的话封进一封信，约定某一天再拆开。只存在你的电脑上，模型工具看不到；到了开启日会在这里和卡片横幅温柔提醒你（每天最多提醒一次）。
+      </div>
+
+      {dueList.length > 0 && (
+        <div style={{
+          padding: '8px 10px', borderRadius: 8, marginBottom: 8,
+          border: `1px solid ${palette.seal}`, background: `color-mix(in srgb, ${palette.seal} 10%, transparent)`,
+        }}>
+          {dueList.map(l => (
+            <div key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+              <span style={{ fontSize: 11, fontWeight: 600, color: palette.ink }}>
+                一封 {l.createdAt.slice(0, 10)} 写来的信到了开启日
+              </span>
+              <button
+                type="button"
+                onClick={() => openLetter(l.id)}
+                style={{ ...btn, borderColor: palette.seal, fontWeight: 600 }}
+              >拆开这封信</button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <textarea
+        value={body}
+        onChange={e => setBody(e.target.value)}
+        maxLength={LETTER_BODY_MAX}
+        rows={3}
+        placeholder="写给未来的你：此刻你在为什么事发愁？希望拆开这封信的那天，自己还记得什么、已经成为什么样？…"
+        aria-label="未来信正文"
+        style={{
+          width: '100%', boxSizing: 'border-box', padding: '7px 9px', fontSize: 12, lineHeight: 1.65,
+          borderRadius: 8, border: `1px solid ${palette.revealBorder}`,
+          background: 'transparent', color: palette.ink, resize: 'vertical', fontFamily: 'inherit',
+        }}
+      />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+        <span style={{ fontSize: 11, color: secondary }}>开启日：</span>
+        <PaperDatePicker value={openOn} onChange={setOpenOn} ariaLabel="信件开启日期" />
+        {[[30, '30 天后'], [100, '100 天后'], [365, '一年后']].map(([days, text]) => (
+          <button
+            key={String(days)}
+            type="button"
+            onClick={() => setOpenOn(shiftLocalTodayYmd(Number(days)))}
+            style={btn}
+          >{text}</button>
+        ))}
+      </div>
+      {hint !== '' && <div style={{ fontSize: 11, color: palette.ji, marginTop: 5 }}>{hint}</div>}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+        <button
+          type="button"
+          onClick={handleSeal}
+          style={{ ...btn, fontWeight: 600, borderColor: palette.seal, background: `color-mix(in srgb, ${palette.seal} 12%, transparent)` }}
+        >封存这封信</button>
+        {justSaved && <span style={{ fontSize: 11, color: palette.seal }}>已封存，到 {openOn} 开启 ✓</span>}
+      </div>
+
+      {state.letters.length > 0 && (
+        <div style={{ marginTop: 10, borderTop: `1px dashed ${palette.revealBorder}`, paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {state.letters.slice(0, 20).map(l => {
+            const isOpen = expandedId === l.id
+            const isSealed = l.openedAt === undefined && l.openOn > today
+            const isDue = l.openedAt === undefined && l.openOn <= today
+            return (
+              <div key={l.id} style={{ border: `1px solid ${palette.revealBorder}`, borderRadius: 8, padding: '6px 8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11 }}>
+                  <span style={{ fontWeight: 600, color: isDue ? palette.seal : secondary }}>
+                    {isSealed
+                      ? `封存中 · ${l.openOn} 开启（还有 ${daysUntilLetterOpen(l.openOn, today)} 天）`
+                      : isDue
+                        ? `已到开启日 · 写于 ${l.createdAt.slice(0, 10)}`
+                        : `已拆开 · 写于 ${l.createdAt.slice(0, 10)} · 开启日 ${l.openOn}`}
+                  </span>
+                  <span style={{ flex: 1 }} />
+                  {isSealed && (
+                    <button
+                      type="button"
+                      style={btn}
+                      onClick={() => {
+                        if (window.confirm('这封信还没到约定的开启日，确定提前拆开看看吗？')) openLetter(l.id)
+                      }}
+                    >提前拆看</button>
+                  )}
+                  {(isOpen || l.openedAt !== undefined || isDue) && (
+                    <button
+                      type="button"
+                      style={btn}
+                      onClick={() => {
+                        if (isOpen) setExpandedId(null)
+                        else openLetter(l.id)
+                      }}
+                    >{isOpen ? '收起' : (isDue ? '拆开' : '重读')}</button>
+                  )}
+                  <button type="button" style={btn} onClick={() => removeLetter(l)}>删除</button>
+                </div>
+                {isOpen && (
+                  <div style={{
+                    marginTop: 6, padding: '8px 10px', borderRadius: 6, fontSize: 12, lineHeight: 1.85,
+                    background: `color-mix(in srgb, ${palette.revealBg} 85%, transparent)`, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                  }}>
+                    {l.body}
+                    <div style={{ marginTop: 6, fontSize: 10, color: secondary }}>—— 来自 {l.createdAt.slice(0, 10)} 那个记挂你的自己</div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /**
  * 独立「打卡」页（0.36.0）：让陪伴型打卡不依赖日卡完全展开——
  * 标题栏「卡」按钮在任意视图（包括卡片最小化为标题条时）都能直接打开本页。
@@ -4534,6 +4739,7 @@ function CheckinView({ palette, onBack, onOpenSummary, onOpenYear }: {
         )}
       </div>
       <JournalSection palette={palette} />
+      <FutureLetterSection palette={palette} />
       <div style={{ marginTop: 6, fontSize: 9, color: secondary, lineHeight: 1.5 }}>
         打卡与运势只保存在本机，不上传；跨天自动重置「今日已打卡」。手账写入本机手账文件并与本页缓存同步，模型工具不会自动读取，只有你预览并确认后才会分享所选片段。
       </div>
@@ -6103,7 +6309,10 @@ function YearLetterView({ year, history, palette, onBack }: {
   palette: Palette
   onBack: () => void
 }): ReactElement {
-  const letter = useMemo(() => yearLetter(history, year), [history, year])
+  // 年度信升级（P1）：有手账记录时附上真实写过的句子；手账未同步前先用本地缓存，挂载时自动向服务端合并
+  const journalState = useSyncExternalStore(journalStore.subscribe, journalStore.getSnapshot)
+  useEffect(() => { void syncJournalFromServer() }, [])
+  const letter = useMemo(() => yearLetter(history, year, journalState.entries), [history, year, journalState.entries])
   const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
   const dark = isDarkTheme()
   return (
@@ -8472,11 +8681,13 @@ function applyInner(ctx: ClientCtx): void {
   }
   win.__dshAlmanacCleanup?.()
 
-  const tickTimer = window.setInterval(() => { almanacStore.tick() }, 60_000)
+  const tickTimer = window.setInterval(() => { almanacStore.tick(); checkDueLettersOnceToday() }, 60_000)
 
   // 日程与提醒（0.18.0）：记住客户端 ctx 供 RPC 使用；拉取事件列表并启动提醒轮询。
   clientCtx = ctx
   void calendarStore.refresh().then(() => { pollCalendarReminders() })
+  // 手账与未来信启动同步一次并做一次到期检查（纯本机 RPC；不触发系统通知）
+  void syncJournalFromServer().then(() => { checkDueLettersOnceToday() })
   const calTimer = window.setInterval(() => {
     // 页面可见时每 15s 顺带刷新列表（模型工具/其他窗口可能改过日程；内容没变不会触发重渲染）。
     // 页面隐藏（最小化/关闭到托盘）时跳过本轮 RPC：系统通知由服务端后台调度器负责，

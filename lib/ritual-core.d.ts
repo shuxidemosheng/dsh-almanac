@@ -7,6 +7,7 @@
  */
 import type { AlmanacDay, FortuneSign } from './types.js';
 import { type YearRun } from './checkin-core.js';
+import { type JournalEntry } from './journal-core.js';
 export interface GreetingCard {
     /** 卡片类型：节气 / 主节日 / 民俗小记 */
     kind: 'jieqi' | 'festival' | 'folk';
@@ -77,7 +78,7 @@ export interface YearLetter {
  * 生成年度信：只基于本机打卡历史、节令相遇与当年最后一天的古语，确定性生成。
  * 没打卡也有一封短信，不责怪、不硬凑数据。
  */
-export declare function yearLetter(history: readonly string[], year: number): YearLetter;
+export declare function yearLetter(history: readonly string[], year: number, journalEntries?: readonly JournalEntry[]): YearLetter;
 /**
  * 观音灵签分享文案（0.20.0）：签号/等级/签题/签诗/象辞/浅释/所问 + 娱乐免责声明。
  * 不改写签文、不补断语；分项断语太长不放进分享文本。

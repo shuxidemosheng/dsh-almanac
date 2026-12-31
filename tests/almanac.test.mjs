@@ -4214,3 +4214,89 @@ test('心情手账服务端存储、RPC 与模型隐私隔离（第 187 条）�
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+// —— 2026-12-31：情感陪伴 P1（写给未来自己的信 + 年度信记住你的故事）——
+test('未来信核心与 RPC 持久化（第 188 条）：开启日校验、到期筛选、首拆时间保留、离线合并已拆状态不丢', async () => {
+  const m = await import('../lib/journal-core.js')
+  const store = await import('../lib/journal-store.js')
+  const { mkdtempSync: mkdtemp, readFileSync: readF } = await import('node:fs')
+  const { join: joinPath } = await import('node:path')
+  const { tmpdir: tmpDir } = await import('node:os')
+  const dir = mkdtemp(joinPath(tmpDir(), 'almanac-letter-'))
+  const file = joinPath(dir, 'almanac-journal.json')
+  const mkL = (over = {}) => ({
+    id: 'l1', createdAt: '2026-12-01T10:00:00.000Z', openOn: '2027-01-10', body: '亲爱的未来的我，别怕。', ...over,
+  })
+
+  try {
+    // 校验
+    assert.equal(m.validateFutureLetter(mkL({ body: '   ' })), null)
+    assert.equal(m.validateFutureLetter(mkL({ openOn: '2027-02-30' })), null)
+    assert.equal(m.validateFutureLetter(mkL({ body: '长'.repeat(m.LETTER_BODY_MAX + 50) })).body.length, m.LETTER_BODY_MAX)
+
+    // 到期与天数
+    assert.equal(m.daysUntilLetterOpen('2027-01-05', '2026-12-31'), 5)
+    assert.equal(m.daysUntilLetterOpen('2026-12-30', '2026-12-31'), -1)
+    const letters = [
+      m.validateFutureLetter(mkL({ id: 'a', openOn: '2026-12-31' })), // 今天到期未拆
+      m.validateFutureLetter(mkL({ id: 'b', openOn: '2026-12-01', openedAt: '2026-12-02T09:00:00Z' })), // 已拆不算到期
+      m.validateFutureLetter(mkL({ id: 'c', openOn: '2026-12-20' })), // 12-20 到期未拆，排最前
+      m.validateFutureLetter(mkL({ id: 'd', openOn: '2027-05-01' })), // 未到期
+    ]
+    assert.deepEqual(m.dueUnopenedLetters(letters, '2026-12-31').map(x => x.id), ['c', 'a'])
+    assert.deepEqual(m.dueUnopenedLetters(letters, 'bad-date'), [])
+
+    // 离线合并保留非空 openedAt
+    const merged = m.mergeFutureLetters(
+      [mkL({ id: 'b', openedAt: undefined })], // 服务端还不知道已拆
+      [mkL({ id: 'b', openedAt: '2026-12-02T09:00:00.000Z' })], // 本地已拆
+    )
+    assert.equal(merged.find(x => x.id === 'b').openedAt, '2026-12-02T09:00:00.000Z')
+
+    // RPC：saveLetter → markLetterOpened 两次（第二次保留首次 openedAt）→ 文件与列表正确 → deleteLetter
+    const rpc = store.createJournalRpcHandler(file)
+    const s1 = await rpc('saveLetter', { letter: mkL() })
+    assert.equal(s1.ok, true)
+    const o1 = await rpc('markLetterOpened', { id: 'l1' })
+    const firstOpenedAt = o1.value.letters[0].openedAt
+    assert.ok(typeof firstOpenedAt === 'string')
+    await new Promise(r => setTimeout(r, 15))
+    const o2 = await rpc('markLetterOpened', { id: 'l1' })
+    assert.equal(o2.value.letters[0].openedAt, firstOpenedAt, '重复拆开应保持首次 openedAt 不变')
+    assert.ok(JSON.parse(readF(file, 'utf8')).letters[0].body.includes('别怕'))
+    const d1 = await rpc('deleteLetter', { id: 'l1' })
+    assert.equal(d1.value.letters.length, 0)
+    const bad = await rpc('saveLetter', { letter: mkL({ body: '' }) })
+    assert.equal(bad.ok, false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('年度信手账升级（第 189 条）：不传或传空与旧版完全一致，有手账时引用真实原句且不串年份、确定性', async () => {
+  const { yearLetter } = await import('../lib/ritual-core.js')
+  const history = ['2026-01-05', '2026-01-06', '2026-01-07']
+  const base = yearLetter(history, 2026)
+  assert.deepEqual(yearLetter(history, 2026, []), base) // 空手账不改变原信
+  assert.equal(yearLetter(history, 2026, undefined).paragraphs.length, base.paragraphs.length)
+
+  const entries = [
+    { date: '2025-11-01', mood: ['难过'], event: '去年的事不该出现在今年信里XYZ', updatedAt: '2025-11-01T10:00:00Z' },
+    { date: '2026-03-10', mood: ['焦虑', '迷茫'], event: '三月还在等面试结果', updatedAt: '2026-03-10T10:00:00Z' },
+    { date: '2026-05-20', mood: ['焦虑'], event: '五月拿到offer了今天吃了顿好的', updatedAt: '2026-05-20T10:00:00Z' },
+    { date: '2026-11-02', mood: ['平静'], event: '秋天很平静', updatedAt: '2026-11-02T10:00:00Z' },
+  ]
+  const upgraded = yearLetter(history, 2026, entries)
+  const body = upgraded.paragraphs.join('\n')
+  assert.ok(body.includes('3 天')) // 保留了原打卡足迹段落
+  assert.ok(body.includes('3 天在手账里写下了自己的心情或想说的话'))
+  assert.ok(body.includes('三月还在等面试结果') && body.includes('五月拿到offer了')) // 最早/中间/最近摘录
+  assert.ok(!body.includes('去年的事不该出现在今年信里XYZ')) // 不串年份
+  assert.deepEqual(yearLetter(history, 2026, entries), upgraded) // 确定性
+
+  // 超长原文截断带省略号；仅 1 条正文时不重复摘三次
+  const one = yearLetter(history, 2026, [{ date: '2026-06-01', mood: [], event: '字'.repeat(60), updatedAt: '2026-06-01T00:00:00Z' }])
+  const ob = one.paragraphs.join('\n')
+  assert.ok(ob.includes('…'))
+  assert.equal(ob.split('写过').length - 1, 1)
+})
