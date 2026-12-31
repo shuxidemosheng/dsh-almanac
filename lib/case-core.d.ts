@@ -4,7 +4,10 @@
  * 口径（借鉴 dsh-metaphysics 的卦例库）：
  * - 只存「输入参数 + 所问/方向 + 应验状态/备注」，**不存盘面**；重排时用同一组参数重算；
  * - 手动「存入卦例库」才记，不自动收；本机最多 480 条，超出淘汰最旧的一条；
- * - 存储层按「外部输入」对待：逐字段校验，坏条目整条丢弃，不让畸形参数排出不存在的盘；
+ * - 存储层按「外部输入」对待：逐字段校验；核心字段（id/at/kind/label/question/status/params）
+ *   或 `tags` 结构（非数组）非法时整条丢弃，不让畸形参数排出不存在的盘；
+ *   附加字段宽容：`tags` 数组内的非字符串元素跳过、`boardId` 非字符串或纯空白忽略该字段，
+ *   不因附加元数据的小瑕疵丢掉整条卦例；
  * - 应验状态四值：待验 / 应验 / 未应 / 作废；
  * - 标签（2026-12-31）：人工标注，去重、最多 8 个、每个 ≤ 20 字；搜索匹配 卦名/所问/备注/方向/标签，
  *   多选标签按「同时包含」筛（AND）；
@@ -24,7 +27,7 @@ export declare const CASE_TAG_MAX_LEN = 20;
  * 去空白、去重、每项截断到 CASE_TAG_MAX_LEN 字、最多保留 CASE_TAGS_LIMIT 个（保序）。
  */
 export declare function normalizeTags(input: string | readonly string[]): string[];
-/** 逐字段校验一条卦例；任何字段不合法整条丢弃（返回 null）。 */
+/** 逐字段校验一条卦例；核心字段或 tags 结构非法时整条丢弃（返回 null），附加字段（tags 元素 / boardId）宽容处理。 */
 export declare function validateCase(raw: unknown): DivinationCase | null;
 /** 从 localStorage 原始字符串解析卦例列表；坏条目整条丢弃，非法 JSON 视为空。 */
 export declare function parseCases(raw: string | null): DivinationCase[];

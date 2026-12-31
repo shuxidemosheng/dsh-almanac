@@ -3573,9 +3573,11 @@ test('卦例库搜索与标签（2026-12-31）：normalizeTags / setCaseTags / a
   assert.equal('tags' in cases.find(c => c.id === 'b'), false)
   // allTags：去重、按出现次数降序（工作 2 次在前）
   assert.deepEqual(allTags(cases), ['工作', '应验'])
-  // validateCase：tags 非数组 / 含非字符串整条丢弃；合法 tags 归一化后保留；旧数据（无 tags）兼容
+  // validateCase：tags 非数组整条丢弃；数组内非字符串元素跳过（不丢整条）；合法 tags 归一化后保留；旧数据（无 tags）兼容
   assert.equal(validateCase({ ...mk('d'), tags: 'x' }), null)
-  assert.equal(validateCase({ ...mk('d'), tags: [1] }), null)
+  const mixedTags = validateCase({ ...mk('d'), tags: [1, ' 工作 ', null, '标签'] })
+  assert.ok(mixedTags !== null)
+  assert.deepEqual(mixedTags.tags, ['工作', '标签'])
   assert.deepEqual(validateCase({ ...mk('d'), tags: [' 工作 ', '工作', ''] }).tags, ['工作'])
   assert.equal(validateCase(mk('e')).tags, undefined)
 })
@@ -3607,12 +3609,13 @@ test('影子盘 ID（2026-12-31）：五类盘面确定性指纹、前缀区分�
   assert.equal(card.boardId, liuyaoBoardId(liuyao))
   assert.ok(card.text.includes(`盘面 ID：${card.boardId}`))
   assert.ok(markdownOf(card).includes(`- **盘面 ID**：${card.boardId}`))
-  // 卦例库：validateCase 保留 boardId；非法丢弃
+  // 卦例库：validateCase 保留 boardId；boardId 非法或空白只忽略该字段，不丢整条
   const base = { id: 'c1', at: '2026-12-31T10:00:00.000Z', kind: 'ziwei', label: '紫微', question: '', status: 'pending', params: {}, boardId: 'zw-0a1b2c3d' }
   assert.equal(validateCase(base).boardId, 'zw-0a1b2c3d')
-  assert.equal(validateCase({ ...base, boardId: '   ' }), null)
-  assert.equal(validateCase({ ...base, boardId: 123 }), null)
-  assert.equal(validateCase({ ...base, boardId: undefined }).boardId, undefined)
+  assert.equal(validateCase({ ...base, boardId: '   ' })?.boardId, undefined)
+  assert.equal(validateCase({ ...base, boardId: 123 })?.id, 'c1')
+  assert.equal(validateCase({ ...base, boardId: 123 })?.boardId, undefined)
+  assert.equal(validateCase({ ...base, boardId: undefined })?.boardId, undefined)
 })
 
 // —— 2026-12-31：日期选择器（纸本自绘）——
