@@ -3663,3 +3663,40 @@ test('npm 包 files 白名单（2026-12-31）：只含入口 bundle 与类型闭
     }
   }
 })
+
+// —— 2026-12-31：工具 schema 宿主 DSL 白名单合规（宿主不支持 minimum/maximum）——
+test('工具 schema 合规（2026-12-31）：10 个工具全部注册，parameters/output 节点只含宿主支持的 JSON Schema 子集键', async () => {
+  const mod = await import('../lib/index.js')
+  const tools = new Map()
+  const errors = []
+  mod.apply({
+    tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
+    logger: { info() {}, warn() {}, error(...args) { errors.push(args) } },
+    get: () => undefined,
+  }, undefined)
+  assert.equal(tools.size, 10, `10 个默认工具应全部注册，实际 ${[...tools.keys()].join(', ')}`)
+  assert.deepEqual(errors, [], '注册过程不应出现 logger.error')
+  // 依据宿主 @deepseek-ai/dsh-tools 0.4.0-rc.1 的 json-schema.js 支持子集：
+  // type / oneOf / properties / required / additionalProperties / items / enum / const + 注解（description/title/default/examples）
+  // 注意：不支持 minimum / maximum / minItems / maxItems / pattern，写进作者态 parameters 会直接抛 authorError 导致工具不挂载。
+  const ALLOWED = new Set(['type', 'oneOf', 'properties', 'required', 'additionalProperties', 'items', 'enum', 'const', 'description', 'title', 'default', 'examples'])
+  const checkNode = (node, path) => {
+    assert.ok(node !== null && typeof node === 'object' && !Array.isArray(node), `${path} 应为对象`)
+    for (const key of Object.keys(node)) {
+      assert.ok(ALLOWED.has(key), `${path}.${key} 不在宿主 schema 支持子集内（可能误加 minimum/pattern 等键导致工具注册失败）`)
+    }
+    // 根参数对象为隐式开放（无 additionalProperties 属正常）；若声明了 additionalProperties 则必须是 boolean
+    if (node.additionalProperties !== undefined) {
+      assert.equal(typeof node.additionalProperties, 'boolean', `${path}.additionalProperties 若为声明则须为 boolean`)
+    }
+    if (node.properties !== undefined) {
+      for (const [k, child] of Object.entries(node.properties)) checkNode(child, `${path}.${k}`)
+    }
+    if (node.items !== undefined) checkNode(node.items, `${path}.items`)
+    if (Array.isArray(node.oneOf)) node.oneOf.forEach((branch, i) => checkNode(branch, `${path}.oneOf[${i}]`))
+  }
+  for (const [name, tool] of tools) {
+    checkNode(tool.parameters, `${name}.parameters`)
+    if (tool.output !== undefined && tool.output.schema !== undefined) checkNode(tool.output.schema, `${name}.output.schema`)
+  }
+})
