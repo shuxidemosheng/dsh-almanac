@@ -8,7 +8,7 @@
  * - 应验状态四值：待验 / 应验 / 未应 / 作废；
  * - 标签（2026-12-31）：人工标注，去重、最多 8 个、每个 ≤ 20 字；搜索匹配 卦名/所问/备注/方向/标签，
  *   多选标签按「同时包含」筛（AND）；
- * - 导出 JSONL：每行一条 `{id, at, atISO?, kind, label, question, direction?, status, note?, tags?, params}`。
+ * - 导出 JSONL：每行一条 `{id, at, atISO?, kind, label, question, direction?, status, note?, tags?, boardId?, params}`。
  */
 import type { DivinationCase, CaseKind, CaseStatus } from './case-types.js'
 
@@ -63,6 +63,7 @@ export function validateCase(raw: unknown): DivinationCase | null {
   if (r.direction !== undefined && typeof r.direction !== 'string') return null
   if (r.note !== undefined && typeof r.note !== 'string') return null
   if (r.tags !== undefined && (!Array.isArray(r.tags) || r.tags.some(item => typeof item !== 'string'))) return null
+  if (r.boardId !== undefined && (typeof r.boardId !== 'string' || r.boardId.trim() === '')) return null
   if (r.params === null || typeof r.params !== 'object' || Array.isArray(r.params)) return null
   const params: Record<string, string> = {}
   for (const [key, value] of Object.entries(r.params as Record<string, unknown>)) {
@@ -84,6 +85,7 @@ export function validateCase(raw: unknown): DivinationCase | null {
     const tags = normalizeTags(r.tags as string[])
     if (tags.length > 0) out.tags = tags
   }
+  if (typeof r.boardId === 'string' && r.boardId.trim() !== '') out.boardId = r.boardId.trim()
   return out
 }
 

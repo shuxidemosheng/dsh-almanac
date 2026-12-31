@@ -23,10 +23,12 @@ export interface EvidenceCard {
     details?: string[];
     /** 依据：每条事实的规则 / 口径 / 来源 */
     basis: string[];
-    /** 可复制纯文本：标题 + 速览行 + 明细 + 依据 */
+    /** 可复制纯文本：标题 + 盘面 ID + 速览行 + 明细 + 依据 */
     text: string;
     /** 导出文件名基（不含扩展名），如 "liuyao-雷火丰" */
     fileBase: string;
+    /** 影子盘 ID（2026-12-31）：盘面确定性指纹，如 "zw-0a1b2c3d"（同输入同 ID，可核对同一张盘） */
+    boardId: string;
 }
 /** 导出用免责声明（与工具输出口径一致）。 */
 export declare const EVIDENCE_DISCLAIMER = "\u4F20\u7EDF\u672F\u6570 / \u6C11\u4FD7\u5185\u5BB9\uFF0C\u4EC5\u4F9B\u5A31\u4E50\u4E0E\u53C2\u8003\uFF0C\u4E0D\u6784\u6210\u4EFB\u4F55\u51B3\u7B56\u4F9D\u636E\u3002";

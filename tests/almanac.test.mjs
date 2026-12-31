@@ -33,6 +33,7 @@ import { fortuneDraw } from '../lib/fortune.js'
 import { liuyaoEvidenceCard, meihuaEvidenceCard, xiaoliurenEvidenceCard, ziweiEvidenceCard, lingqianEvidenceCard, markdownOf } from '../lib/evidence-card.js'
 import { contrastRatio } from '../lib/contrast.js'
 import { PAPER_LIGHT, PAPER_DARK, HUA_COLOR } from '../lib/paper-theme.js'
+import { boardIdOf, liuyaoBoardId, meihuaBoardId, xiaoliurenBoardId, ziweiBoardId, lingqianBoardId } from '../lib/board-id.js'
 import { dailyFortune } from '../lib/fortune-daily.js'
 import { applyCheckIn, checkInsInMonth, effectiveStreak, loadCheckIn, milestoneFor, totalCheckIns, yearSummary } from '../lib/checkin-core.js'
 import { dailyQuote, QUOTE_COUNT, QUOTE_LIST } from '../lib/quotes.js'
@@ -3577,4 +3578,39 @@ test('卦例库搜索与标签（2026-12-31）：normalizeTags / setCaseTags / a
   assert.equal(validateCase({ ...mk('d'), tags: [1] }), null)
   assert.deepEqual(validateCase({ ...mk('d'), tags: [' 工作 ', '工作', ''] }).tags, ['工作'])
   assert.equal(validateCase(mk('e')).tags, undefined)
+})
+
+// —— 2026-12-31：影子盘 ID ——
+
+test('影子盘 ID（2026-12-31）：五类盘面确定性指纹、前缀区分、证据卡与卦例库携带', () => {
+  // 确定性：同输入同 ID；不同输入不同 ID；前缀与格式
+  assert.equal(boardIdOf('ziwei', 'k1'), boardIdOf('ziwei', 'k1'))
+  assert.notEqual(boardIdOf('ziwei', 'k1'), boardIdOf('ziwei', 'k2'))
+  assert.notEqual(boardIdOf('ziwei', 'k1'), boardIdOf('liuyao', 'k1'))
+  for (const [kind, prefix] of [['liuyao', 'yl'], ['meihua', 'mh'], ['xiaoliuren', 'xl'], ['ziwei', 'zw'], ['lingqian', 'lq']]) {
+    const id = boardIdOf(kind, 'x')
+    assert.ok(new RegExp(`^${prefix}-[0-9a-z]{8}$`).test(id), `${kind} → ${id}`)
+  }
+  const liuyao = buildLiuyao([9, 7, 8, 6, 7, 8], '戊')
+  assert.equal(liuyaoBoardId(liuyao), liuyaoBoardId(buildLiuyao([9, 7, 8, 6, 7, 8], '戊')))
+  assert.notEqual(liuyaoBoardId(liuyao), liuyaoBoardId(buildLiuyao([7, 7, 8, 6, 7, 8], '戊')))
+  const meihua = buildMeihua('2026-12-18', 14)
+  assert.equal(meihuaBoardId(meihua), meihuaBoardId(buildMeihua('2026-12-18', 14)))
+  const xlr = buildXiaoLiuRen('2026-11-30', 12)
+  assert.equal(xiaoliurenBoardId(xlr), xiaoliurenBoardId(buildXiaoLiuRen('2026-11-30', 12)))
+  const ziwei = buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'male', ziwei: true, ziweiYear: 2026 }).ziwei
+  assert.ok(ziweiBoardId(ziwei).startsWith('zw-'))
+  assert.equal(ziweiBoardId(ziwei), ziweiBoardId(buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'male', ziwei: true, ziweiYear: 2026 }).ziwei))
+  assert.ok(lingqianBoardId({ number: 61 }).startsWith('lq-'))
+  // 证据卡：boardId 与 text / markdownOf 携带
+  const card = liuyaoEvidenceCard(liuyao)
+  assert.equal(card.boardId, liuyaoBoardId(liuyao))
+  assert.ok(card.text.includes(`盘面 ID：${card.boardId}`))
+  assert.ok(markdownOf(card).includes(`- **盘面 ID**：${card.boardId}`))
+  // 卦例库：validateCase 保留 boardId；非法丢弃
+  const base = { id: 'c1', at: '2026-12-31T10:00:00.000Z', kind: 'ziwei', label: '紫微', question: '', status: 'pending', params: {}, boardId: 'zw-0a1b2c3d' }
+  assert.equal(validateCase(base).boardId, 'zw-0a1b2c3d')
+  assert.equal(validateCase({ ...base, boardId: '   ' }), null)
+  assert.equal(validateCase({ ...base, boardId: 123 }), null)
+  assert.equal(validateCase({ ...base, boardId: undefined }).boardId, undefined)
 })

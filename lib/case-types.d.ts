@@ -15,6 +15,8 @@ export interface DivinationCase {
     note?: string;
     /** 标签（2026-12-31）：人工标注，去重、最多 CASE_TAGS_LIMIT 个、每个不超过 CASE_TAG_MAX_LEN 字 */
     tags?: string[];
+    /** 影子盘 ID（2026-12-31）：盘面确定性指纹（如 zw-0a1b2c3d），存入时随条目记录，可对回同一张盘 */
+    boardId?: string;
     /** 重排参数（各面板自行约定字段） */
     params: Record<string, string>;
 }

@@ -10,6 +10,7 @@
  * 纯函数、无 DOM 依赖：客户端面板直接渲染，测试也能直接断言。
  */
 import type { FortuneSign, LiuyaoResult, MeihuaResult, XiaoLiuRenResult, SolarTimeAdjustment, ZiweiChart } from './types.js'
+import { liuyaoBoardId, meihuaBoardId, xiaoliurenBoardId, ziweiBoardId, lingqianBoardId } from './board-id.js'
 
 export interface EvidenceRow {
   label: string
@@ -25,18 +26,28 @@ export interface EvidenceCard {
   details?: string[]
   /** 依据：每条事实的规则 / 口径 / 来源 */
   basis: string[]
-  /** 可复制纯文本：标题 + 速览行 + 明细 + 依据 */
+  /** 可复制纯文本：标题 + 盘面 ID + 速览行 + 明细 + 依据 */
   text: string
   /** 导出文件名基（不含扩展名），如 "liuyao-雷火丰" */
   fileBase: string
+  /** 影子盘 ID（2026-12-31）：盘面确定性指纹，如 "zw-0a1b2c3d"（同输入同 ID，可核对同一张盘） */
+  boardId: string
 }
 
-/** 拼装卡片：text 由 title/rows/details/basis 生成，保证复制文本与展示内容一致。 */
-function assemble(title: string, rows: EvidenceRow[], basis: string[], details: string[] | undefined, fileBase: string): EvidenceCard {
-  const parts: string[] = [`【${title}】`, ...rows.map(row => `${row.label}：${row.value}`)]
+/** 拼装卡片：text 由 title/boardId/rows/details/basis 生成，保证复制文本与展示内容一致。 */
+function assemble(title: string, rows: EvidenceRow[], basis: string[], details: string[] | undefined, fileBase: string, boardId: string): EvidenceCard {
+  const parts: string[] = [`【${title}】`, `盘面 ID：${boardId}`, ...rows.map(row => `${row.label}：${row.value}`)]
   if (details !== undefined && details.length > 0) parts.push('详情：', ...details)
   parts.push('依据：', ...basis.map(line => `- ${line}`))
-  return { title, rows, ...(details === undefined || details.length === 0 ? {} : { details }), basis, text: parts.join('\n'), fileBase }
+  return {
+    title,
+    rows,
+    ...(details === undefined || details.length === 0 ? {} : { details }),
+    basis,
+    text: parts.join('\n'),
+    fileBase,
+    boardId,
+  }
 }
 
 /** 导出用免责声明（与工具输出口径一致）。 */
@@ -48,6 +59,7 @@ export const EVIDENCE_DISCLAIMER = '传统术数 / 民俗内容，仅供娱乐�
  */
 export function markdownOf(card: EvidenceCard): string {
   const lines: string[] = [`# ${card.title}`, '']
+  lines.push(`- **盘面 ID**：${card.boardId}`)
   for (const row of card.rows) lines.push(`- **${row.label}**：${row.value}`)
   if (card.details !== undefined && card.details.length > 0) {
     lines.push('', '## 详情', '')
@@ -99,7 +111,7 @@ export function liuyaoEvidenceCard(result: LiuyaoResult): EvidenceCard {
       `${LINE_ORDINALS[line.position - 1] ?? `第${line.position}爻`} ${line.description}（${line.value}）${line.moving ? ' 动' : ''} · 纳甲 ${line.ganZhi}（${line.wuXing}）· 六亲 ${line.liuQin} · 六神 ${line.liuShen}${line.shiYing === undefined ? '' : ` · ${line.shiYing}`}`,
     ),
   ]
-  return assemble('六爻 · 盘面速览', rows, basis, details, `liuyao-${result.original.name}`)
+  return assemble('六爻 · 盘面速览', rows, basis, details, `liuyao-${result.original.name}`, liuyaoBoardId(result))
 }
 
 /** 梅花易数 · 盘面速览。 */
@@ -129,7 +141,7 @@ export function meihuaEvidenceCard(result: MeihuaResult): EvidenceCard {
     `互卦 ${result.mutual.name}（${result.mutual.symbol}）：${result.mutual.lines}`,
     `变卦 ${result.changed.name}（${result.changed.symbol}）：${result.changed.lines}`,
   ]
-  return assemble('梅花易数 · 盘面速览', rows, basis, details, `meihua-${result.original.name}`)
+  return assemble('梅花易数 · 盘面速览', rows, basis, details, `meihua-${result.original.name}`, meihuaBoardId(result))
 }
 
 /** 小六壬 · 盘面速览。 */
@@ -149,7 +161,7 @@ export function xiaoliurenEvidenceCard(result: XiaoLiuRenResult): EvidenceCard {
     solarTimeBasis(result.solarTime, '未填经度：按钟表时间起课（未做真太阳时校正）。'),
   ]
   const details: string[] = [`落宫断语（通行本）：${result.result.verse}`]
-  return assemble('小六壬 · 盘面速览', rows, basis, details, `xiaoliuren-${result.result.name}`)
+  return assemble('小六壬 · 盘面速览', rows, basis, details, `xiaoliuren-${result.result.name}`, xiaoliurenBoardId(result))
 }
 
 /** 紫微盘面速览的输入上下文（面板上有、ZiweiChart 里没有的展示信息）。 */
@@ -230,7 +242,7 @@ export function ziweiEvidenceCard(chart: ZiweiChart, context?: ZiweiEvidenceCont
     const starText = stars === '' ? '—' : stars
     return `${palace.name}（${palace.branch}·${palace.ganZhi}）：${starText}${gods === '' ? '' : ` ｜ ${gods}`}${hua === '' ? '' : ` ｜ ${hua}`}`
   })
-  return assemble('紫微斗数 · 盘面速览', rows, basis, details, `ziwei-${context?.date ?? chart.mingGanZhi}`)
+  return assemble('紫微斗数 · 盘面速览', rows, basis, details, `ziwei-${context?.date ?? chart.mingGanZhi}`, ziweiBoardId(chart))
 }
 
 /** 观音灵签 · 签面速览。 */
@@ -251,5 +263,5 @@ export function lingqianEvidenceCard(sign: FortuneSign, question?: string, direc
     `象辞：${sign.xiang}`,
     ...sign.items.map(item => `${item.key}：${item.value}`),
   ]
-  return assemble('观音灵签 · 签面速览', rows, basis, details, `lingqian-${sign.number}`)
+  return assemble('观音灵签 · 签面速览', rows, basis, details, `lingqian-${sign.number}`, lingqianBoardId(sign))
 }

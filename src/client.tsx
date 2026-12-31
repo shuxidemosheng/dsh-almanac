@@ -54,6 +54,7 @@ import { ART_IMAGES } from './art-assets.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide, type GuideSection } from './reading-guide.js'
 import { liuyaoEvidenceCard, meihuaEvidenceCard, xiaoliurenEvidenceCard, ziweiEvidenceCard, lingqianEvidenceCard, markdownOf, EVIDENCE_DISCLAIMER, type EvidenceCard as EvidenceCardData } from './evidence-card.js'
 import { PAPER_LIGHT, PAPER_DARK, HUA_COLOR, CINNABAR, type PaperTheme } from './paper-theme.js'
+import { liuyaoBoardId, meihuaBoardId, xiaoliurenBoardId, ziweiBoardId, lingqianBoardId } from './board-id.js'
 import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, myAlmanacPrompt, pickPlanAskPrompt, hourRhythmPrompt, DIVINATION_DIRECTIONS, type DivinationDirection } from './ask-prompt.js'
 import { buildHourRhythm, type HourCell, type HourRhythm } from './hour-rhythm-core.js'
 import { computePersonChart, monthPersonalMark, personalDayInsight, WU_XING_LIST, type MyProfile, type WuXing } from './my-almanac-core.js'
@@ -1190,6 +1191,8 @@ function SaveCaseButton({ draft }: {
     question: string
     direction?: string
     params: Record<string, string>
+    /** 影子盘 ID（2026-12-31）：盘面确定性指纹，随条目保存 */
+    boardId?: string
   }
 }): ReactElement {
   const [saved, setSaved] = useState(false)
@@ -1209,6 +1212,7 @@ function SaveCaseButton({ draft }: {
           status: 'pending',
           params: draft.params,
           ...(draft.direction !== undefined && draft.direction !== '' ? { direction: draft.direction } : {}),
+          ...(draft.boardId === undefined || draft.boardId === '' ? {} : { boardId: draft.boardId }),
         }
         caseStore.add(entry)
         setSaved(true)
@@ -1396,6 +1400,12 @@ function CaseLibraryModal(): ReactElement | null {
                   border: `1px solid color-mix(in srgb, ${gold} 45%, transparent)`,
                 }}>{CASE_KIND_LABELS[entry.kind]}</span>
                 <span style={{ fontSize: 12, fontWeight: 600 }}>{entry.label}</span>
+                {entry.boardId !== undefined && (
+                  <span
+                    title="影子盘 ID：盘面确定性指纹（同一组输入得到同一个 ID）"
+                    style={{ fontSize: 10, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', color: ink3 }}
+                  >{entry.boardId}</span>
+                )}
                 {entry.tags?.map(tag => (
                   <span key={tag} style={{ fontSize: 10, padding: '0 6px', borderRadius: 999, color: ink2, border: `1px solid ${line}` }}>{tag}</span>
                 ))}
@@ -1942,6 +1952,10 @@ function EvidenceCard({ card }: { card: EvidenceCardData }): ReactElement {
     }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
         <span style={{ fontWeight: 600 }}>{card.title}</span>
+        <span
+          title="影子盘 ID：盘面确定性指纹，同一组输入得到同一个 ID（可核对是否为同一张盘）"
+          style={{ fontSize: 10, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}
+        >{card.boardId}</span>
         <CopyTextButton text={card.text} label="复制速览" />
         <MiniButton
           onClick={() => { downloadBlob(`${card.fileBase}.md`, new Blob([markdownOf(card)], { type: 'text/markdown;charset=utf-8' })) }}
@@ -5467,6 +5481,7 @@ function LiuyaoBoard({ result, question, direction, longitude }: { result: Liuya
   const caseDraft = {
     kind: 'liuyao' as const,
     label: `六爻 · ${result.original.name}${result.changed !== undefined ? ` → ${result.changed.name}` : ''}`,
+    boardId: liuyaoBoardId(result),
     question: question ?? '',
     direction: direction ?? '综合',
     params: {
@@ -5934,6 +5949,7 @@ function MeihuaBoard({ result, question, direction, caseParams }: { result: Meih
     label: result.mode === 'number' && result.castNumbers !== undefined
       ? `梅花 · 报数 ${result.castNumbers.upper}·${result.castNumbers.lower} · ${result.original.name}`
       : `梅花 · ${result.original.name}`,
+    boardId: meihuaBoardId(result),
     question: question ?? '',
     direction: direction ?? '综合',
     params: caseParams ?? {},
@@ -6290,6 +6306,7 @@ function LingqianBoard({ sign, question, direction }: { sign: FortuneSign; quest
   const caseDraft = {
     kind: 'lingqian' as const,
     label: `灵签 · 第${sign.number}签 ${sign.title}`,
+    boardId: lingqianBoardId(sign),
     question: question ?? '',
     direction: direction ?? '综合',
     params: { question: question ?? '', direction: direction ?? '综合' },
@@ -6507,6 +6524,7 @@ function XiaoLiuRenBoard({ result, question, direction, caseParams }: { result: 
   const caseDraft = {
     kind: 'xiaoliuren' as const,
     label: `小六壬 · ${result.result.name}`,
+    boardId: xiaoliurenBoardId(result),
     question: question ?? '',
     direction: direction ?? '综合',
     params: caseParams ?? {},
@@ -6872,6 +6890,7 @@ function ZiweiBoard({ chart, leapCompare, solarCompare, caseParams, narrow }: { 
   const caseDraft = {
     kind: 'ziwei' as const,
     label: `紫微 · 命宫${chart.mingGong} · ${chart.wuXingJu}`,
+    boardId: ziweiBoardId(chart),
     question: '',
     params: caseParams ?? {},
   }
