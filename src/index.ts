@@ -38,6 +38,7 @@ import {
   removeCalendarEvent, updateCalendarEvent,
 } from './calendar-store.js'
 import { createCaseRpcHandler, listStoredCases } from './case-store.js'
+import { createJournalRpcHandler } from './journal-store.js'
 import { CASE_KIND_LABELS, CASE_STATUSES, caseStatsOf, filterCasesDetailed } from './case-core.js'
 import type { CaseKind, CaseStatus } from './case-types.js'
 import type { DivinationCasesToolResult } from './types.js'
@@ -2551,6 +2552,8 @@ export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
             connection.rpc.handle('/almanac-calendar', createCalendarRpcHandler())
             connection.rpc.handle('/almanac-profile', createProfileRpcHandler())
             connection.rpc.handle('/almanac-cases', createCaseRpcHandler())
+            // 心情手账与未来信：只开客户端 RPC，不注册任何模型工具（模型默认读不到）
+            connection.rpc.handle('/almanac-journal', createJournalRpcHandler())
           }
         } catch (error) {
           ctx.logger.warn(

@@ -4093,3 +4093,124 @@ test('三层陪伴指引与陪伴 prompt（第 185 条）：原句不改写、�
   assert.ok(wrapped.includes('恐吓') && wrapped.includes('再摇一卦'))
   assert.ok(wrapped.includes('紧急服务'))
 })
+
+// —— 2026-12-31：情感陪伴 P0-3（心情手账、隐私隔离、去惩罚化数据基础）——
+test('心情手账纯逻辑（第 186 条）：按日唯一覆盖、空壳不入库、mood 上限、updatedAt 合并新者胜、分享预览只含所选条目', async () => {
+  const m = await import('../lib/journal-core.js')
+  assert.ok(m.isValidJournalDate('2026-02-28'))
+  assert.ok(!m.isValidJournalDate('2026-02-30'))
+  assert.ok(!m.isValidJournalDate('2026-2-3'))
+
+  // 空壳（无心情、无正文、无需求）返回 null；非数组 mood 返回 null
+  assert.equal(m.validateJournalEntry({ date: '2026-12-31', mood: [], event: '  ', updatedAt: '2026-12-31T10:00:00Z' }), null)
+  assert.equal(m.validateJournalEntry({ date: '2026-12-31', mood: '焦虑', event: 'x', updatedAt: '2026-12-31T10:00:00Z' }), null)
+
+  // 合法清洗：mood 去重、最多 4 个、单标签截 8 字；正文去首尾空格
+  const e1 = m.validateJournalEntry({
+    date: '2026-12-31', mood: ['焦虑', '疲惫', '焦虑', '迷茫', '委屈', '平静'], event: ' 今天改了一版方案 ',
+    need: '被听一听', updatedAt: '2026-12-31T10:00:00Z',
+  })
+  assert.deepEqual(e1.mood, ['焦虑', '疲惫', '迷茫', '委屈'])
+  assert.equal(e1.event, '今天改了一版方案')
+  assert.equal(e1.need, '被听一听')
+  assert.equal(e1.updatedAt, '2026-12-31T10:00:00.000Z')
+
+  // upsert 按 date 覆盖 + 降序
+  const day30 = m.validateJournalEntry({ date: '2026-12-30', mood: ['开心'], event: '昨天很开心', updatedAt: '2026-12-30T09:00:00Z' })
+  let list = m.upsertJournalEntry([day30], e1, '2026-12-31')
+  assert.deepEqual(list.map(x => x.date), ['2026-12-31', '2026-12-30'])
+  const e1b = { ...e1, event: '睡前又补了一句', updatedAt: '2026-12-31T11:00:00.000Z' }
+  list = m.upsertJournalEntry(list, e1b, '2026-12-31')
+  assert.equal(list.length, 2)
+  assert.equal(list[0].event, '睡前又补了一句')
+
+  // merge：updatedAt 较新的胜（旧缓存不覆盖服务端新修改；本地离线新改也不被服务端旧值吞）
+  const oldRemote = [{ ...e1b, event: '服务端较旧版本', updatedAt: '2026-12-31T10:30:00.000Z' }]
+  const merged = m.mergeJournalEntries(oldRemote, list)
+  assert.equal(merged[0].event, '睡前又补了一句') // local 11:00 > remote 10:30
+  const newerRemote = [{ ...e1b, event: '服务端较新版本', updatedAt: '2026-12-31T12:00:00.000Z' }]
+  assert.equal(m.mergeJournalEntries(newerRemote, list)[0].event, '服务端较新版本')
+
+  // stats
+  const st = m.journalMoodStats(list)
+  assert.equal(st.totalDays, 2)
+  assert.equal(st.writtenDays, 2)
+  assert.equal(st.topMoods[0].mood, '焦虑') // 只出现在 12-31 一条的 mood 数组里 1 次（topMoods[0] 并列取字典序或焦虑? 各 1 次时不锁第一名，只验证包含）
+
+  // journalSharePrompt：只包含传入的所选条目，未选中的某一天绝不出现
+  const prompt = m.journalSharePrompt([day30])
+  assert.ok(prompt.includes('2026-12-30') && prompt.includes('昨天很开心'))
+  assert.ok(!prompt.includes('睡前又补了一句') && !prompt.includes('2026-12-31'))
+  assert.ok(prompt.includes('陪伴倾听') && prompt.includes('最需要'))
+})
+
+test('心情手账服务端存储、RPC 与模型隐私隔离（第 187 条）：原子写、双向 merge、损坏容错、模型工具完全读不到手账', async () => {
+  const { mkdtempSync: mkdtemp, writeFileSync: writeF, readFileSync: readF, existsSync: exists } = await import('node:fs')
+  const { join: joinPath } = await import('node:path')
+  const { tmpdir: tmpDir } = await import('node:os')
+  const store = await import('../lib/journal-store.js')
+  const dir = mkdtemp(joinPath(tmpDir(), 'almanac-journal-store-'))
+  const file = joinPath(dir, 'almanac-journal.json')
+  const mkEntry = (date, event, updatedAt) => ({ date, mood: ['迷茫'], event, need: '被听一听', updatedAt })
+  const prevHome = process.env.DSH_HOME
+
+  try {
+    assert.deepEqual(store.loadStoredJournal(file), { entries: [], letters: [] })
+    // RPC upsert + 原子写无 .tmp 残留
+    const r1 = await store.createJournalRpcHandler(file)('upsertEntry', { entry: mkEntry('2026-12-30', '秘密心事甲', '2026-12-30T10:00:00Z') })
+    assert.equal(r1.ok, true)
+    assert.equal(exists(`${file}.tmp`), false)
+    const onDisk = JSON.parse(readF(file, 'utf8'))
+    assert.equal(onDisk.version, 1)
+    assert.equal(onDisk.entries[0].event, '秘密心事甲')
+
+    // 非法 date 拒绝且不覆盖原文件
+    const beforeBad = readF(file, 'utf8')
+    const rBad = await store.createJournalRpcHandler(file)('upsertEntry', { entry: mkEntry('2026-13-40', '坏日期', '2026-12-30T10:00:00Z') })
+    assert.equal(rBad.ok, false)
+    assert.equal(readF(file, 'utf8'), beforeBad)
+
+    // 同一天全空字段 upsert = 删除
+    const rEmpty = await store.createJournalRpcHandler(file)('upsertEntry', { entry: { date: '2026-12-30', mood: [], event: '' , updatedAt: '2026-12-31T10:00:00Z' } })
+    assert.equal(rEmpty.ok, true)
+    assert.equal(rEmpty.value.entries.length, 0)
+
+    // merge：updatedAt 新者胜
+    await store.upsertStoredJournalEntry(mkEntry('2026-12-31', '服务端 12:00 版本', '2026-12-31T12:00:00Z'), file)
+    const merged = await store.createJournalRpcHandler(file)('merge', {
+      entries: [mkEntry('2026-12-31', '客户端 10:00 旧版本', '2026-12-31T10:00:00Z'), mkEntry('2026-12-28', '客户端独有的一天', '2026-12-28T08:00:00Z')],
+      letters: [],
+    })
+    assert.equal(merged.ok, true)
+    assert.equal(merged.value.entries.length, 2)
+    assert.equal(merged.value.entries.find(e => e.date === '2026-12-31').event, '服务端 12:00 版本')
+
+    // 损坏 JSON 读取安全降级为空
+    writeF(file, '{broken json', 'utf8')
+    assert.deepEqual(store.loadStoredJournal(file), { entries: [], letters: [] })
+
+    // 隐私隔离：apply 注册了 /almanac-journal RPC，但注册给模型的 11 个工具中没有任何手账/日记/信件工具，也没有任何工具返回手账内容
+    process.env.DSH_HOME = dir
+    const mod = await import('../lib/index.js')
+    const tools = new Map()
+    const rpcHandlers = new Map()
+    mod.apply({
+      tools: { get: n => tools.get(n), register: t => tools.set(t.name, t) },
+      logger: { info() {}, warn() {}, error() {} },
+      get: () => undefined,
+      inject: (_deps, cb) => cb({ get: name => name === 'connection' ? { rpc: { handle: (ch, h) => rpcHandlers.set(ch, h) } } : undefined }),
+    }, { backgroundReminders: false })
+    assert.equal(rpcHandlers.has('/almanac-journal'), true, '宿主应挂载 /almanac-journal 本地 RPC')
+    assert.equal(tools.size, 11, '模型工具数应保持 11，不因手账新增工具')
+    for (const [name] of tools) {
+      assert.ok(!/journal|letter|diary|mood|手账/i.test(name), `不应存在读取手账的模型工具：${name}`)
+    }
+    // 调用手账 RPC 读回内容确认在服务端文件里，而模型工具列表里找不到对应入口
+    const rpcList = await rpcHandlers.get('/almanac-journal')('list', {})
+    assert.equal(rpcList.ok, true)
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

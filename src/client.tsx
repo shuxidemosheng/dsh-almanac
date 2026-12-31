@@ -34,6 +34,11 @@ import { createRoot } from 'react-dom/client'
 import { buildAlmanac, dayOccasionOf, daysBetween, ZODIAC_LIST, guaPillarsOf, DISCLAIMER, buildZiweiAtClock, castClockOf } from './lunar-core.js'
 import { buildLiuyao } from './liuyao.js'
 import {
+  MOOD_OPTIONS, NEED_OPTIONS, JOURNAL_EVENT_MAX, upsertJournalEntry, mergeJournalEntries,
+  mergeFutureLetters, validateJournalEntry, journalSharePrompt,
+  type JournalEntry, type FutureLetter,
+} from './journal-core.js'
+import {
   companionGuidance, companionPromptOf, findRepeatInquiry, addRecentInquiry, parseRecentInquiries, INQUIRY_KIND_LABELS,
   type InquiryKind, type RecentInquiry,
 } from './companion-core.js'
@@ -3932,6 +3937,11 @@ function CheckInSection({ almanac, palette, dedicated }: { almanac: AlmanacDay; 
           </div>
           <div style={{ ...revealSecondaryStyle, color: palette.gold }}>{fortune.stars} {fortune.score}/5</div>
           <div style={{ ...revealSecondaryStyle, marginTop: 2 }}>黄历因子 + 确定性评分 · 同日同结果</div>
+          {(fortune.rating === '低调行事' || fortune.rating === '谨慎为上') && (
+            <div style={{ marginTop: 4, fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+              黄历今天偏「守」，只是传统宜忌的整理；你若只打算推进一件小事，先做十分钟也无妨。
+            </div>
+          )}
           {clashLine !== '' && (
             <div style={{ marginTop: 4, fontSize: 11, color: fortune.score <= 2 ? palette.ji : palette.ink }}>{clashLine}</div>
           )}
@@ -3959,7 +3969,7 @@ function CheckInSection({ almanac, palette, dedicated }: { almanac: AlmanacDay; 
           )}
           <div style={{ marginTop: 6, fontSize: 11, color: palette.ink }}>「{quote.text}」—— {quote.source}</div>
           <div style={{ marginTop: 6, ...revealSecondaryStyle }}>
-            已连续打卡 {state.streak} 天（最长 {state.bestStreak} 天）· 本月 {monthCount} 天 · 累计 {totalCount} 天 · 记录在本机
+            累计 {totalCount} 天 · 本月 {monthCount} 天{effectiveStreak(state, dateStr) > 0 ? ` · 最近连续 ${effectiveStreak(state, dateStr)} 天` : ''} · 记录在本机
           </div>
           {state.zodiac !== undefined && !editingZodiac && (
             <div style={{ marginTop: 4 }}>
@@ -3986,6 +3996,430 @@ function CheckInSection({ almanac, palette, dedicated }: { almanac: AlmanacDay; 
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+// —— 心情手账与未来信 store（0.43.0 候选）：服务端文件 + localStorage 缓存，双向合并、模型工具不可见 ——
+
+const JOURNAL_CACHE_KEY = 'dsh-almanac-journal-cache-v1'
+
+interface ClientJournalState { entries: JournalEntry[]; letters: FutureLetter[] }
+
+function readJournalCache(): ClientJournalState {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(JOURNAL_CACHE_KEY) ?? 'null')
+    if (typeof parsed !== 'object' || parsed === null) return { entries: [], letters: [] }
+    const p = parsed as { entries?: unknown; letters?: unknown }
+    return {
+      entries: mergeJournalEntries([], Array.isArray(p.entries) ? p.entries as JournalEntry[] : []),
+      letters: mergeFutureLetters([], Array.isArray(p.letters) ? p.letters as FutureLetter[] : []),
+    }
+  } catch {
+    return { entries: [], letters: [] }
+  }
+}
+
+let journalData: ClientJournalState = readJournalCache()
+let journalSyncNote = '手账只保存在你的本机（本机文件 + 缓存），模型工具读不到它。'
+const journalListeners = new Set<() => void>()
+let journalSeq = 0
+
+function applyJournalData(next: ClientJournalState): void {
+  journalData = next
+  try { window.localStorage.setItem(JOURNAL_CACHE_KEY, JSON.stringify(next)) } catch { /* 配额满时仅本次会话 */ }
+  for (const listener of journalListeners) listener()
+}
+
+/** 把服务端返回的列表与当前本地列表按「并集 + updatedAt 新者胜 / openedAt 保留」合并，避免响应在途时本地新写入被覆盖。 */
+function applyRemoteJournalPayload(value: unknown): void {
+  const v = (typeof value === 'object' && value !== null ? value : {}) as { entries?: unknown; letters?: unknown }
+  const remoteEntries = Array.isArray(v.entries) ? v.entries as JournalEntry[] : []
+  const remoteLetters = Array.isArray(v.letters) ? v.letters as FutureLetter[] : []
+  applyJournalData({
+    entries: mergeJournalEntries(remoteEntries, journalData.entries),
+    letters: mergeFutureLetters(remoteLetters, journalData.letters),
+  })
+}
+
+/** 异步推送到服务端 `/almanac-journal`；序号 journalSeq 防旧响应覆盖新操作。 */
+async function pushJournalRpc(endpoint: string, payload: Record<string, unknown>, expectedSeq?: number): Promise<void> {
+  const rpc = calendarRpc()
+  const seq = expectedSeq ?? ++journalSeq
+  if (rpc === null) {
+    if (journalSyncNote !== '未连接服务端（宿主较旧或未重启）：当前手账暂只保存在本页浏览器缓存中。') {
+      journalSyncNote = '未连接服务端（宿主较旧或未重启）：当前手账暂只保存在本页浏览器缓存中。'
+      for (const listener of journalListeners) listener()
+    }
+    return
+  }
+  try {
+    const res = await rpc.call('/almanac-journal', endpoint, payload)
+    if (res.ok !== true || seq !== journalSeq) return
+    applyRemoteJournalPayload(res.value)
+    if (journalSyncNote !== '已保存到本机手账文件 almanac-journal.json（仅你本机可读，模型工具不会自动读取）。') {
+      journalSyncNote = '已保存到本机手账文件 almanac-journal.json（仅你本机可读，模型工具不会自动读取）。'
+      for (const listener of journalListeners) listener()
+    }
+  } catch {
+    journalSyncNote = '服务端手账文件同步失败：本次内容已保存在本页缓存中，下次打开打卡页会自动合并重试。'
+    for (const listener of journalListeners) listener()
+  }
+}
+
+/** 打开打卡页时双向合并：localStorage 里的历史手账迁入服务端，服务端的手账带回本地。 */
+async function syncJournalFromServer(): Promise<void> {
+  const seq = ++journalSeq
+  await pushJournalRpc('merge', { entries: journalData.entries, letters: journalData.letters }, seq)
+}
+
+function sortLettersClient(list: FutureLetter[]): FutureLetter[] {
+  return mergeFutureLetters([], list)
+}
+
+const journalStore = {
+  subscribe(listener: () => void): () => void {
+    journalListeners.add(listener)
+    return () => { journalListeners.delete(listener) }
+  },
+  getSnapshot(): ClientJournalState { return journalData },
+  getSyncNote(): string { return journalSyncNote },
+  saveEntry(entry: JournalEntry): void {
+    const cleaned = validateJournalEntry(entry)
+    if (cleaned === null) return
+    applyJournalData({ entries: upsertJournalEntry(journalData.entries, cleaned, cleaned.date), letters: journalData.letters })
+    void pushJournalRpc('upsertEntry', { entry: cleaned })
+  },
+  deleteEntry(date: string): void {
+    applyJournalData({ entries: journalData.entries.filter(e => e.date !== date), letters: journalData.letters })
+    void pushJournalRpc('deleteEntry', { date })
+  },
+  saveLetter(letter: FutureLetter): void {
+    const next = sortLettersClient([...journalData.letters.filter(l => l.id !== letter.id), letter])
+    applyJournalData({ entries: journalData.entries, letters: next })
+    void pushJournalRpc('saveLetter', { letter })
+  },
+  markLetterOpened(id: string): void {
+    const nowIso = new Date().toISOString()
+    const next = journalData.letters.map(l => (l.id === id ? { ...l, openedAt: l.openedAt ?? nowIso } : l))
+    applyJournalData({ entries: journalData.entries, letters: next })
+    void pushJournalRpc('markLetterOpened', { id })
+  },
+  deleteLetter(id: string): void {
+    applyJournalData({ entries: journalData.entries, letters: journalData.letters.filter(l => l.id !== id) })
+    void pushJournalRpc('deleteLetter', { id })
+  },
+}
+
+/** 单条手账编辑器（外层用 key=date+updatedAt 控制挂载版本：外部同步更新时才重挂载，打字过程绝不丢焦点）。 */
+function JournalEditor(props: {
+  palette: Palette
+  date: string
+  initial?: JournalEntry
+  isToday: boolean
+  onBackToToday: () => void
+}): ReactElement {
+  const [mood, setMood] = useState<string[]>(props.initial?.mood ?? [])
+  const [event, setEvent] = useState<string>(props.initial?.event ?? '')
+  const [need, setNeed] = useState<string>(props.initial?.need ?? '')
+  const [saved, setSaved] = useState(false)
+  const secondary = 'var(--dsw-alias-label-secondary, #6b7280)'
+  const chipBase: CSSProperties = {
+    padding: '3px 9px', fontSize: 11, borderRadius: 14, cursor: 'pointer',
+    border: `1px solid ${props.palette.revealBorder}`, background: 'transparent', color: secondary,
+  }
+  const chipActive: CSSProperties = { borderColor: props.palette.seal, color: props.palette.seal, fontWeight: 600 }
+
+  const toggleMood = (m: string): void => {
+    setMood(prev => prev.includes(m) ? prev.filter(x => x !== m) : [...prev, m].slice(-4))
+  }
+
+  const handleSave = (): void => {
+    const candidate = {
+      date: props.date, mood, event, ...(need !== '' ? { need } : {}), updatedAt: new Date().toISOString(),
+    }
+    const cleaned = validateJournalEntry(candidate)
+    if (cleaned === null) {
+      journalStore.deleteEntry(props.date)
+    } else {
+      journalStore.saveEntry(cleaned)
+    }
+    setSaved(true)
+    window.setTimeout(() => setSaved(false), 1800)
+  }
+
+  const handleClear = (): void => {
+    if (!props.initial) {
+      setMood([]); setEvent(''); setNeed('')
+      return
+    }
+    if (!window.confirm(`确定清空 ${props.date} 这一天的手账吗？\n建议先点下方「导出手账备份 JSON」留存一份。`)) return
+    journalStore.deleteEntry(props.date)
+    setMood([]); setEvent(''); setNeed('')
+  }
+
+  return (
+    <div>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+        <div style={{ fontSize: 12, fontWeight: 600 }}>
+          {props.isToday ? '今天的心情手账' : `修改 ${props.date} 的手账`}
+          <span style={{ fontWeight: 400, fontSize: 10, color: secondary, marginLeft: 6 }}>（选填，写一句也算）</span>
+        </div>
+        {!props.isToday && (
+          <button type="button" style={{ ...chipBase, fontSize: 10 }} onClick={props.onBackToToday}>回到今天</button>
+        )}
+      </div>
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
+        {MOOD_OPTIONS.map(m => (
+          <button
+            key={m}
+            type="button"
+            aria-pressed={mood.includes(m)}
+            style={mood.includes(m) ? { ...chipBase, ...chipActive } : chipBase}
+            onClick={() => toggleMood(m)}
+          >{m}</button>
+        ))}
+      </div>
+
+      <textarea
+        value={event}
+        onChange={e => setEvent(e.target.value)}
+        maxLength={JOURNAL_EVENT_MAX}
+        rows={3}
+        placeholder="今天有什么放不下的事？想到哪写到哪，不用组织语言…（只保存在你自己的电脑上）"
+        aria-label="手账正文"
+        style={{
+          width: '100%', boxSizing: 'border-box', padding: '7px 9px', fontSize: 12, lineHeight: 1.65,
+          borderRadius: 8, border: `1px solid ${props.palette.revealBorder}`,
+          background: 'transparent', color: props.palette.ink, resize: 'vertical', fontFamily: 'inherit',
+        }}
+      />
+
+      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+        <span style={{ fontSize: 10, color: secondary, marginRight: 2 }}>我现在最需要：</span>
+        {NEED_OPTIONS.map(n => (
+          <button
+            key={n}
+            type="button"
+            aria-pressed={need === n}
+            style={need === n ? { ...chipBase, ...chipActive } : chipBase}
+            onClick={() => setNeed(prev => (prev === n ? '' : n))}
+          >{n}</button>
+        ))}
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          onClick={handleSave}
+          style={{
+            padding: '5px 12px', fontSize: 12, borderRadius: 8, cursor: 'pointer',
+            border: `1px solid ${props.palette.seal}`, background: `color-mix(in srgb, ${props.palette.seal} 12%, transparent)`,
+            color: props.palette.ink, fontWeight: 600,
+          }}
+        >{saved ? '已保存 ✓' : '保存手账'}</button>
+        {(props.initial !== undefined || mood.length > 0 || event !== '' || need !== '') && (
+          <button type="button" onClick={handleClear} style={{ ...chipBase, fontSize: 11 }}>清空</button>
+        )}
+        <span style={{ fontSize: 10, color: secondary }}>{mood.length}/4 个心情</span>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * 「预览并确认后发给模型」弹层：
+ * 第一步勾选要分享哪几天（默认最近 7 天）；第二步生成完整预览文本展示给用户看；
+ * 只有用户点击「确认发送」才走 askModel（或剪贴板兜底）。选择一变就清空预览，杜绝“预览 A 发出 B”。
+ */
+function JournalShareModal({ palette, entries, onClose }: {
+  palette: Palette
+  entries: JournalEntry[]
+  onClose: () => void
+}): ReactElement {
+  const recentPool = entries.slice(0, 30)
+  const [picked, setPicked] = useState<string[]>(() => recentPool.slice(0, 7).map(e => e.date))
+  const [preview, setPreview] = useState<string | null>(null)
+  const [sentState, setSentState] = useState<'idle' | 'sent' | 'copied' | 'failed'>('idle')
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('keydown', onKey) }
+  }, [onClose])
+
+  const toggleDate = (d: string): void => {
+    setPreview(null)
+    setPicked(prev => prev.includes(d) ? prev.filter(x => x !== d) : [...prev, d])
+  }
+
+  const chosen = recentPool.filter(e => picked.includes(e.date))
+  const btn: CSSProperties = {
+    padding: '5px 10px', fontSize: 12, borderRadius: 8, cursor: 'pointer',
+    border: `1px solid ${palette.revealBorder}`, background: 'transparent', color: palette.ink,
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="预览手账后发给模型"
+      onClick={onClose}
+      style={{
+        position: 'fixed', inset: 0, zIndex: 200000, padding: 16, boxSizing: 'border-box',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.35)',
+      }}
+    >
+      <div
+        onClick={e => e.stopPropagation()}
+        style={{
+          width: 560, maxWidth: '100%', maxHeight: '86vh', overflowY: 'auto', boxSizing: 'border-box',
+          padding: '16px 18px', borderRadius: 12,
+          border: `1px solid ${palette.revealBorder}`, background: 'var(--dsw-alias-bg-layer-1, #fff)', color: palette.ink,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+          <strong style={{ fontSize: 13 }}>选择要分享的几天，先看预览再决定发不发</strong>
+          <button type="button" onClick={onClose} style={btn}>关闭</button>
+        </div>
+        <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-secondary, #6b7280)', marginBottom: 8 }}>
+          模型平时完全读不到你的手账文件。下面列出的内容会先原样展示在预览框里，只有你点了「确认发送」才会进入对话。
+        </div>
+
+        {recentPool.length === 0 ? (
+          <div style={{ fontSize: 12, padding: '10px 0' }}>还没有已保存的手账。先在上方写一条并点「保存手账」吧。</div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 10 }}>
+            {recentPool.map(entry => (
+              <label key={entry.date} style={{ display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 11, cursor: 'pointer', lineHeight: 1.5 }}>
+                <input type="checkbox" checked={picked.includes(entry.date)} onChange={() => toggleDate(entry.date)} style={{ marginTop: 2 }} />
+                <span>
+                  <strong>{entry.date}</strong>
+                  {entry.mood.length > 0 ? ` · ${entry.mood.join('、')}` : ''}
+                  {entry.event !== '' ? ` · ${entry.event.length > 42 ? `${entry.event.slice(0, 42)}…` : entry.event}` : ''}
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            disabled={chosen.length === 0}
+            onClick={() => { setPreview(journalSharePrompt(chosen)); setSentState('idle') }}
+            style={{ ...btn, opacity: chosen.length === 0 ? 0.5 : 1 }}
+          >生成预览文本（已选 {chosen.length} 天）</button>
+          {preview !== null && (
+            <button
+              type="button"
+              onClick={() => {
+                if (askModel(preview)) {
+                  setSentState('sent')
+                  return
+                }
+                if (navigator.clipboard !== undefined) {
+                  navigator.clipboard.writeText(preview).then(() => setSentState('copied')).catch(() => setSentState('failed'))
+                } else {
+                  setSentState('failed')
+                }
+              }}
+              style={{
+                ...btn, fontWeight: 600, borderColor: palette.seal,
+                background: `color-mix(in srgb, ${palette.seal} 14%, transparent)`,
+              }}
+            >
+              {sentState === 'sent' ? '已发送到对话 ✓' : sentState === 'copied' ? '已复制到剪贴板 ✓' : sentState === 'failed' ? '发送失败，请重试' : `确认：把以上 ${chosen.length} 条预览发给模型`}
+            </button>
+          )}
+        </div>
+
+        {preview !== null && (
+          <pre style={{
+            margin: 0, padding: '10px 12px', maxHeight: 240, overflow: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+            fontSize: 11, lineHeight: 1.65, borderRadius: 8, border: `1px solid ${palette.revealBorder}`,
+            background: `color-mix(in srgb, ${palette.gold} 5%, transparent)`, fontFamily: 'inherit',
+          }}>{preview}</pre>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** 心情手账整块区域（挂在独立「打卡」页）：今日/历史编辑、最近记录回看、备份与「预览后分享」。 */
+function JournalSection({ palette }: { palette: Palette }): ReactElement {
+  const state = useSyncExternalStore(journalStore.subscribe, journalStore.getSnapshot)
+  const syncNote = useSyncExternalStore(journalStore.subscribe, journalStore.getSyncNote)
+  const today = todayYmd()
+  const [selectedDate, setSelectedDate] = useState(today)
+  const [shareOpen, setShareOpen] = useState(false)
+
+  // 打开手账区时与服务端做一次双向合并迁移（失败时保留本地缓存）
+  useEffect(() => { void syncJournalFromServer() }, [])
+
+  const currentEntry = state.entries.find(e => e.date === selectedDate)
+  const secondary = 'var(--dsw-alias-label-secondary, #6b7280)'
+  const smallBtn: CSSProperties = {
+    padding: '3px 8px', fontSize: 11, borderRadius: 6, cursor: 'pointer',
+    border: `1px solid ${palette.revealBorder}`, color: palette.ink, background: 'transparent',
+  }
+
+  const exportBackup = (): void => {
+    const payload = JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), entries: state.entries, letters: state.letters }, null, 2)
+    downloadBlob(`almanac-journal-backup-${today}.json`, new Blob([payload], { type: 'application/json;charset=utf-8' }))
+  }
+
+  return (
+    <div style={{
+      marginTop: 10, padding: '10px 12px', borderRadius: 10,
+      border: `1px solid ${palette.revealBorder}`,
+      background: `color-mix(in srgb, ${palette.revealBg} 55%, transparent)`,
+    }}>
+      <JournalEditor
+        key={`${selectedDate}|${currentEntry?.updatedAt ?? 'new'}`}
+        palette={palette}
+        date={selectedDate}
+        initial={currentEntry}
+        isToday={selectedDate === today}
+        onBackToToday={() => setSelectedDate(today)}
+      />
+
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10, alignItems: 'center' }}>
+        <button type="button" onClick={() => setShareOpen(true)} style={smallBtn}>预览手账给模型聊聊 ›</button>
+        <button type="button" onClick={exportBackup} style={smallBtn}>导出手账备份 JSON</button>
+      </div>
+      <div style={{ fontSize: 10, color: secondary, marginTop: 6, lineHeight: 1.55 }}>{syncNote}</div>
+
+      {state.entries.length > 0 && (
+        <div style={{ marginTop: 10, borderTop: `1px dashed ${palette.revealBorder}`, paddingTop: 8 }}>
+          <div style={{ fontSize: 11, fontWeight: 600, marginBottom: 5, color: secondary }}>最近写过的日子（点开可回看或修改）</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {state.entries.slice(0, 14).map(entry => (
+              <div
+                key={entry.date}
+                style={{
+                  display: 'flex', alignItems: 'baseline', gap: 6, fontSize: 11, lineHeight: 1.5,
+                  padding: '3px 6px', borderRadius: 6,
+                  background: entry.date === selectedDate ? `color-mix(in srgb, ${palette.gold} 10%, transparent)` : 'transparent',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate(entry.date)}
+                  style={{ border: 'none', background: 'none', padding: 0, cursor: 'pointer', fontWeight: 600, color: palette.ink, flexShrink: 0 }}
+                >{entry.date.slice(5)}</button>
+                {entry.mood.length > 0 && <span style={{ color: palette.seal, flexShrink: 0 }}>{entry.mood.join('、')}</span>}
+                <span style={{ color: secondary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                  {entry.event !== '' ? entry.event : (entry.need ?? '')}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {shareOpen && <JournalShareModal palette={palette} entries={state.entries} onClose={() => setShareOpen(false)} />}
     </div>
   )
 }
@@ -4029,11 +4463,12 @@ function CheckinView({ palette, onBack, onOpenSummary, onOpenYear }: {
     padding: '2px 7px', fontSize: 10, borderRadius: 6, cursor: 'pointer',
     border: `1px solid ${palette.revealBorder}`, color: secondary, background: 'transparent',
   }
+  // 去惩罚化（0.43.0 候选）：把「累计」「本月」放前两位，「连续」不再当主指标（断签不归罪）
   const stats: { label: string; value: number }[] = [
-    { label: '连续', value: streak },
-    { label: '最长', value: state.bestStreak },
-    { label: '本月', value: monthCount },
     { label: '累计', value: total },
+    { label: '本月', value: monthCount },
+    { label: '最长', value: state.bestStreak },
+    { label: '近段连续', value: streak },
   ]
   return (
     <div style={{ padding: '8px 12px 12px', fontSize: 11, lineHeight: 1.55, color: palette.ink }}>
@@ -4057,6 +4492,11 @@ function CheckinView({ palette, onBack, onOpenSummary, onOpenYear }: {
           </div>
         ))}
       </div>
+      {streak === 0 && (
+        <div style={{ marginTop: 5, fontSize: 10, color: secondary }}>
+          隔几天没来也不算「断了」，累计的 {total} 天一直都在；今天想写一句就写，只想翻一页也很好。
+        </div>
+      )}
       {/* 近 14 天打卡条 */}
       <div style={{ marginTop: 8 }}>
         <div style={{ fontSize: 10, color: secondary, marginBottom: 3 }}>近 14 天</div>
@@ -4093,8 +4533,9 @@ function CheckinView({ palette, onBack, onOpenSummary, onOpenYear }: {
           </>
         )}
       </div>
+      <JournalSection palette={palette} />
       <div style={{ marginTop: 6, fontSize: 9, color: secondary, lineHeight: 1.5 }}>
-        打卡与运势只保存在本机（localStorage），不上传；跨天自动重置「今日已打卡」，连续天数按自然日计算。
+        打卡与运势只保存在本机，不上传；跨天自动重置「今日已打卡」。手账写入本机手账文件并与本页缓存同步，模型工具不会自动读取，只有你预览并确认后才会分享所选片段。
       </div>
     </div>
   )
