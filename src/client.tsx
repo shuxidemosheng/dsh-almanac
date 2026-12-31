@@ -52,6 +52,7 @@ import { collectDueReminders, computeSinceMs, formatRemindBefore, trimNotified }
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from './ritual-core.js'
 import { ART_IMAGES } from './art-assets.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide, type GuideSection } from './reading-guide.js'
+import { liuyaoEvidenceCard, meihuaEvidenceCard, xiaoliurenEvidenceCard, ziweiEvidenceCard, lingqianEvidenceCard, type EvidenceCard as EvidenceCardData } from './evidence-card.js'
 import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, myAlmanacPrompt, pickPlanAskPrompt, hourRhythmPrompt, DIVINATION_DIRECTIONS, type DivinationDirection } from './ask-prompt.js'
 import { buildHourRhythm, type HourCell, type HourRhythm } from './hour-rhythm-core.js'
 import { computePersonChart, monthPersonalMark, personalDayInsight, WU_XING_LIST, type MyProfile, type WuXing } from './my-almanac-core.js'
@@ -1845,6 +1846,51 @@ function ReadingGuide({ sections, extra }: { sections: readonly GuideSection[]; 
               <div>{section.text}</div>
             </div>
           ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * 盘面速览 / 证据卡（2026-12-31）：把盘面事实与依据列成可核对的卡片——
+ * 速览行常显、依据折叠（默认收起）、右上「复制速览」复制整张卡片的纯文本。
+ * 只复述事实与规则，不判吉凶（解读交给「怎么读」与「发给模型解读」）。
+ */
+function EvidenceCard({ card }: { card: EvidenceCardData }): ReactElement {
+  const [showBasis, setShowBasis] = useState(false)
+  return (
+    <div style={{
+      marginTop: 14, maxWidth: 660, padding: '10px 14px',
+      borderRadius: 'var(--dsw-radius-sm, 8px)',
+      border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
+      borderLeft: '3px solid #b4291f',
+      background: 'color-mix(in srgb, #b4291f 4%, transparent)',
+      fontSize: 12, lineHeight: 1.9,
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+        <span style={{ fontWeight: 600 }}>{card.title}</span>
+        <CopyTextButton text={card.text} label="复制速览" />
+      </div>
+      {card.rows.map(row => (
+        <div key={row.label}>
+          <span style={{ color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>{row.label}　</span>
+          <span>{row.value}</span>
+        </div>
+      ))}
+      <button
+        type="button"
+        onClick={() => { setShowBasis(value => !value) }}
+        aria-expanded={showBasis}
+        title={showBasis ? '收起依据' : '展开依据（规则 / 口径 / 来源）'}
+        style={{
+          marginTop: 4, padding: 0, border: 'none', background: 'none', cursor: 'pointer', fontSize: 11,
+          color: 'var(--dsw-alias-label-tertiary, #9ca3af)',
+        }}
+      >{showBasis ? '▾' : '▸'} 依据（规则 / 口径 / 来源）</button>
+      {showBasis && (
+        <div style={{ marginTop: 4, fontSize: 11, lineHeight: 1.8, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+          {card.basis.map(line => <div key={line}>· {line}</div>)}
         </div>
       )}
     </div>
@@ -5308,6 +5354,7 @@ function LiuyaoBoard({ result, question, direction, longitude }: { result: Liuya
           )}
         </div>
       )}
+      <EvidenceCard card={liuyaoEvidenceCard(result)} />
       <ReadingGuide sections={liuyaoGuide(result, { question, direction })} extra={<><AskModelButton prompt={askPrompt} /><SaveCaseButton draft={caseDraft} /></>} />
       <ZhouyiPanel reading={zhouyiReading(result.original.name, result.movingLines)} />
       <div style={{ marginTop: 8, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
@@ -5778,6 +5825,7 @@ function MeihuaBoard({ result, question, direction, caseParams }: { result: Meih
         )}
       </div>
 
+      <EvidenceCard card={meihuaEvidenceCard(result)} />
       <ReadingGuide sections={meihuaGuide(result, { question, direction })} extra={<><AskModelButton prompt={askPrompt} /><SaveCaseButton draft={caseDraft} /></>} />
       <ZhouyiPanel reading={zhouyiReading(result.original.name, [result.movingLine])} />
       <div style={{ marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
@@ -6088,6 +6136,8 @@ function LingqianBoard({ sign, question, direction }: { sign: FortuneSign; quest
         </div>
       )}
 
+      <EvidenceCard card={lingqianEvidenceCard(sign, question, direction)} />
+
       {/* 分享文案（0.20.0）：签号/签题/签诗/象辞/浅释/所问 + 娱乐免责声明 */}
       <div style={{ marginTop: 14, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <CopyTextButton text={lingqianShareText(sign, question)} label="复制分享文案" />
@@ -6300,6 +6350,7 @@ function XiaoLiuRenBoard({ result, question, direction, caseParams }: { result: 
         ))}
       </div>
 
+      <EvidenceCard card={xiaoliurenEvidenceCard(result)} />
       <ReadingGuide sections={xiaoliurenGuide(result, { question, direction })} extra={<><AskModelButton prompt={askPrompt} /><SaveCaseButton draft={caseDraft} /></>} />
       <div style={{ marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
         {result.solarText} · {result.lunarText} · {result.shiChen}
@@ -6600,6 +6651,14 @@ function ZiweiCell({ palace }: { palace: ZiweiPalace }): ReactElement {
 /** 紫微盘面：4×4 宫格，中宫放五行局与命身主。 */
 function ZiweiBoard({ chart, leapCompare, solarCompare, caseParams }: { chart: ZiweiChart; leapCompare?: ZiweiLeapCompare | null; solarCompare?: ZiweiSolarCompare | null; caseParams?: Record<string, string> }): ReactElement {
   const [showLegend, setShowLegend] = useState(false)
+  // 2026-12-31：盘面速览 / 证据卡（带上出生输入与闰月口径）
+  const evParams = caseParams ?? {}
+  const evidenceCard = ziweiEvidenceCard(chart, {
+    ...(evParams.date === undefined ? {} : { date: evParams.date }),
+    ...(evParams.hour === undefined ? {} : { hour: evParams.hour }),
+    ...(evParams.gender === undefined ? {} : { gender: evParams.gender }),
+    ...(evParams.leapRule === undefined ? {} : { leapRule: evParams.leapRule }),
+  })
   // 0.25.0：生成发给模型的提问文本，并登记为「占卜问」的最近一次结果
   const askPrompt = ziweiAskPrompt(chart)
   useEffect(() => { setLastAskPrompt(askPrompt) }, [askPrompt])
@@ -6701,6 +6760,7 @@ function ZiweiBoard({ chart, leapCompare, solarCompare, caseParams }: { chart: Z
         </div>
       </div>
 
+      <EvidenceCard card={evidenceCard} />
       <ReadingGuide sections={ziweiGuide(chart)} extra={<><AskModelButton prompt={askPrompt} /><SaveCaseButton draft={caseDraft} /></>} />
       <ZiweiComparePanel leap={leapCompare ?? null} solar={solarCompare ?? null} />
 

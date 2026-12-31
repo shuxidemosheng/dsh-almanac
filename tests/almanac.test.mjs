@@ -30,6 +30,7 @@ const ZIWEI_IZTRO = JSON.parse(readFileSync(new URL('./fixtures/ziwei-iztro.json
 import { TRIGRAMS, makeHexagram } from '../lib/gua.js'
 import { buildZiwei } from '../lib/ziwei.js'
 import { fortuneDraw } from '../lib/fortune.js'
+import { liuyaoEvidenceCard, meihuaEvidenceCard, xiaoliurenEvidenceCard, ziweiEvidenceCard, lingqianEvidenceCard } from '../lib/evidence-card.js'
 import { dailyFortune } from '../lib/fortune-daily.js'
 import { applyCheckIn, checkInsInMonth, effectiveStreak, loadCheckIn, milestoneFor, totalCheckIns, yearSummary } from '../lib/checkin-core.js'
 import { dailyQuote, QUOTE_COUNT, QUOTE_LIST } from '../lib/quotes.js'
@@ -3429,4 +3430,58 @@ test('紫微对拍 iztro 2.7.1（外部基准夹具）：星曜/庙旺/四化/�
     assert.deepEqual(chart.liuNian.siHua, exp.liuNian.siHua, `${tag} 流年四化`)
     assert.deepEqual(chart.xiaoXian, exp.xiaoXian, `${tag} 小限`)
   }
+})
+
+// —— 2026-12-31：盘面速览 / 证据卡 ——
+
+test('盘面速览/证据卡：五类占卜的速览行与依据（只复述事实与规则，不判吉凶）', () => {
+  // 六爻：手报数值 9/7/8/6/7/8 → 初爻与四爻为动爻
+  const liuyao = liuyaoEvidenceCard(buildLiuyao([9, 7, 8, 6, 7, 8], '戊'))
+  assert.equal(liuyao.title, '六爻 · 盘面速览')
+  const lRows = new Map(liuyao.rows.map(row => [row.label, row.value]))
+  assert.equal(lRows.get('起卦'), '手报六爻数值')
+  assert.ok(lRows.get('本卦').includes('宫'))
+  assert.equal(lRows.get('动爻'), '初爻、四爻')
+  assert.ok(lRows.get('世应').startsWith('世 '))
+  assert.ok(liuyao.basis.some(line => line.includes('京房八变')))
+  assert.ok(liuyao.basis.some(line => line.includes('纳甲')))
+  assert.ok(liuyao.basis.some(line => line.includes('未填经度')))
+  assert.ok(liuyao.text.includes('【六爻 · 盘面速览】'))
+
+  // 梅花：时间起卦 + 报数起卦
+  const meihua = meihuaEvidenceCard(buildMeihua('2026-12-18', 14))
+  const mRows = new Map(meihua.rows.map(row => [row.label, row.value]))
+  assert.equal(mRows.get('起卦方式'), '时间起卦')
+  assert.ok(mRows.get('本卦').includes('上') && mRows.get('本卦').includes('下'))
+  assert.ok(meihua.basis.some(line => line.includes('余 0 作 8')))
+  const meihuaNum = meihuaEvidenceCard(buildMeihua('2026-12-26', 14, undefined, { upper: 3, lower: 5 }))
+  assert.ok(new Map(meihuaNum.rows.map(row => [row.label, row.value])).get('起卦方式').includes('报数起卦'))
+
+  // 小六壬
+  const xlr = xiaoliurenEvidenceCard(buildXiaoLiuRen('2026-11-30', 12))
+  const xRows = new Map(xlr.rows.map(row => [row.label, row.value]))
+  assert.ok(xRows.get('三步落宫').includes('→'))
+  assert.ok(xlr.basis.some(line => line.includes('三步顺数六神')))
+
+  // 紫微：带上出生输入与闰月口径
+  const ziwei = ziweiEvidenceCard(
+    buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'male', ziwei: true, ziweiYear: 2026 }).ziwei,
+    { date: '1998-08-23', hour: '14', gender: 'male', leapRule: 'split' },
+  )
+  const zRows = new Map(ziwei.rows.map(row => [row.label, row.value]))
+  assert.equal(zRows.get('出生'), '1998-08-23 14 时 · 男')
+  assert.ok(zRows.get('命宫').includes('丑'))
+  assert.equal(zRows.get('五行局'), '金四局')
+  assert.ok(zRows.get('流年').includes('丙午'))
+  assert.ok(ziwei.basis.some(line => line.includes('正月初一换年')))
+  assert.ok(ziwei.basis.some(line => line.includes('iztro 2.7.1')))
+
+  // 灵签
+  const sign = fortuneDraw('draw', { seed: 42 }).sign
+  const ling = lingqianEvidenceCard(sign, '这次面试', '事业')
+  const qRows = new Map(ling.rows.map(row => [row.label, row.value]))
+  assert.ok(qRows.get('签号').startsWith('第 '))
+  assert.equal(qRows.get('所问'), '这次面试')
+  assert.equal(qRows.get('询问方向'), '事业')
+  assert.ok(ling.basis.some(line => line.includes('离线签库')))
 })
