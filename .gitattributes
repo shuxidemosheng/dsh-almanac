@@ -1,0 +1,4 @@
+# lib/ 为构建产物（tsc / esbuild 输出 LF）：关闭换行转换，避免 Windows core.autocrlf=true
+# 导致每次 build 后整批 lib 文件显示假 M、以及混入纯换行符的 diff。
+# 图片等二进制本就不受换行转换影响，不在此改动其他目录的 autocrlf 行为。
+lib/** -text

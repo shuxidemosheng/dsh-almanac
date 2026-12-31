@@ -1,6 +1,6 @@
 # CI：每次 push 到 main / 每次 PR 自动构建 + 全量单测。
 # npm test 本身先跑 build（tsc + esbuild 三个入口），所以一个步骤覆盖两件事；
-# 88 例单测打 lib/ 产物，等价于"构建成功 + 行为全绿"才允许合并/发布。
+# 单测打 lib/ 产物（例数随版本增长，不在此写死），等价于"构建成功 + 行为全绿"才允许合并/发布。
 name: CI
 
 on:
@@ -27,5 +27,10 @@ jobs:
       # npm ci 严格按 package-lock.json 安装（比 npm install 快且可复现）
       - run: npm ci
 
-      # = tsc 类型检查 + esbuild 三入口打包 + node:test 88 例
+      # = tsc 类型检查 + esbuild 三入口打包 + node:test 全部单测
       - run: npm test
+
+      # lib/ 随 git 提交（兼容从 git 直接安装）：刚跑完 npm test 即重新 build，
+      # 若 lib/ 与上次提交有差异，说明改了 src 却漏提交最新构建产物
+      - name: Check committed lib/ is up to date
+        run: git diff --exit-code -- lib/
