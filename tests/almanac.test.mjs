@@ -4016,3 +4016,80 @@ test('八字流月出口（第 183 条）：bazi_chart 工具与 handle 句柄�
   assert.equal(r.kind, 'success')
   assert.ok(r.text.includes('**流月**'))
 })
+
+// —— 2026-12-31：情感陪伴 P0（一事不三占温柔回看 + 三层陪伴结构与 prompt）——
+test('一事不三占回看检测（第 184 条）：问题规范化、去重、坏数据容错、72h 窗口与跨面板同问', async () => {
+  const m = await import('../lib/companion-core.js')
+  const norm = m.normalizeInquiryQuestion('这次面试，能成吗？ ')
+  assert.equal(norm, '这次面试能成吗')
+  assert.equal(m.normalizeInquiryQuestion('这次面试 能成吗'), norm)
+
+  const now = Date.parse('2026-12-31T22:00:00.000Z')
+  const iso = ms => new Date(ms).toISOString()
+  const mk = (over = {}) => ({
+    at: iso(now - 3600_000), kind: 'lingqian', question: '这次面试能成吗？', direction: '事业',
+    label: '第 20 签', summary: '签诗摘要', ...over,
+  })
+
+  // parseRecentInquiries：坏 JSON 不抛错，非法条目跳过
+  assert.deepEqual(m.parseRecentInquiries('not json'), [])
+  const parsed = m.parseRecentInquiries(JSON.stringify([mk(), { bad: true }, mk({ at: 'invalid' }), mk({ kind: 'ziwei' })]))
+  assert.equal(parsed.length, 1)
+
+  // addRecentInquiry：1 分钟内同结果重复上报不堆叠但刷新时间；不同结果置顶
+  let list = [mk()]
+  // 20 秒内的同结果上报属于同一次展示（去重并刷新时间）；100 秒前的则是另一次问卜（不去重）
+  list = m.addRecentInquiry(list, mk({ at: iso(now - 3580_000), summary: '新摘要' }))
+  assert.equal(list.length, 1)
+  assert.equal(list[0].summary, '新摘要')
+  assert.equal(list[0].at, iso(now - 3580_000))
+  assert.equal(m.addRecentInquiry([mk()], mk({ at: iso(now - 3500_000) })).length, 2)
+  list = m.addRecentInquiry(list, mk({ at: iso(now - 600_000), kind: 'liuyao', label: '乾为天' }))
+  assert.equal(list.length, 2)
+
+  // findRepeatInquiry：跨 kind 同问命中、窗口计数只算同问题、72h 外不命中、字数 <2 不命中
+  const withOther = [...list, mk({ question: '完全不相关的事', at: iso(now - 60_000), label: '别的签' })]
+  const hit = m.findRepeatInquiry(withOther, '这次面试 能成吗？！', now)
+  assert.ok(hit !== null)
+  assert.equal(hit.countInWindow, 2) // 10 分钟前六爻 + 约 1 小时前灵签两条同问；「完全不相关的事」不计入
+  assert.equal(hit.latest.kind, 'liuyao')
+  assert.equal(m.findRepeatInquiry([mk()], '这次面试能成吗', now + 73 * 3600_000), null)
+  assert.equal(m.findRepeatInquiry(list, '钱', now), null) // 单字不拦
+  assert.equal(m.findRepeatInquiry(list, ' ？！ ', now), null) // 纯标点不拦
+  assert.equal(m.findRepeatInquiry(list, '别的事', now), null)
+
+  // 条数上限 80
+  const many = []
+  for (let i = 0; i < 100; i += 1) many.push(mk({ at: iso(now - i * 120_000), question: `问题${i}`, label: `签${i}` }))
+  assert.equal(m.parseRecentInquiries(JSON.stringify(many)).length, 80)
+})
+
+test('三层陪伴指引与陪伴 prompt（第 185 条）：原句不改写、方向定制、禁恐吓与不劝重摇约束', async () => {
+  const m = await import('../lib/companion-core.js')
+  const lines = ['第一首原诗第一句', '第二句原诗']
+  const g = m.companionGuidance({ kind: 'lingqian', direction: '事业', question: '要不要跳槽去新公司？', traditionalLines: lines })
+  assert.deepEqual(g.traditionalLines, lines) // 原样透传不改写
+  assert.ok(g.questions.length === 2)
+  assert.ok(g.questions[0].includes('要不要跳槽去新公司？'))
+  assert.ok(g.smallStep.length > 10)
+  assert.ok(g.note.includes('拿主意'))
+
+  // 七个方向与未知方向兜底都有完整结构与合理的小行动（健康方向提醒正规医疗）
+  for (const dir of ['综合', '财运', '事业', '感情', '健康', '学业', '出行', '未收录方向']) {
+    const item = m.companionGuidance({ kind: 'meihua', direction: dir, traditionalLines: [] })
+    assert.equal(item.questions.length, 2, dir)
+    assert.ok(item.smallStep.length > 10, dir)
+  }
+  assert.ok(m.companionGuidance({ kind: 'lingqian', direction: '健康', traditionalLines: [] }).smallStep.includes('挂号'))
+
+  // prompt 包装：保留原盘面文本、带用户心情、含陪伴三步与禁恐吓/禁劝重摇/危机底线
+  const base = '请帮我解读这一次梅花易数起卦。\n本卦：火天大有\n请按传统读法来解读：不要断言吉凶。'
+  const wrapped = m.companionPromptOf(base, '  昨晚一夜没睡好，特别怕面试砸掉  ')
+  assert.ok(wrapped.startsWith(base)) // 原盘面完整保留在前
+  assert.ok(wrapped.includes('昨晚一夜没睡好，特别怕面试砸掉'))
+  assert.ok(wrapped.includes('先接住人'))
+  assert.ok(wrapped.includes('再讲传统'))
+  assert.ok(wrapped.includes('最后给抓手'))
+  assert.ok(wrapped.includes('恐吓') && wrapped.includes('再摇一卦'))
+  assert.ok(wrapped.includes('紧急服务'))
+})

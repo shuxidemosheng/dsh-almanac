@@ -33,6 +33,10 @@ import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactElement, 
 import { createRoot } from 'react-dom/client'
 import { buildAlmanac, dayOccasionOf, daysBetween, ZODIAC_LIST, guaPillarsOf, DISCLAIMER, buildZiweiAtClock, castClockOf } from './lunar-core.js'
 import { buildLiuyao } from './liuyao.js'
+import {
+  companionGuidance, companionPromptOf, findRepeatInquiry, addRecentInquiry, parseRecentInquiries, INQUIRY_KIND_LABELS,
+  type InquiryKind, type RecentInquiry,
+} from './companion-core.js'
 import { buildMeihua, MEIHUA_NUMBER_MAX, type MeihuaNumberInput } from './meihua.js'
 import { buildXiaoLiuRen } from './xiao-liu-ren.js'
 import { pickSign, type SignRecord } from './fortune-core.js'
@@ -1067,7 +1071,7 @@ function AskChip(props: unknown): ReactElement | null {
 }
 
 /** 盘面结果区的「发给模型解读」按钮：有输入框桥就直发，否则复制到剪贴板兜底。 */
-function AskModelButton({ prompt }: { prompt: string }): ReactElement {
+function AskModelButton({ prompt, label: customLabel }: { prompt: string; label?: string }): ReactElement {
   const [state, setState] = useState<'idle' | 'sent' | 'copied' | 'failed'>('idle')
   const label = state === 'sent'
     ? '已发送 ✓'
@@ -1075,11 +1079,11 @@ function AskModelButton({ prompt }: { prompt: string }): ReactElement {
       ? '已复制，粘贴到对话框'
       : state === 'failed'
         ? '发送失败'
-        : '发给模型解读'
+        : (customLabel ?? '发给模型解读')
   return (
     <button
       type="button"
-      title="把这份结果摘要发进对话窗，让模型来解读"
+      title={customLabel !== undefined ? '把结果摘要连同「陪伴优先」的要求发进对话窗' : '把这份结果摘要发进对话窗，让模型来解读'}
       onClick={() => {
         if (askModel(prompt)) {
           setState('sent')
@@ -1105,6 +1109,190 @@ function AskModelButton({ prompt }: { prompt: string }): ReactElement {
         cursor: 'pointer',
       }}
     >{label}</button>
+  )
+}
+
+// —— 情感陪伴（0.43.0 候选）：近期问卜记录 + 「一事不三占」温柔回看 + 三层陪伴卡 ——
+
+const RECENT_INQUIRY_KEY = 'dsh-almanac-recent-inquiries-v1'
+
+let recentInquiryList: RecentInquiry[] = (() => {
+  try { return parseRecentInquiries(window.localStorage.getItem(RECENT_INQUIRY_KEY)) } catch { return [] }
+})()
+const recentInquiryListeners = new Set<() => void>()
+
+/** 本机近期问卜摘要 store（含随机摇卦/抽签，补齐「最近排过」只记可回放输入的盲区；只存本机 localStorage）。 */
+const recentInquiryStore = {
+  subscribe(listener: () => void): () => void {
+    recentInquiryListeners.add(listener)
+    return () => { recentInquiryListeners.delete(listener) }
+  },
+  getSnapshot(): RecentInquiry[] { return recentInquiryList },
+  record(entry: Omit<RecentInquiry, 'at'>): void {
+    recentInquiryList = addRecentInquiry(recentInquiryList, { ...entry, at: new Date().toISOString() })
+    try { window.localStorage.setItem(RECENT_INQUIRY_KEY, JSON.stringify(recentInquiryList)) } catch { /* 配额满时仅本次会话 */ }
+    for (const listener of recentInquiryListeners) listener()
+  },
+}
+
+/** 把 Date ISO 串格式成本地 MM-DD HH:mm 供回看卡片展示。 */
+function fmtInquiryTime(iso: string): string {
+  const d = new Date(iso)
+  if (!Number.isFinite(d.getTime())) return iso
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/**
+ * 「一事不三占」温柔回看 hook：包在四个面板主起卦按钮上（Example / 最近排过 / 卦例库重排不经过它，避免误伤演示与主动复盘）。
+ * 返回 guard 函数（命中近 72h 同问时先弹温和卡片，不直接执行 run）与 modal 元素（挂在 Panel 根 div 内末尾即可）。
+ */
+function useRepeatInquiryGuard(): { guard: (question: string, direction: string, run: () => void) => void; modal: ReactNode } {
+  const [pending, setPending] = useState<{
+    question: string
+    direction: string
+    match: { latest: RecentInquiry; countInWindow: number }
+    run: () => void
+  } | null>(null)
+
+  // Escape 关闭弹层（仅打开时挂监听，关闭即移除）
+  useEffect(() => {
+    if (pending === null) return
+    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') setPending(null) }
+    window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('keydown', onKey) }
+  }, [pending])
+
+  const guard = (question: string, direction: string, run: () => void): void => {
+    const match = findRepeatInquiry(recentInquiryStore.getSnapshot(), question, Date.now())
+    if (match === null) {
+      run()
+      return
+    }
+    setPending({ question, direction, match, run })
+  }
+
+  const modal = pending === null ? null : (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="同一件事最近已经问过一次"
+      style={{
+        position: 'fixed', inset: 0, zIndex: 200000, padding: 16, boxSizing: 'border-box',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        background: 'rgba(0,0,0,0.32)',
+      }}
+      onClick={() => setPending(null)}
+    >
+      <div
+        onClick={e => e.stopPropagation()}
+        style={{
+          width: 420, maxWidth: '100%', boxSizing: 'border-box', padding: '18px 20px',
+          borderRadius: 12, border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.3))',
+          background: 'var(--dsw-alias-bg-layer-1, #fff)', color: 'var(--dsw-alias-label-primary, #1f2328)',
+          boxShadow: '0 12px 36px rgba(0,0,0,0.18)', fontSize: 12, lineHeight: 1.7,
+        }}
+      >
+        <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>同一件事，不久前刚问过一次</div>
+        <div style={{ color: 'var(--dsw-alias-label-secondary, #6b7280)', marginBottom: 10 }}>
+          {fmtInquiryTime(pending.match.latest.at)} · 用{INQUIRY_KIND_LABELS[pending.match.latest.kind]}问过「{pending.match.latest.question}」
+          {pending.match.countInWindow > 1 ? `（近 72 小时已问过 ${pending.match.countInWindow} 次）` : ''}，当时是：
+        </div>
+        <div style={{
+          padding: '10px 12px', borderRadius: 8, marginBottom: 12,
+          background: 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 7%, transparent)',
+          borderLeft: '3px solid var(--dsw-alias-brand-primary, #4f6ef7)',
+        }}>
+          <div style={{ fontWeight: 600, marginBottom: 4 }}>{pending.match.latest.label}</div>
+          {pending.match.latest.summary !== '' && (
+            <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-secondary, #6b7280)', whiteSpace: 'pre-wrap' }}>{pending.match.latest.summary}</div>
+          )}
+        </div>
+        <div style={{ color: 'var(--dsw-alias-label-secondary, #6b7280)', marginBottom: 16 }}>
+          同一件事反复问，常常不是上一次没说清，而是心里那口气还没松下来。《周易·蒙》说「初筮告，再三渎，渎则不告」，也是在提醒人先安顿心神。先不急着再求，也没关系。
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setPending(null)}
+            style={{
+              padding: '6px 12px', fontSize: 12, borderRadius: 8, cursor: 'pointer',
+              border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))', background: 'transparent', color: 'inherit',
+            }}
+          >先歇一歇，不再摇了</button>
+          <button
+            type="button"
+            onClick={() => { const run = pending.run; setPending(null); run() }}
+            style={{
+              padding: '6px 12px', fontSize: 12, borderRadius: 8, cursor: 'pointer',
+              border: '1px solid var(--dsw-alias-brand-primary, #4f6ef7)',
+              background: 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 12%, transparent)', color: 'inherit',
+            }}
+          >我明白，仍想再求这一次</button>
+        </div>
+      </div>
+    </div>
+  )
+
+  return { guard, modal }
+}
+
+/** 三层陪伴卡：① 接住心情（可选填一句） → ② 古人原文（不改写） → ③ 自我梳理提问与小行动 + 「陪我聊聊」。 */
+function CompanionSection(props: {
+  kind: InquiryKind
+  question?: string
+  direction?: string
+  traditionalLines: string[]
+  basePrompt: string
+}): ReactElement {
+  const [feeling, setFeeling] = useState('')
+  const g = companionGuidance({
+    kind: props.kind,
+    ...(props.question !== undefined ? { question: props.question } : {}),
+    ...(props.direction !== undefined ? { direction: props.direction } : {}),
+    traditionalLines: props.traditionalLines,
+  })
+  const companionPrompt = companionPromptOf(props.basePrompt, feeling)
+  const label: CSSProperties = { fontSize: 11, fontWeight: 600, color: 'var(--dsw-alias-label-secondary, #6b7280)', marginBottom: 4 }
+  return (
+    <div style={{
+      marginTop: 14, padding: '12px 14px', borderRadius: 10,
+      border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
+      background: 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 4%, transparent)',
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+        <div style={{ fontSize: 12, fontWeight: 600 }}>陪你看看 · 先接住人，再看卦象</div>
+        <AskModelButton prompt={companionPrompt} label="陪我聊聊" />
+      </div>
+
+      <div style={label}>① 此刻的你</div>
+      <div style={{ fontSize: 12, lineHeight: 1.75, marginBottom: 6 }}>{g.opening}</div>
+      <input
+        value={feeling}
+        onChange={e => setFeeling(e.target.value)}
+        placeholder="愿意的话写一句此刻的心情（选填；点「陪我聊聊」时才随这段发给模型）"
+        aria-label="此刻的心情"
+        style={{
+          width: '100%', boxSizing: 'border-box', padding: '6px 8px', fontSize: 11, marginBottom: 10,
+          borderRadius: 6, border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))',
+          background: 'transparent', color: 'inherit',
+        }}
+      />
+
+      <div style={label}>② 古人怎么写（原句，不改写）</div>
+      <div style={{ padding: '6px 10px', borderLeft: '2px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.35))', marginBottom: 10 }}>
+        {g.traditionalLines.map((line, i) => (
+          <div key={i} style={{ fontSize: 12, lineHeight: 1.85 }}>{line}</div>
+        ))}
+      </div>
+
+      <div style={label}>③ 把答案还给你：两个问题和一件小事</div>
+      {g.questions.map((q, i) => (
+        <div key={i} style={{ fontSize: 12, lineHeight: 1.75, marginBottom: 2 }}>· {q}</div>
+      ))}
+      <div style={{ fontSize: 12, lineHeight: 1.75, marginTop: 6 }}><strong>今天能做的一件小事：</strong>{g.smallStep}</div>
+      <div style={{ fontSize: 10, color: 'var(--dsw-alias-label-tertiary, #9ca3af)', marginTop: 8 }}>{g.note}</div>
+    </div>
   )
 }
 
@@ -5896,6 +6084,8 @@ function LiuyaoBoard({ result, question, direction, longitude }: { result: Liuya
           )}
         </div>
       )}
+      <CompanionSection kind="liuyao" question={question} direction={direction} basePrompt={askPrompt}
+        traditionalLines={[`本卦 ${result.original.name}（上${result.original.upper}下${result.original.lower}）${result.changed !== undefined ? ` · 变卦 ${result.changed.name}` : ''} · ${result.positionName}`, `动爻：${result.movingLines.length > 0 ? `第 ${result.movingLines.join('、')} 爻` : '无（六爻皆静）'} · 世爻第 ${result.shi} 爻 / 应爻第 ${result.ying} 爻`]} />
       <EvidenceCard card={liuyaoEvidenceCard(result)} />
       <ReadingGuide sections={liuyaoGuide(result, { question, direction })} extra={<><AskModelButton prompt={askPrompt} /><SaveCaseButton draft={caseDraft} /></>} />
       <ZhouyiPanel reading={zhouyiReading(result.original.name, result.movingLines)} />
@@ -6060,6 +6250,7 @@ function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<stri
   const [direction, setDirection] = useState<DivinationDirection>('综合')
   const [hint, setHint] = useState('')
   const { items: recent, remember, forget } = useRecent('liuyao')
+  const { guard: guardRepeat, modal: guardModal } = useRepeatInquiryGuard()
 
   /** 按当前（可选经度校正后的）起卦时刻取日干、月建/日辰干支与校正摘要（与工具 guaPillarsOf 同源）。 */
   const clockOf = (lng: number | undefined): { dayGan: string; dayGanZhi: string; monthGanZhi: string; adjustment?: LiuyaoResult['solarTime'] } => {
@@ -6084,13 +6275,22 @@ function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<stri
       setHint(lng.error)
       return
     }
-    setHint('')
-    setTossing(true)
-    window.setTimeout(() => {
-      const { dayGan, dayGanZhi, monthGanZhi, adjustment } = clockOf(lng.value)
-      setResult(buildLiuyao(undefined, dayGan, adjustment, { dayGanZhi, monthGanZhi }))
-      setTossing(false)
-    }, 900)
+    // 「一事不三占」：若 72h 内问过同一具体问题，先给温柔回看卡（示例与回放不走这里）
+    guardRepeat(question, direction, () => {
+      setHint('')
+      setTossing(true)
+      window.setTimeout(() => {
+        const { dayGan, dayGanZhi, monthGanZhi, adjustment } = clockOf(lng.value)
+        const next = buildLiuyao(undefined, dayGan, adjustment, { dayGanZhi, monthGanZhi })
+        setResult(next)
+        recentInquiryStore.record({
+          kind: 'liuyao', question: question.trim(), direction,
+          label: `${next.original.name}${next.changed !== undefined ? ` → ${next.changed.name}` : ''}`,
+          summary: `${next.palace}宫（${next.palaceWuXing}）· ${next.positionName}${next.movingLines.length > 0 ? ` · 动爻第 ${next.movingLines.join('、')} 爻` : ' · 六爻安静'}`,
+        })
+        setTossing(false)
+      }, 900)
+    })
   }
 
   /**
@@ -6121,6 +6321,11 @@ function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<stri
     // 摇卦是随机的、没法回放；只有手输的六爻值可复现，才记入「最近」
     const q = (override?.question ?? question).trim()
     const dir = override?.direction ?? direction
+    recentInquiryStore.record({
+      kind: 'liuyao', question: q, direction: dir,
+      label: `${next.original.name}${next.changed !== undefined ? ` → ${next.changed.name}` : ''}`,
+      summary: `${next.palace}宫（${next.palaceWuXing}）· ${next.positionName}${next.movingLines.length > 0 ? ` · 动爻第 ${next.movingLines.join('、')} 爻` : ' · 六爻安静'}`,
+    })
     remember({
       key: `${compact}|${lngText}`,
       label: `${compact}${lngText === '' ? '' : ` · 经度 ${lngText}`} · ${next.original.name}${next.changed !== undefined ? ` → ${next.changed.name}` : ''}`,
@@ -6215,7 +6420,7 @@ function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<stri
         />
         <button
           type="button"
-          onClick={() => { castManual() }}
+          onClick={() => { guardRepeat(question, direction, () => { castManual() }) }}
           style={{
             padding: '7px 0', fontSize: 12,
             borderRadius: 'var(--dsw-radius-sm, 8px)',
@@ -6264,6 +6469,7 @@ function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<stri
           )
           : <LiuyaoBoard result={result} question={question} direction={direction} longitude={longitude} />}
       </div>
+      {guardModal}
     </div>
   )
 }
@@ -6380,6 +6586,8 @@ function MeihuaBoard({ result, question, direction, caseParams }: { result: Meih
         )}
       </div>
 
+      <CompanionSection kind="meihua" question={question} direction={direction} basePrompt={askPrompt}
+        traditionalLines={[`${result.original.name}（互 ${result.mutual.name}） → 变 ${result.changed.name}`, `体卦 ${result.ti}（${result.tiWuXing}）· 用卦 ${result.yong}（${result.yongWuXing}）· 体用关系：${result.relation}`]} />
       <EvidenceCard card={meihuaEvidenceCard(result)} />
       <ReadingGuide sections={meihuaGuide(result, { question, direction })} extra={<><AskModelButton prompt={askPrompt} /><SaveCaseButton draft={caseDraft} /></>} />
       <ZhouyiPanel reading={zhouyiReading(result.original.name, [result.movingLine])} />
@@ -6436,6 +6644,7 @@ function MeihuaPanel({ replay }: { replay?: { nonce: number; params: Record<stri
   const [direction, setDirection] = useState<DivinationDirection>('综合')
   const [hint, setHint] = useState('')
   const { items: recent, remember, forget } = useRecent('meihua')
+  const { guard: guardRepeat, modal: guardModal } = useRepeatInquiryGuard()
 
   // 起卦逻辑抽成带参函数：按钮、示例、点击「最近排过」、卦例库重排四条路径共用
   const runCast = (input: MeihuaCastInput, override?: { question?: string; direction?: DivinationDirection }): void => {
@@ -6496,12 +6705,17 @@ function MeihuaPanel({ replay }: { replay?: { nonce: number; params: Record<stri
           question: q, direction: dir,
         },
       })
+      recentInquiryStore.record({
+        kind: 'meihua', question: q, direction: dir,
+        label: `${next.original.name} → 变 ${next.changed.name}`,
+        summary: `体 ${next.ti}（${next.tiWuXing}）· 用 ${next.yong}（${next.yongWuXing}）· ${next.relation} · 动爻第 ${next.movingLine} 爻`,
+      })
     } catch (error) {
       setHint(error instanceof Error ? error.message : '起卦失败')
     }
   }
 
-  const cast = (): void => { runCast({ mode, date, hour, longitude, upper, lower, addHour }) }
+  const cast = (): void => { guardRepeat(question, direction, () => { runCast({ mode, date, hour, longitude, upper, lower, addHour }) }) }
 
   // 0.28.0：卦例库「重排」回填（时间起卦与报数起卦都是同参数重算即同一卦）
   useEffect(() => {
@@ -6628,6 +6842,7 @@ function MeihuaPanel({ replay }: { replay?: { nonce: number; params: Record<stri
             : <MeihuaBoard result={result} question={question} direction={direction} caseParams={{ mode, date, hour, longitude, upper, lower, addHour: addHour ? '1' : '', question, direction }} />}
         </div>
       </div>
+      {guardModal}
     </div>
   )
 }
@@ -6697,6 +6912,8 @@ function LingqianBoard({ sign, question, direction }: { sign: FortuneSign; quest
         </div>
       )}
 
+      <CompanionSection kind="lingqian" question={question} direction={direction} basePrompt={askPrompt}
+        traditionalLines={[`第 ${sign.number} 签${sign.level !== '' ? ` · ${sign.level}` : ''} · ${sign.title}`, ...sign.poem, ...(sign.gloss !== '' ? [`浅释：${sign.gloss}`] : [])]} />
       <EvidenceCard card={lingqianEvidenceCard(sign, question, direction)} />
 
       {/* 分享文案（0.20.0）：签号/签题/签诗/象辞/浅释/所问 + 娱乐免责声明 */}
@@ -6734,6 +6951,7 @@ function LingqianPanel({ replay }: { replay?: { nonce: number; params: Record<st
   const [direction, setDirection] = useState<DivinationDirection>('综合')
   const [drawing, setDrawing] = useState(false)
   const { items: recent, remember, forget } = useRecent('lingqian')
+  const { guard: guardRepeat, modal: guardModal } = useRepeatInquiryGuard()
 
   const draw = (questionRaw?: string, directionRaw?: string): void => {
     if (drawing) return
@@ -6757,6 +6975,11 @@ function LingqianPanel({ replay }: { replay?: { nonce: number; params: Record<st
         key: q,
         label: q === '' ? '（未填所问）' : q,
         params: { question: q, direction: dir },
+      })
+      recentInquiryStore.record({
+        kind: 'lingqian', question: q, direction: dir,
+        label: `第 ${picked.sign.number} 签${picked.sign.level !== '' ? ` · ${picked.sign.level}` : ''} · ${picked.sign.title}`,
+        summary: picked.sign.poem.join(' / '),
       })
     }, 900)
   }
@@ -6791,7 +7014,7 @@ function LingqianPanel({ replay }: { replay?: { nonce: number; params: Record<st
 
         <button
           type="button"
-          onClick={() => { draw() }}
+          onClick={() => { guardRepeat(question, direction, () => { draw() }) }}
           disabled={drawing}
           style={{
             padding: '10px 0', fontSize: 13, fontWeight: 600,
@@ -6843,6 +7066,7 @@ function LingqianPanel({ replay }: { replay?: { nonce: number; params: Record<st
           )
           : <LingqianBoard sign={sign} question={question} direction={direction} />}
       </div>
+      {guardModal}
     </div>
   )
 }
@@ -6917,6 +7141,8 @@ function XiaoLiuRenBoard({ result, question, direction, caseParams }: { result: 
         ))}
       </div>
 
+      <CompanionSection kind="xiaoliuren" question={question} direction={direction} basePrompt={askPrompt}
+        traditionalLines={[`落宫 ${result.result.name}（${result.result.wuXing} · ${result.result.direction}）`, `主旨：${result.result.summary}`, `断语：${result.result.verse}`]} />
       <EvidenceCard card={xiaoliurenEvidenceCard(result)} />
       <ReadingGuide sections={xiaoliurenGuide(result, { question, direction })} extra={<><AskModelButton prompt={askPrompt} /><SaveCaseButton draft={caseDraft} /></>} />
       <div style={{ marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
@@ -6943,6 +7169,7 @@ function XiaoLiuRenPanel({ replay }: { replay?: { nonce: number; params: Record<
   const [direction, setDirection] = useState<DivinationDirection>('综合')
   const [hint, setHint] = useState('')
   const { items: recent, remember, forget } = useRecent('xiaoliuren')
+  const { guard: guardRepeat, modal: guardModal } = useRepeatInquiryGuard()
 
   // 起课逻辑抽成带参函数：按钮、示例、点击「最近排过」三条路径共用
   const runCast = (dayRaw: string, hourRaw: string, lngRaw?: string, override?: { question?: string; direction?: DivinationDirection }): void => {
@@ -6977,12 +7204,17 @@ function XiaoLiuRenPanel({ replay }: { replay?: { nonce: number; params: Record<
         label: `${day === '' ? '此刻' : day} ${hourText === '' ? '' : `${hourText}时`}${lngText === '' ? '' : ` · 经度 ${lngText}`} · ${next.result.name}`,
         params: { date: day, hour: hourText, longitude: lngText, question: q, direction: dir },
       })
+      recentInquiryStore.record({
+        kind: 'xiaoliuren', question: q, direction: dir,
+        label: `小六壬 · ${next.result.name}`,
+        summary: `${next.result.summary}｜${next.result.verse}`,
+      })
     } catch (error) {
       setHint(error instanceof Error ? error.message : '起课失败')
     }
   }
 
-  const cast = (): void => { runCast(date, hour, longitude) }
+  const cast = (): void => { guardRepeat(question, direction, () => { runCast(date, hour, longitude) }) }
 
   // 0.28.0：卦例库「重排」回填（小六壬按时间起课，同参数重算即同一课）
   useEffect(() => {
@@ -7067,6 +7299,7 @@ function XiaoLiuRenPanel({ replay }: { replay?: { nonce: number; params: Record<
           )
           : <XiaoLiuRenBoard result={result} question={question} direction={direction} caseParams={{ date, hour, longitude, question, direction }} />}
       </div>
+      {guardModal}
     </div>
   )
 }
