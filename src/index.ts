@@ -1,14 +1,18 @@
 /**
  * dsh-almanac：DeepSeek Harness 的黄历工具箱。
  *
- * 七个模型工具，全部纯本地计算（lunar-javascript + 离线签文 JSON），无网络请求：
+ * 十一个模型工具，全部纯本地计算（lunar-javascript + 离线签文 JSON + 本机存储文件），无网络请求：
  * - almanac_today   单日黄历（宜忌/干支/冲煞/黄黑道/吉神方位/纳音/彭祖/星宿/节日）
  * - almanac_pick_day 择吉日：扫描日期范围内"宜"含目标事项的日子
  * - almanac_range   区间黄历：连续 1-7 天的精简黄历（横向比较一周用）
- * - bazi_chart      八字排盘（四柱/五行/十神/纳音/胎元命宫/大运/流年）
+ * - bazi_chart      八字排盘（四柱/五行/十神/纳音/胎元命宫/大运/流年/紫微）
  * - fortune_draw    观音灵签（100 签离线）+ 每日运势（黄历因子 + 确定性种子）
  * - xiaoliuren      小六壬：按月/日/时三步顺数六神，附可手算复核的推演轨迹
- * - gua_divine      起卦：梅花易数时间起卦 / 六爻完整装卦（八宫纳甲六亲世应六神），不做吉凶论断
+ * - gua_divine      起卦：梅花易数时间/报数起卦 / 六爻完整装卦（八宫纳甲六亲世应六神与月建日辰客观层），不做吉凶论断
+ * - calendar_event  本地日程增删改查（农历周年与提醒）
+ * - my_almanac      我的黄历（个人/亲友档案与干支十神/犯太岁关系）
+ * - almanac_pick_plan 大事择日工作台
+ * - divination_cases 卦例库只读查询与统计（读取服务端卦例文件，0.42.0）
  *
  * 纪律（沿用 dsh-tool-todo-plus 的教训）：
  * - 绝不 export default（Loader 的 unwrapExports 会折叠模块并丢弃 inject）；
@@ -27,12 +31,16 @@ import { castClockOf, guaPillarsOf } from './lunar-core.js'
 import type { SolarCorrectionOptions } from './solar-time.js'
 import { fortuneDraw } from './fortune.js'
 import { dailyQuote } from './quotes.js'
-import { renderAlmanac, renderBazi, renderCalendarEvent, renderFortune, renderMyAlmanac, renderPick, renderPickPlan, renderRange, renderXiaoLiuRen, renderGua } from './render.js'
+import { renderAlmanac, renderBazi, renderCalendarEvent, renderDivinationCases, renderFortune, renderMyAlmanac, renderPick, renderPickPlan, renderRange, renderXiaoLiuRen, renderGua } from './render.js'
 import { registerCommands } from './commands.js'
 import {
   addCalendarEvent, createCalendarRpcHandler, listCalendarEvents,
   removeCalendarEvent, updateCalendarEvent,
 } from './calendar-store.js'
+import { createCaseRpcHandler, listStoredCases } from './case-store.js'
+import { CASE_KIND_LABELS, CASE_STATUSES, caseStatsOf, filterCasesDetailed } from './case-core.js'
+import type { CaseKind, CaseStatus } from './case-types.js'
+import type { DivinationCasesToolResult } from './types.js'
 import { describeCalendarEvent } from './calendar-core.js'
 import { startReminderScheduler } from './reminders-server.js'
 import { createProfileRpcHandler, loadProfile, updateProfile } from './my-almanac-store.js'
@@ -61,6 +69,7 @@ const DEFAULT_NAMES = {
   calendarEvent: 'calendar_event',
   myAlmanac: 'my_almanac',
   pickPlan: 'almanac_pick_plan',
+  cases: 'divination_cases',
 } as const
 
 /** 手写配置校验：未知键直接抛错，让部署笔误启动时就炸出来。 */
@@ -69,6 +78,7 @@ function resolveConfig(
 ): {
   today: string; pickDay: string; bazi: string; fortune: string
   range: string; liuRen: string; gua: string; calendarEvent: string; myAlmanac: string; pickPlan: string
+  cases: string
   developerView: boolean
   backgroundReminders: boolean
 } {
@@ -91,7 +101,8 @@ function resolveConfig(
   const names = config.toolNames ?? {}
   const unknownNames = Object.keys(names).filter(
     key => key !== 'today' && key !== 'pickDay' && key !== 'bazi' && key !== 'fortune'
-      && key !== 'range' && key !== 'liuRen' && key !== 'gua' && key !== 'calendarEvent' && key !== 'myAlmanac' && key !== 'pickPlan',
+      && key !== 'range' && key !== 'liuRen' && key !== 'gua' && key !== 'calendarEvent' && key !== 'myAlmanac' && key !== 'pickPlan'
+      && key !== 'cases',
   )
   if (unknownNames.length > 0) {
     throw new Error(
@@ -114,6 +125,7 @@ function resolveConfig(
     calendarEvent: names.calendarEvent?.trim() ?? DEFAULT_NAMES.calendarEvent,
     myAlmanac: names.myAlmanac?.trim() ?? DEFAULT_NAMES.myAlmanac,
     pickPlan: names.pickPlan?.trim() ?? DEFAULT_NAMES.pickPlan,
+    cases: names.cases?.trim() ?? DEFAULT_NAMES.cases,
     developerView: config.developerView === true,
     backgroundReminders: config.backgroundReminders !== false,
   }
@@ -2289,6 +2301,165 @@ function buildPickPlanTool(toolName: string) {
  * @param ctx - 携带 tools 注册表的 Cordis 上下文。
  * @param config - patch 行里的 config（缺省用默认工具名）。
  */
+
+// —— 卦例库只读查询 / 统计工具（0.42.0）：读服务端 almanac-cases.json，不修改卦例库 ——
+
+const DIVINATION_CASES_NOTE =
+  '数据来自用户手动存入的本机卦例库（服务端文件 almanac-cases.json，与桌面卦例库弹层同步），只含输入参数与备注/标签/应验状态，不含盘面重排结果。'
+  + '应验(hit)/未应(miss) 为用户主观标注；stats 的 byStatus、byKind 与 totalMatched 基于同一筛选集合。'
+  + '算「已出结果的应验占比」可用 hit/(hit+miss) 并说明分母排除了待验(pending)，且样本仅反映用户个人记录，不代表客观预测准确率。'
+
+/** 参数里的日期字符串校验：YYYY-MM-DD 且为真实公历日期。 */
+function parseYmdFilter(raw: unknown, label: string): string | undefined {
+  if (raw === undefined || raw === '') return undefined
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) throw new Error(`${label} 须为 YYYY-MM-DD，如 2026-01-15`)
+  const [y, m, d] = raw.split('-').map(Number)
+  const probe = new Date(Date.UTC(y!, m! - 1, d!))
+  if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== m! - 1 || probe.getUTCDate() !== d) {
+    throw new Error(`${label} 不是有效公历日期：${raw}`)
+  }
+  return raw
+}
+
+/** 导出供单测直接构建并注入临时文件路径（正常 apply 不传 file，读 $DSH_HOME/almanac-cases.json）。 */
+export function buildDivinationCasesTool(toolName: string, file?: string) {
+  const kindEnum = Object.keys(CASE_KIND_LABELS)
+  const bucketSchema = {
+    type: 'object' as const,
+    additionalProperties: false,
+    properties: {
+      name: { type: 'string' as const, required: true as const },
+      count: { type: 'integer' as const, required: true as const },
+    },
+  }
+  return defineTool({
+    name: toolName,
+    description:
+      'Read-only query and statistics over the user\'s locally saved divination cases (卦例库：六爻/梅花/小六壬/紫微/灵签，用户手动存入并标记 待验/应验/未应/作废，写备注与标签)。'
+      + ' Use action="list" (default) to fetch entries, or action="stats" for counts by status/kind/direction/tag on the same matched set. '
+      + ' Never invent entries: if totalMatched is 0, say no matching cases were found in local storage. Do not draw deterministic fortune conclusions from user-marked hit/miss counts.',
+    parameters: {
+      action: { type: 'string', enum: ['list', 'stats'], description: 'list = 返回卦例明细（默认）；stats = 只返回统计分布（cases 为空数组，省 token）' },
+      kind: { type: 'string', enum: ['liuyao', 'meihua', 'xiaoliuren', 'ziwei', 'lingqian'], description: '按卦类筛选（可选，不限则省略）' },
+      status: { type: 'string', enum: ['pending', 'hit', 'miss', 'void', 'all'], description: '按用户标注的应验状态筛选：pending 待验 / hit 应验 / miss 未应 / void 作废 / all 全部（默认 all）' },
+      direction: { type: 'string', description: '按询问方向精确筛选（如 "事业"、"财运"、"感情"，可选）' },
+      query: { type: 'string', description: '关键词筛选（匹配卦名 / 所问 / 备注 / 方向 / 标签，可选）' },
+      tags: { type: 'array', items: { type: 'string' }, description: '标签筛选，多个标签为「同时包含」(AND)' },
+      since: { type: 'string', description: '起始日期 YYYY-MM-DD（含当日，按卦例日期筛选，可选）' },
+      until: { type: 'string', description: '截止日期 YYYY-MM-DD（含当日，可选）' },
+      limit: { type: 'integer', description: 'list 模式返回明细的最大条数（1–480，默认 50）' },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          action: { type: 'string', required: true, enum: ['list', 'stats'] },
+        totalMatched: { type: 'integer', required: true },
+        returned: { type: 'integer', required: true },
+        truncated: { type: 'boolean', required: true },
+        stats: {
+          type: 'object',
+          required: true,
+          additionalProperties: false,
+          properties: {
+            total: { type: 'integer', required: true },
+            byStatus: {
+              type: 'object', required: true, additionalProperties: false,
+              properties: {
+                pending: { type: 'integer', required: true },
+                hit: { type: 'integer', required: true },
+                miss: { type: 'integer', required: true },
+                void: { type: 'integer', required: true },
+              },
+            },
+            byKind: {
+              type: 'object', required: true, additionalProperties: false,
+              properties: Object.fromEntries(kindEnum.map(k => [k, { type: 'integer' as const, required: true as const }])),
+            },
+            byDirection: { type: 'array', required: true, items: bucketSchema },
+            topTags: { type: 'array', required: true, items: bucketSchema },
+          },
+        },
+        cases: {
+          type: 'array',
+          required: true,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string', required: true },
+              at: { type: 'string', required: true },
+              kind: { type: 'string', required: true, enum: ['liuyao', 'meihua', 'xiaoliuren', 'ziwei', 'lingqian'] },
+              label: { type: 'string', required: true },
+              question: { type: 'string', required: true },
+              status: { type: 'string', required: true, enum: ['pending', 'hit', 'miss', 'void'] },
+              params: { type: 'object', required: true, additionalProperties: true },
+              direction: { type: 'string' },
+              note: { type: 'string' },
+              tags: { type: 'array', items: { type: 'string' } },
+              boardId: { type: 'string' },
+            },
+          },
+        },
+          note: { type: 'string', required: true },
+        },
+      },
+      render: (_args, value) => [{ type: 'text' as const, text: renderDivinationCases(value as unknown as import('./types.js').DivinationCasesToolResult) }],
+    },
+    execute(args) {
+      const actionRaw = args.action
+      if (actionRaw !== undefined && actionRaw !== 'list' && actionRaw !== 'stats') {
+        throw new Error(`action 须为 list 或 stats，收到 ${String(actionRaw)}`)
+      }
+      const action = actionRaw === 'stats' ? 'stats' : 'list'
+      const kindRaw: string | undefined = args.kind
+      if (kindRaw !== undefined && kindRaw !== '' && !kindEnum.includes(kindRaw)) {
+        throw new Error(`kind 须为 ${kindEnum.join('/')}，收到 ${kindRaw}`)
+      }
+      const statusArg: string | undefined = args.status
+      const statusRaw = statusArg === undefined || statusArg === '' || statusArg === 'all' ? 'all' : statusArg
+      if (statusRaw !== 'all' && !(CASE_STATUSES as readonly string[]).includes(statusRaw)) {
+        throw new Error(`status 须为 pending/hit/miss/void/all，收到 ${String(args.status)}`)
+      }
+      if (args.tags !== undefined && (!Array.isArray(args.tags) || args.tags.some(t => typeof t !== 'string'))) {
+        throw new Error('tags 须为字符串数组')
+      }
+      const since = parseYmdFilter(args.since, 'since')
+      const until = parseYmdFilter(args.until, 'until')
+      let limit = 50
+      if (args.limit !== undefined) {
+        if (!Number.isInteger(args.limit) || (args.limit as number) < 1 || (args.limit as number) > 480) {
+          throw new Error(`limit 须为 1–480 的整数，收到 ${String(args.limit)}`)
+        }
+        limit = args.limit as number
+      }
+      const all = listStoredCases(file)
+      const matched = filterCasesDetailed(all, {
+        status: statusRaw as CaseStatus | 'all',
+        ...(kindRaw !== undefined && kindRaw !== '' ? { kind: kindRaw as CaseKind } : {}),
+        ...(typeof args.direction === 'string' && args.direction.trim() !== '' ? { direction: args.direction } : {}),
+        ...(typeof args.query === 'string' && args.query !== '' ? { query: args.query } : {}),
+        ...(args.tags !== undefined ? { tags: args.tags as string[] } : {}),
+        ...(since !== undefined ? { since } : {}),
+        ...(until !== undefined ? { until } : {}),
+      })
+      const stats = caseStatsOf(matched)
+      const shown = action === 'list' ? matched.slice(0, limit) : []
+      const value: DivinationCasesToolResult = {
+        action,
+        totalMatched: matched.length,
+        returned: shown.length,
+        truncated: action === 'list' && matched.length > limit,
+        stats,
+        cases: shown,
+        note: DIVINATION_CASES_NOTE,
+      }
+      return Promise.resolve(value)
+    },
+  })
+}
+
 export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
   const names = resolveConfig(config)
 
@@ -2303,6 +2474,7 @@ export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
     buildCalendarTool(names.calendarEvent),
     buildMyAlmanacTool(names.myAlmanac),
     buildPickPlanTool(names.pickPlan),
+    buildDivinationCasesTool(names.cases),
   ]
 
   // 每个工具独立注册：同名让位（warn 后跳过），注册失败降级（error 后继续），
@@ -2342,6 +2514,7 @@ export function apply(ctx: Context, config: AlmanacConfig | undefined): void {
           if (connection?.rpc?.handle !== undefined) {
             connection.rpc.handle('/almanac-calendar', createCalendarRpcHandler())
             connection.rpc.handle('/almanac-profile', createProfileRpcHandler())
+            connection.rpc.handle('/almanac-cases', createCaseRpcHandler())
           }
         } catch (error) {
           ctx.logger.warn(

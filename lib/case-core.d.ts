@@ -48,6 +48,38 @@ export declare function filterCases(cases: readonly DivinationCase[], status: Ca
 export declare function setCaseTags(cases: readonly DivinationCase[], id: string, tags: string | readonly string[]): DivinationCase[];
 /** 全部标签（2026-12-31）：去重，按出现次数降序、同次数按字典序。 */
 export declare function allTags(cases: readonly DivinationCase[]): string[];
+/** 进阶筛选条件（服务端模型工具 divination_cases 与统计共用；字段缺省表示不限）。 */
+export interface CaseQueryFilter {
+    status?: CaseStatus | 'all';
+    kind?: CaseKind;
+    /** 询问方向精确匹配（如 "事业"）；空串忽略 */
+    direction?: string;
+    query?: string;
+    tags?: readonly string[];
+    /** 起卦日期下界 YYYY-MM-DD（含当日），按 entry.at 的公历日期前缀比较 */
+    since?: string;
+    /** 起卦日期上界 YYYY-MM-DD（含当日） */
+    until?: string;
+}
+/** 多维过滤：在 filterCases（status/query/tags）基础上叠加卦类、方向与日期区间。 */
+export declare function filterCasesDetailed(cases: readonly DivinationCase[], filter?: CaseQueryFilter): DivinationCase[];
+/**
+ * 对「已过滤出的同一批卦例」做分布统计（口径固定：byStatus 与 byKind 都基于传入的这同一批条目，
+ * 不再二次换过滤条件，避免模型把不同分母混在一起算「应验率」）。
+ */
+export declare function caseStatsOf(matched: readonly DivinationCase[]): {
+    total: number;
+    byStatus: Record<CaseStatus, number>;
+    byKind: Record<CaseKind, number>;
+    byDirection: {
+        name: string;
+        count: number;
+    }[];
+    topTags: {
+        name: string;
+        count: number;
+    }[];
+};
 /** 新增（或按 id 覆盖）一条，放最前，超出上限淘汰最旧。 */
 export declare function addCase(cases: readonly DivinationCase[], entry: DivinationCase, limit?: number): DivinationCase[];
 export declare function setCaseStatus(cases: readonly DivinationCase[], id: string, status: CaseStatus): DivinationCase[];

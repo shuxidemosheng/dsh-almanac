@@ -47,3 +47,10 @@
   - **犯太岁**：只在 `day` 输出——本人 `day.self.taiSui` 与亲友 `day.relatives[].taiSui` 带 `relations`（值/冲/刑/害/破太岁；可同时命中多类）、`isFan`、`note`，流年按立春换年；`range` 不带 `taiSui`。自刑按经典定义只认同支（即值太岁），辰午酉亥互见不记刑，部分历书不同。只描述地支关系不断吉凶，「安太岁」是民俗不是建议。
   - 十神与 `bazi_chart` 同源，只讲传统象征（如正财对应稳定收入/实务），不把十神日或六冲翻译成「必发财/必倒霉」。若工具未注册（同名让位等），引导改配置 `toolNames.myAlmanac` 或在卡片标题栏「我」设置。
 - `calendar_event`：`lunarLeap` 用于农历周年（`yearly-lunar`）：缺省 / `"same"` = 闰月按本月提醒（默认），`"skip"` = 闰月跳过不提醒（add/update 均支持，`"same"` 清掉 skip）。`update` 时 `time`/`note` 传空串表示清除（改回全天/无备注）。
+
+## 6. `divination_cases` 卦例库只读查询与统计（0.42.0）
+
+- 数据源：服务端本机文件 `$DSH_HOME/almanac-cases.json`（只含用户手动点「存入卦例库」的条目；只存输入参数、所问/方向、应验状态、备注、标签、影子盘 ID）。模型工具**只读**，不会在对话里替用户增删改卦例；要新增/改状态请引导用户在卦例库弹层操作。
+- 过滤参数：`kind`（`liuyao`/`meihua`/`xiaoliuren`/`ziwei`/`lingqian`）、`status`（`pending`/`hit`/`miss`/`void`/`all`）、`direction`（精确匹配，如 `事业`）、`query`（关键词匹配卦名/所问/备注/方向/标签）、`tags`（数组，多选同时包含）、`since`/`until`（`YYYY-MM-DD` 闭区间，按卦例日期过滤）。
+- 两种 `action`：`list`（默认）返回 `cases` 明细（最多 `limit` 条，默认 50、最大 480，超出 `truncated: true` 而 `totalMatched` 仍为总命中数）；`stats` 返回 `cases: []`（省 token），只给统计。
+- `stats` 口径：`total` 恒等于 `totalMatched`；`byStatus`（四值计数）、`byKind`（五类计数）、`byDirection` 与 `topTags`（各取前 10，`{name, count}`）全部基于**同一批命中条目**。若用户问「应验率」，应同时说明：① 排除了 `pending`（待验）时用 `hit/(hit+miss)`，未排除则用 `hit/totalMatched`；② 应验与否是用户事后主观标注，样本量小且非随机，不能当作未来预测准确率。

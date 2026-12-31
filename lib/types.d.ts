@@ -5,6 +5,7 @@
  * 强制校验，多余/缺失字段直接 INVALID_TOOL_OUTPUT），改一边务必同步另一边。
  */
 import type { DailyQuote } from './quotes.js';
+import type { DivinationCase } from './case-types.js';
 export interface AlmanacConfig {
     /**
      * 各工具的注册名（默认见 resolveConfig）。仅在与其他插件工具重名需要并存时改。
@@ -26,6 +27,8 @@ export interface AlmanacConfig {
         myAlmanac?: string;
         /** 大事择日工作台工具名（0.33.0） */
         pickPlan?: string;
+        /** 卦例库只读查询/统计工具名（0.42.0） */
+        cases?: string;
     };
     /**
      * 程序员视角（0.5.0）：开启后 almanac_today 的输出多一个 devHints 字段，
@@ -848,3 +851,39 @@ export type FortuneResult = {
 export type DailyFortuneResult = Extract<FortuneResult, {
     mode: 'daily';
 }>;
+export interface DivinationCaseStatBucket {
+    name: string;
+    count: number;
+}
+/** divination_cases 工具返回值（与 index.ts 的 output.schema 严格一一对应）。 */
+export interface DivinationCasesToolResult {
+    action: 'list' | 'stats';
+    /** 按筛选条件命中的总条数（不受 limit 截断影响） */
+    totalMatched: number;
+    /** 本次返回明细条数（stats 模式下恒为 0） */
+    returned: number;
+    /** totalMatched 是否大于 limit（明细被截断） */
+    truncated: boolean;
+    /** 对「同一批命中条目」的分布统计（total 恒等于 totalMatched） */
+    stats: {
+        total: number;
+        byStatus: {
+            pending: number;
+            hit: number;
+            miss: number;
+            void: number;
+        };
+        byKind: {
+            liuyao: number;
+            meihua: number;
+            xiaoliuren: number;
+            ziwei: number;
+            lingqian: number;
+        };
+        byDirection: DivinationCaseStatBucket[];
+        topTags: DivinationCaseStatBucket[];
+    };
+    /** list 模式为过滤后的前 limit 条明细；stats 模式为空数组 */
+    cases: DivinationCase[];
+    note: string;
+}

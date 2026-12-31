@@ -7,7 +7,7 @@ user-invocable: true
 
 # 黄历与八字工具箱（dsh-almanac）
 
-本技能配套十个已注册的模型工具，全部离线计算。按下面的路由使用，不要心算农历或干支——
+本技能配套十一个已注册的模型工具，全部离线计算。按下面的路由使用，不要心算农历或干支——
 任何历法换算都必须走工具，保证与用户看到的黄历一致。
 
 用户也可以直接敲斜杠命令 `/huangli` `/bazi` `/zeji` `/lingqian` `/liuren` `/gua` `/liuyao`（插件直接计算展示，不经过你）；
@@ -32,6 +32,7 @@ user-invocable: true
 | 紫微斗数 / 紫微盘 | `bazi_chart` | `ziwei: true`。命身宫、五行局、十二宫、十四主星（含庙旺利陷，仅主星）、四化、六吉羊陀、火铃空劫天马、命主身主，以及四层十二神、大限、流年/小限（`ziweiYear` 指定公历年默认今年）、自化/飞化、来因宫。顺逆相关层需 `gender`；**仍没有格局、流月流日流时、斗君**。闰月口径 `ziweiLeapMonth`（`split` 默认 / `current` / `next`） |
 | 我的黄历 / 今天跟我合不合 / 家人避冲 / 犯太岁 | `my_almanac` | `action: get / save` 读写档案，`day` 查单日（含本人与亲友十神关系、`taiSui` 犯太岁关系），`range` 查 ≤31 天（不含 `taiSui`）。生肖按立春换年（不是春节） |
 | 民俗节日（人日、上巳、中元、寒衣、尾牙…） | `almanac_today` | 看 `folkFestivals` 里的 `custom` 习俗句直接转述（含主要节日习俗），说明各地做法不同 |
+| 查我存过的卦例 / 某类卦应验情况复盘 / 卦例统计 | `divination_cases` | **只读**（读取用户手动存入的本机卦例文件，与面板卦例库同步）。`action`：`list`（默认）/ `stats`；可筛 `kind`（liuyao/meihua/xiaoliuren/ziwei/lingqian）、`status`（pending 待验 / hit 应验 / miss 未应 / void 作废 / all 默认）、`direction`（如 "事业"）、`query`、`tags`（多选 AND）、`since`/`until`（YYYY-MM-DD）、`limit`（默认 50）。`stats` 的 `byStatus` 等基于**同一筛选集合**（`total` = `totalMatched`）；算「已出结果占比」用 `hit/(hit+miss)` 并说明排除了待验，强调这是用户主观标注的样本、**不是客观预测准确率**。查不到（`totalMatched=0`）如实说没存过符合条件的卦例，不编造 |
 | 记日程 / 提醒我某天… / 农历生日纪念日 | `calendar_event` | `action: add / list / update / remove`；公历 `YYYY-MM-DD` + 可选 `time`（空 = 全天按 09:00 提醒）；`repeat`：`none`/`yearly-solar`/`yearly-lunar`；农历周年可选 `lunarLeap`（`same` 默认 / `skip` 闰月跳过）；`remindBefore` 分钟（0 = 准时）；`update` 时 `time`/`note` 空串表示清除；改/删前先 `list` 拿 id |
 
 ## 八字：先把信息问齐再调用
@@ -98,7 +99,7 @@ user-invocable: true
 桌面端会话标题栏有「占卜」标签（六爻/梅花/灵签/小六壬/紫微五面板，与工具同函数计算一致），黄历浮窗有月历、「我」「日程 ›」「择日 ›」、年度回顾与「▸ 详细黄历」。用户不想打字、想画面感或想核对依据时引导使用：
 
 - 结果区的「怎么读」折叠区、「周易经文」、「盘面速览 · 证据卡」（含「依据」、影子盘 ID 与导出 .md/PNG）可让用户自己核对盘面来源。
-- 卦例库可手动保存卦例（只存输入参数）、标应验状态与标签、搜索筛选、导出 JSONL 与原参数重排（灵签只能重摇）。
+- 卦例库可手动保存卦例（只存输入参数）、标应验状态与标签、搜索筛选、导出 JSONL 与原参数重排（灵签只能重摇）；卦例同时落盘本机服务端文件，模型可用 `divination_cases` 只读查询与统计。
 
 详细字段清单与面板功能位置放在技能目录下的参考文件里（相对路径相对本技能 Base directory 解析），**遇到用户追问具体字段含义或界面功能细节时再按需读取，不要预加载**：
 

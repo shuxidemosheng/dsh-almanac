@@ -1117,23 +1117,108 @@ function readCasesFromStorage(): DivinationCase[] {
 }
 
 let caseList: DivinationCase[] = readCasesFromStorage()
+let caseSyncNote = '卦例暂存于本机浏览器缓存；若服务端可用会自动落盘到本机卦例文件供模型查询。'
 const caseListeners = new Set<() => void>()
+let caseSyncSeq = 0
+
+/** 本地缓存与服务端返回列表按 id 合并（同 id 取服务端版本，本地未上送的新条目保留不丢）。 */
+function mergeCaseLists(remote: DivinationCase[], local: DivinationCase[]): DivinationCase[] {
+  const map = new Map<string, DivinationCase>()
+  for (const entry of remote) map.set(entry.id, entry)
+  for (const entry of local) {
+    if (!map.has(entry.id)) map.set(entry.id, entry)
+  }
+  return [...map.values()]
+    .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0))
+    .slice(0, 480)
+}
+
 const caseStore = {
   subscribe(listener: () => void): () => void {
     caseListeners.add(listener)
     return () => { caseListeners.delete(listener) }
   },
   getSnapshot(): DivinationCase[] { return caseList },
+  getSyncNote(): string { return caseSyncNote },
   replace(next: DivinationCase[]): void {
     caseList = next
     try { window.localStorage.setItem(CASES_KEY, serializeCases(next)) } catch { /* 配额满/隐私模式：仅本次会话 */ }
     for (const listener of caseListeners) listener()
   },
-  add(entry: DivinationCase): void { caseStore.replace(addCase(caseList, entry)) },
-  setStatus(id: string, status: CaseStatus): void { caseStore.replace(setCaseStatus(caseList, id, status)) },
-  setNote(id: string, note: string): void { caseStore.replace(setCaseNote(caseList, id, note)) },
-  setTags(id: string, tags: string): void { caseStore.replace(setCaseTags(caseList, id, tags)) },
-  remove(id: string): void { caseStore.replace(removeCase(caseList, id)) },
+  setSyncNote(note: string): void {
+    if (caseSyncNote === note) return
+    caseSyncNote = note
+    for (const listener of caseListeners) listener()
+  },
+  add(entry: DivinationCase): void {
+    caseStore.replace(addCase(caseList, entry))
+    void pushCaseToServer('upsert', { entry })
+  },
+  setStatus(id: string, status: CaseStatus): void {
+    caseStore.replace(setCaseStatus(caseList, id, status))
+    void pushCaseToServer('patch', { id, status })
+  },
+  setNote(id: string, note: string): void {
+    caseStore.replace(setCaseNote(caseList, id, note))
+    void pushCaseToServer('patch', { id, note })
+  },
+  setTags(id: string, tags: string): void {
+    caseStore.replace(setCaseTags(caseList, id, tags))
+    void pushCaseToServer('patch', { id, tags })
+  },
+  remove(id: string): void {
+    caseStore.replace(removeCase(caseList, id))
+    void pushCaseToServer('remove', { id })
+  },
+}
+
+/**
+ * 把单次卦例变更异步同步到服务端卦例文件（/almanac-cases RPC）。
+ * 本地 state 与 localStorage 已先行更新（UI 即时响应）；若 RPC 不可用则退回纯 localStorage 模式（与旧版一致）。
+ * 序号 caseSyncSeq 防乱序：只应用最新一次请求的响应，避免早发晚到的旧响应覆盖刚做的新操作。
+ */
+async function pushCaseToServer(endpoint: string, payload: Record<string, unknown>): Promise<void> {
+  const rpc = calendarRpc()
+  const seq = ++caseSyncSeq
+  if (rpc === null) {
+    caseStore.setSyncNote('未连接服务端存储：卦例仅保存在本机浏览器 localStorage，对话中的模型暂读不到。')
+    return
+  }
+  try {
+    const res = await rpc.call('/almanac-cases', endpoint, payload)
+    if (res.ok !== true || seq !== caseSyncSeq) return
+    const value = res.value as { cases?: unknown } | undefined
+    if (Array.isArray(value?.cases)) {
+      caseStore.replace(mergeCaseLists(parseCases(JSON.stringify(value.cases)), caseList))
+      caseStore.setSyncNote('已同步到本机卦例文件（almanac-cases.json）：对话中的模型可用 divination_cases 查询与统计。')
+    }
+  } catch {
+    caseStore.setSyncNote('服务端卦例文件同步失败：本次改动已保存在本机浏览器缓存，下次打开弹层会自动重试合并。')
+  }
+}
+
+/**
+ * 弹层打开时与服务端做一次双向合并：首次把 localStorage 历史卦例迁入 $DSH_HOME/almanac-cases.json，
+ * 同时把服务端已有条目带回本地。本地与服务端按 id 取并集，两边都不丢数据。
+ */
+async function syncCasesFromServer(): Promise<void> {
+  const rpc = calendarRpc()
+  const seq = ++caseSyncSeq
+  if (rpc === null) {
+    caseStore.setSyncNote('未连接服务端存储：卦例仅保存在本机浏览器 localStorage，对话中的模型暂读不到。')
+    return
+  }
+  try {
+    const res = await rpc.call('/almanac-cases', 'merge', { cases: caseList })
+    if (res.ok !== true || seq !== caseSyncSeq) return
+    const value = res.value as { cases?: unknown } | undefined
+    if (Array.isArray(value?.cases)) {
+      caseStore.replace(mergeCaseLists(parseCases(JSON.stringify(value.cases)), caseList))
+      caseStore.setSyncNote('已同步到本机卦例文件（almanac-cases.json）：对话中的模型可用 divination_cases 查询与统计。')
+    }
+  } catch {
+    caseStore.setSyncNote('服务端卦例文件暂不可达：当前显示本机浏览器缓存，改动会保留在本地。')
+  }
 }
 
 let caseLibraryOpen = false
@@ -1241,11 +1326,14 @@ function SaveCaseButton({ draft }: {
 function CaseLibraryModal(): ReactElement | null {
   const open = useSyncExternalStore(caseLibraryStore.subscribe, caseLibraryStore.getSnapshot)
   const cases = useSyncExternalStore(caseStore.subscribe, caseStore.getSnapshot)
+  const syncNote = useSyncExternalStore(caseStore.subscribe, caseStore.getSyncNote)
   const [filter, setFilter] = useState<CaseStatus | 'all'>('all')
   const [exported, setExported] = useState<'idle' | 'done' | 'copied' | 'failed'>('idle')
   // 2026-12-31：搜索关键词与标签筛选（标签多选为「同时包含」）
   const [query, setQuery] = useState('')
   const [tagFilter, setTagFilter] = useState<string[]>([])
+  // 弹层每次打开与服务端做一次合并迁移（须在 early return 前调用 hooks）
+  useEffect(() => { if (open) void syncCasesFromServer() }, [open])
   if (!open) return null
 
   const counts: Record<CaseStatus | 'all', number> = { all: cases.length, pending: 0, hit: 0, miss: 0, void: 0 }
@@ -1476,6 +1564,7 @@ function CaseLibraryModal(): ReactElement | null {
         </div>
         <div style={{ padding: '8px 16px 12px', borderTop: `1px dashed ${line}`, fontSize: 10, lineHeight: 1.7, color: ink3 }}>
           只存本机、只存输入参数不存盘面；重排时用同一组参数重算。最多 480 条，超出淘汰最旧。灵签签号随机，只能重摇。标签按逗号分隔、每条最多 8 个；搜索匹配卦名/所问/备注/方向/标签，多选标签为同时包含。
+          <br />{syncNote}
         </div>
       </div>
     </div>

@@ -172,6 +172,64 @@ export function allTags(cases: readonly DivinationCase[]): string[] {
     .map(([tag]) => tag)
 }
 
+/** 进阶筛选条件（服务端模型工具 divination_cases 与统计共用；字段缺省表示不限）。 */
+export interface CaseQueryFilter {
+  status?: CaseStatus | 'all'
+  kind?: CaseKind
+  /** 询问方向精确匹配（如 "事业"）；空串忽略 */
+  direction?: string
+  query?: string
+  tags?: readonly string[]
+  /** 起卦日期下界 YYYY-MM-DD（含当日），按 entry.at 的公历日期前缀比较 */
+  since?: string
+  /** 起卦日期上界 YYYY-MM-DD（含当日） */
+  until?: string
+}
+
+/** 多维过滤：在 filterCases（status/query/tags）基础上叠加卦类、方向与日期区间。 */
+export function filterCasesDetailed(cases: readonly DivinationCase[], filter: CaseQueryFilter = {}): DivinationCase[] {
+  const base = filterCases(cases, filter.status ?? 'all', { ...(filter.query === undefined ? {} : { query: filter.query }), ...(filter.tags === undefined ? {} : { tags: filter.tags }) })
+  const direction = filter.direction?.trim() ?? ''
+  return base.filter(entry => {
+    if (filter.kind !== undefined && entry.kind !== filter.kind) return false
+    if (direction !== '' && entry.direction !== direction) return false
+    const day = entry.at.slice(0, 10)
+    if (filter.since !== undefined && filter.since !== '' && day < filter.since) return false
+    if (filter.until !== undefined && filter.until !== '' && day > filter.until) return false
+    return true
+  })
+}
+
+/**
+ * 对「已过滤出的同一批卦例」做分布统计（口径固定：byStatus 与 byKind 都基于传入的这同一批条目，
+ * 不再二次换过滤条件，避免模型把不同分母混在一起算「应验率」）。
+ */
+export function caseStatsOf(matched: readonly DivinationCase[]): {
+  total: number
+  byStatus: Record<CaseStatus, number>
+  byKind: Record<CaseKind, number>
+  byDirection: { name: string; count: number }[]
+  topTags: { name: string; count: number }[]
+} {
+  const byStatus: Record<CaseStatus, number> = { pending: 0, hit: 0, miss: 0, void: 0 }
+  const byKind: Record<CaseKind, number> = { liuyao: 0, meihua: 0, xiaoliuren: 0, ziwei: 0, lingqian: 0 }
+  const dirCounts = new Map<string, number>()
+  const tagCounts = new Map<string, number>()
+  for (const entry of matched) {
+    byStatus[entry.status] += 1
+    byKind[entry.kind] += 1
+    const dir = entry.direction !== undefined && entry.direction.trim() !== '' ? entry.direction : '未填写'
+    dirCounts.set(dir, (dirCounts.get(dir) ?? 0) + 1)
+    for (const tag of entry.tags ?? []) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1)
+  }
+  const toTop = (map: Map<string, number>): { name: string; count: number }[] =>
+    [...map.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-Hans-CN'))
+      .slice(0, 10)
+      .map(([name, count]) => ({ name, count }))
+  return { total: matched.length, byStatus, byKind, byDirection: toTop(dirCounts), topTags: toTop(tagCounts) }
+}
+
 /** 新增（或按 id 覆盖）一条，放最前，超出上限淘汰最旧。 */
 export function addCase(cases: readonly DivinationCase[], entry: DivinationCase, limit: number = CASES_LIMIT): DivinationCase[] {
   return [entry, ...cases.filter(item => item.id !== entry.id)].slice(0, limit)

@@ -109,6 +109,7 @@
     "lib/index.d.ts",
     "lib/types.d.ts",
     "lib/quotes.d.ts",
+    "lib/case-types.d.ts",
     "lib/skill-entry.d.ts",
     "lib/client.d.ts",
     "data",

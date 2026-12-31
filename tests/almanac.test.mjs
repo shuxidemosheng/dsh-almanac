@@ -3665,7 +3665,7 @@ test('npm 包 files 白名单（2026-12-31）：只含入口 bundle 与类型闭
 })
 
 // —— 2026-12-31：工具 schema 宿主 DSL 白名单合规（宿主不支持 minimum/maximum）——
-test('工具 schema 合规（2026-12-31）：10 个工具全部注册，parameters/output 节点只含宿主支持的 JSON Schema 子集键', async () => {
+test('工具 schema 合规（2026-12-31）：11 个工具全部注册，parameters/output 节点只含宿主支持的 JSON Schema 子集键', async () => {
   const mod = await import('../lib/index.js')
   const tools = new Map()
   const errors = []
@@ -3674,7 +3674,7 @@ test('工具 schema 合规（2026-12-31）：10 个工具全部注册，paramete
     logger: { info() {}, warn() {}, error(...args) { errors.push(args) } },
     get: () => undefined,
   }, undefined)
-  assert.equal(tools.size, 10, `10 个默认工具应全部注册，实际 ${[...tools.keys()].join(', ')}`)
+  assert.equal(tools.size, 11, `11 个默认工具应全部注册，实际 ${[...tools.keys()].join(', ')}`)
   assert.deepEqual(errors, [], '注册过程不应出现 logger.error')
   // 依据宿主 @deepseek-ai/dsh-tools 0.4.0-rc.1 的 json-schema.js 支持子集：
   // type / oneOf / properties / required / additionalProperties / items / enum / const + 注解（description/title/default/examples）
@@ -3795,4 +3795,143 @@ test('六爻月建日辰出口同步（第 179 条）：工具 schema、文本�
   const cmdText = cmdResult.text
   assert.ok(cmdText.includes(`· ${guaPillarsOf().dayGan}日`), `斜杠命令应使用当前日干，实际输出：${cmdText.slice(0, 120)}`)
   assert.ok(cmdText.includes('月建 '))
+})
+
+// —— 2026-12-31：卦例库服务端持久化、RPC 与只读查询/统计工具（第 ② 项）——
+test('卦例库服务端存储与 RPC（第 180 条）：原子写读写、局部更新、双向 merge 迁移幂等不覆盖服务端修改、损坏容错', async () => {
+  const { mkdtempSync: mkdtemp, writeFileSync: writeF, readFileSync: readF, existsSync: exists } = await import('node:fs')
+  const { join: joinPath } = await import('node:path')
+  const { tmpdir: tmpDir } = await import('node:os')
+  const store = await import('../lib/case-store.js')
+  const dir = mkdtemp(joinPath(tmpDir(), 'almanac-cases-store-'))
+  const file = joinPath(dir, 'almanac-cases.json')
+  const mk = (id, over = {}) => ({
+    id, at: '2026-12-20T10:00:00.000Z', kind: 'liuyao', label: `卦${id}`, question: '问工作', direction: '事业',
+    status: 'pending', params: { manual: '789789' }, ...over,
+  })
+  try {
+    // 初始不存在 → 空
+    assert.deepEqual(store.listStoredCases(file), [])
+    // upsert 两条，按 at 降序（最新在前）
+    assert.equal(store.upsertStoredCase(mk('a', { at: '2026-12-20T10:00:00.000Z' }), file).ok, true)
+    assert.equal(store.upsertStoredCase(mk('b', { at: '2026-12-21T10:00:00.000Z' }), file).ok, true)
+    assert.deepEqual(store.listStoredCases(file).map(c => c.id), ['b', 'a'])
+    assert.equal(exists(`${file}.tmp`), false) // 原子写完成后无 .tmp 残留
+    const rawOnDisk = JSON.parse(readF(file, 'utf8'))
+    assert.equal(rawOnDisk.version, 1)
+    assert.equal(rawOnDisk.cases.length, 2)
+
+    // patch：改状态/备注/标签；空备注清除字段；非法 status 报错
+    assert.equal(store.patchStoredCase('a', { status: 'hit', note: ' 已应验 ', tags: '工作, 复盘' }, file).ok, true)
+    const afterPatch = store.listStoredCases(file).find(c => c.id === 'a')
+    assert.equal(afterPatch.status, 'hit')
+    assert.equal(afterPatch.note, ' 已应验 ') // setCaseNote 保留非空白原值
+    assert.deepEqual(afterPatch.tags, ['工作', '复盘'])
+    assert.equal(store.patchStoredCase('a', { note: '   ' }, file).ok, true)
+    assert.equal('note' in store.listStoredCases(file).find(c => c.id === 'a'), false)
+    assert.equal(store.patchStoredCase('a', { status: 'lucky' }, file).ok, false)
+    assert.equal(store.patchStoredCase('missing', { note: 'x' }, file).code, 'case/not-found')
+
+    // merge：服务端已有的同 id 保留服务端修改（不被浏览器旧副本覆盖），新 id 补入；重复 merge 幂等
+    const m1 = store.mergeStoredCases([
+      mk('a', { note: '浏览器旧备注', status: 'pending' }), // id 'a' 服务端已是 hit，保留服务端版本
+      mk('c', { at: '2026-12-19T10:00:00.000Z', kind: 'meihua' }), // 新 id 迁入
+      { bad: true }, // 非法条目跳过
+    ], file)
+    assert.equal(m1.ok, true)
+    assert.equal(m1.added, 1)
+    const mergedA = m1.cases.find(c => c.id === 'a')
+    assert.equal(mergedA.status, 'hit')
+    const m2 = store.mergeStoredCases([mk('c'), mk('d', { at: '2026-12-22T10:00:00.000Z' })], file)
+    assert.equal(m2.added, 1) // c 已在服务端不计，只有 d 新增
+
+    // remove 与 RPC handler 端点
+    assert.equal(store.removeStoredCase('d', file).ok, true)
+    const rpc = store.createCaseRpcHandler(file)
+    assert.equal((await rpc('list', {})).ok, true)
+    assert.equal((await rpc('upsert', { entry: mk('rpc1') })).ok, true)
+    assert.equal((await rpc('patch', { id: 'rpc1', status: 'miss' })).value.cases.find(c => c.id === 'rpc1').status, 'miss')
+    assert.equal((await rpc('remove', { id: 'rpc1' })).ok, true)
+    assert.equal((await rpc('merge', { cases: [mk('rpc2')] })).value.added, 1)
+    assert.equal((await rpc('unknown-op', {})).error.code, 'case/unknown-endpoint')
+
+    // 损坏 JSON 文件安全降级为空且不抛错；非法 upsert 不覆盖现有文件
+    writeF(file, '{not valid json', 'utf8')
+    assert.deepEqual(store.listStoredCases(file), [])
+    store.upsertStoredCase(mk('z'), file)
+    const beforeBad = readF(file, 'utf8')
+    assert.equal(store.upsertStoredCase({ id: '' }, file).ok, false)
+    assert.equal(readF(file, 'utf8'), beforeBad)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('divination_cases 只读查询/统计工具（第 181 条）：多维过滤、同一批集合统计、limit 截断、参数校验与渲染', async () => {
+  const { mkdtempSync: mkdtempSyncFn, writeFileSync: writeF } = await import('node:fs')
+  const { join: joinPath } = await import('node:path')
+  const { tmpdir: tmpDir } = await import('node:os')
+  const { buildDivinationCasesTool } = await import('../lib/index.js')
+  const { renderDivinationCases } = await import('../lib/render.js')
+  const { saveStoredCases } = await import('../lib/case-store.js')
+  const dir = mkdtempSyncFn(joinPath(tmpDir(), 'almanac-cases-tool-'))
+  const file = joinPath(dir, 'almanac-cases.json')
+  const seed = [
+    { id: 'c1', at: '2026-10-01T08:00:00.000Z', kind: 'liuyao', label: '乾为天', question: '跳槽', direction: '事业', status: 'hit', tags: ['工作'], params: { manual: '777777' } },
+    { id: 'c2', at: '2026-11-01T08:00:00.000Z', kind: 'liuyao', label: '坤为地', question: '项目延期', direction: '事业', status: 'miss', tags: ['工作'], params: { manual: '888888' } },
+    { id: 'c3', at: '2026-12-01T08:00:00.000Z', kind: 'meihua', label: '火天大有', question: '收入', direction: '财运', status: 'hit', tags: ['钱'], params: {} },
+    { id: 'c4', at: '2026-12-20T08:00:00.000Z', kind: 'liuyao', label: '水雷屯', question: '升职', direction: '事业', status: 'pending', tags: ['工作'], params: {} },
+  ]
+  try {
+    saveStoredCases(file, seed)
+    const tool = buildDivinationCasesTool('divination_cases_test', file)
+
+    // 默认 action=list：全部 4 条，倒序
+    const all = await tool.execute({})
+    assert.equal(all.action, 'list')
+    assert.equal(all.totalMatched, 4)
+    assert.equal(all.returned, 4)
+    assert.equal(all.cases[0].id, 'c4')
+
+    // 组合过滤：liuyao + direction 事业 + tags 工作 + since 11-01 → 命中 c2、c4
+    const filtered = await tool.execute({ kind: 'liuyao', direction: '事业', tags: ['工作'], since: '2026-11-01' })
+    assert.equal(filtered.totalMatched, 2)
+    assert.deepEqual(filtered.cases.map(c => c.id), ['c4', 'c2'])
+
+    // limit 截断：只取 1 条，truncated=true 而 totalMatched 仍是 2；stats 基于完整 2 条不受 limit 影响
+    const limited = await tool.execute({ kind: 'liuyao', direction: '事业', tags: ['工作'], since: '2026-11-01', limit: 1 })
+    assert.equal(limited.totalMatched, 2)
+    assert.equal(limited.returned, 1)
+    assert.equal(limited.truncated, true)
+    assert.equal(limited.stats.total, 2)
+
+    // stats 模式：对「direction=事业 + tags 工作」同一批 3 条统计（c1 hit、c2 miss、c4 pending），cases 为空
+    const st = await tool.execute({ action: 'stats', direction: '事业', tags: ['工作'], limit: 1 })
+    assert.equal(st.action, 'stats')
+    assert.equal(st.totalMatched, 3)
+    assert.equal(st.returned, 0)
+    assert.deepEqual(st.cases, [])
+    assert.equal(st.stats.total, 3)
+    assert.deepEqual(st.stats.byStatus, { pending: 1, hit: 1, miss: 1, void: 0 })
+    assert.deepEqual(st.stats.byKind, { liuyao: 3, meihua: 0, xiaoliuren: 0, ziwei: 0, lingqian: 0 })
+    assert.deepEqual(st.stats.topTags[0], { name: '工作', count: 3 })
+    assert.ok(renderDivinationCases(st).includes('状态分布'))
+
+    // 参数校验
+    await assert.rejects(() => tool.execute({ limit: 0 }), /limit/)
+    await assert.rejects(() => tool.execute({ since: '2026-02-30' }), /日期/)
+    await assert.rejects(() => tool.execute({ kind: 'tarot' }), /kind/)
+
+    // apply 默认注册第 11 个工具 divination_cases
+    const mod = await import('../lib/index.js')
+    const tools = new Map()
+    mod.apply({
+      tools: { get: n => tools.get(n), register: t => tools.set(t.name, t) },
+      logger: { info() {}, warn() {}, error() {} },
+      get: () => undefined,
+    }, undefined)
+    assert.equal(typeof tools.get('divination_cases')?.execute, 'function')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

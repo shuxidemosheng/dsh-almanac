@@ -156,4 +156,6 @@ export declare function renderPickPlan(value: {
     availableTerms?: string[];
     disclaimer?: string;
 }): string;
+/** 卦例库只读查询/统计工具的可读文本输出（0.42.0）。 */
+export declare function renderDivinationCases(value: import('./types.js').DivinationCasesToolResult): string;
 export {};

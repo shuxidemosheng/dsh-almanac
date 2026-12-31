@@ -729,3 +729,44 @@ export function renderPickPlan(value: {
   if (typeof value.disclaimer === 'string' && value.disclaimer !== '') lines.push(disclaimerLine(value.disclaimer))
   return lines.join('\n')
 }
+
+/** 卦例库只读查询/统计工具的可读文本输出（0.42.0）。 */
+export function renderDivinationCases(value: import('./types.js').DivinationCasesToolResult): string {
+  const lines: string[] = ['## ☯ 卦例库（只读）', '']
+  const st = value.stats
+  lines.push(
+    `命中 **${value.totalMatched}** 条`
+    + (value.action === 'list'
+      ? ` · 本次返回 ${value.returned} 条${value.truncated ? '（已达条数上限，可调大 limit 或加筛选条件缩小范围）' : ''}`
+      : '（统计模式，不展开明细；要明细改 action=list）'),
+  )
+  lines.push('')
+  lines.push(`状态分布（同一批命中）：待验 ${st.byStatus.pending} · 应验 ${st.byStatus.hit} · 未应 ${st.byStatus.miss} · 作废 ${st.byStatus.void}`)
+  const kindText = Object.entries(st.byKind).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join('、')
+  if (kindText !== '') lines.push(`卦类分布：${kindText}`)
+  if (st.byDirection.length > 0) {
+    lines.push(`方向分布（前 ${st.byDirection.length}）：${st.byDirection.map(b => `${b.name} ${b.count}`).join('、')}`)
+  }
+  if (st.topTags.length > 0) {
+    lines.push(`高频标签（前 ${st.topTags.length}）：${st.topTags.map(b => `${b.name}(${b.count})`).join('、')}`)
+  }
+  if (value.cases.length > 0) {
+    lines.push('')
+    lines.push('明细：')
+    const statusLabel: Record<string, string> = { pending: '待验', hit: '应验', miss: '未应', void: '作废' }
+    for (const entry of value.cases) {
+      const bits = [
+        `- [${statusLabel[entry.status] ?? entry.status}] ${entry.label}（${entry.at.slice(0, 10)}）`,
+        entry.direction !== undefined && entry.direction !== '' ? `方向：${entry.direction}` : '',
+        entry.question !== '' ? `所问：${entry.question}` : '',
+        entry.tags !== undefined && entry.tags.length > 0 ? `标签：${entry.tags.join('/')}` : '',
+        entry.note !== undefined && entry.note !== '' ? `备注：${entry.note}` : '',
+        entry.boardId !== undefined ? `盘面ID：${entry.boardId}` : '',
+      ].filter(Boolean)
+      lines.push(bits.join(' · '))
+    }
+  }
+  lines.push('')
+  lines.push(value.note)
+  return lines.join('\n')
+}
