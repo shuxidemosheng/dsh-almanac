@@ -24,6 +24,9 @@ import { join } from 'node:path'
  * 这里立刻变红；至于"装卦本身对不对"，由当初那次全量比对负责。
  */
 const LIUYAO_FIXTURE = JSON.parse(readFileSync(new URL('./fixtures/liuyao-64.json', import.meta.url), 'utf8'))
+// 外部基准（对拍证据入仓 2026-12-31）：bopo/najia 生成的 ref64、iztro 2.7.1 生成的紫微期望值
+const LIUYAO_REF64 = JSON.parse(readFileSync(new URL('./fixtures/liuyao-ref64.json', import.meta.url), 'utf8'))
+const ZIWEI_IZTRO = JSON.parse(readFileSync(new URL('./fixtures/ziwei-iztro.json', import.meta.url), 'utf8'))
 import { TRIGRAMS, makeHexagram } from '../lib/gua.js'
 import { buildZiwei } from '../lib/ziwei.js'
 import { fortuneDraw } from '../lib/fortune.js'
@@ -1409,6 +1412,22 @@ test('六爻渲染：爻名遵循"初九/九二/六三/上六"的通行写法', 
 test('六爻装卦：六十四卦夹具（宫位/世应/纳甲/六亲）逐卦比对', () => {
   let checked = 0
   for (const [mark, expected] of Object.entries(LIUYAO_FIXTURE)) {
+    const info = palaceOf(mark)
+    const lines = zhuangGua(mark)
+    assert.equal(info.palace, expected.p, `${mark} 宫`)
+    assert.equal(info.position, expected.n, `${mark} 宫位序号`)
+    assert.equal(info.shi, expected.s, `${mark} 世爻`)
+    assert.equal(info.ying, expected.y, `${mark} 应爻`)
+    assert.deepEqual(lines.map(line => line.ganZhi), expected.g, `${mark} 纳甲`)
+    assert.deepEqual(lines.map(line => line.liuQin), expected.q, `${mark} 六亲`)
+    checked += 1
+  }
+  assert.equal(checked, 64)
+})
+
+test('六爻装卦：外部基准 ref64（bopo/najia MIT，scripts/compare-liuyao-ref64.py 生成）逐卦零差异', () => {
+  let checked = 0
+  for (const [mark, expected] of Object.entries(LIUYAO_REF64)) {
     const info = palaceOf(mark)
     const lines = zhuangGua(mark)
     assert.equal(info.palace, expected.p, `${mark} 宫`)
@@ -3362,4 +3381,52 @@ test('时辰节律带（0.34.0）：与本人/亲友生肖冲合提示 + 发给�
   assert.ok(prompt.includes('10:00 签约'))
   assert.ok(prompt.includes('早子'))
   assert.ok(prompt.includes('不要断言'))
+})
+
+// —— 对拍证据入仓（2026-12-31）：紫微 iztro 2.7.1 外部基准夹具 ——
+
+test('紫微对拍 iztro 2.7.1（外部基准夹具）：星曜/庙旺/四化/十二神/大限/流年/小限逐盘逐宫一致', () => {
+  assert.equal(ZIWEI_IZTRO.cases.length, 7)
+  for (const exp of ZIWEI_IZTRO.cases) {
+    const [y, m, d] = exp.date.split('-').map(Number)
+    const chart = buildZiweiAtClock({
+      year: y, month: m, day: d, hour: exp.hour, minute: 0,
+      gender: exp.gender, ziweiYear: exp.ziweiYear,
+    })
+    const tag = `${exp.date} ${exp.hour}时 ${exp.gender}`
+    assert.equal(chart.wuXingJu, exp.wuXingJu, `${tag} 五行局`)
+    assert.equal(chart.mingGong, exp.mingGong, `${tag} 命宫`)
+    assert.equal(chart.shenGong, exp.shenGong, `${tag} 身宫`)
+    assert.equal(chart.mingZhu, exp.mingZhu, `${tag} 命主`)
+    assert.equal(chart.shenZhu, exp.shenZhu, `${tag} 身主`)
+    const ours = new Map(chart.palaces.map(palace => [palace.branch, palace]))
+    for (const ep of exp.palaces) {
+      const op = ours.get(ep.branch)
+      assert.ok(op, `${tag} 缺宫 ${ep.branch}`)
+      assert.equal(op.name, ep.name, `${tag} ${ep.branch} 宫名`)
+      assert.equal(op.ganZhi, ep.ganZhi, `${tag} ${ep.branch} 宫干支`)
+      assert.equal(op.changSheng, ep.changSheng, `${tag} ${ep.branch} 长生`)
+      assert.equal(op.boShi, ep.boShi, `${tag} ${ep.branch} 博士`)
+      assert.equal(op.jiangQian, ep.jiangQian, `${tag} ${ep.branch} 将前`)
+      assert.equal(op.suiQian, ep.suiQian, `${tag} ${ep.branch} 岁前`)
+      assert.equal(op.daxian, `${ep.daXian[0]}-${ep.daXian[1]}`, `${tag} ${ep.branch} 大限`)
+      const expStars = new Map([...ep.majorStars, ...ep.minorStars].map(star => [star.name, star]))
+      const expMajor = new Set(ep.majorStars.map(star => star.name))
+      const ourStars = new Map(op.stars.map(star => [star.name, star]))
+      assert.equal(ourStars.size, expStars.size, `${tag} ${ep.branch} 星数`)
+      for (const [name, os] of ourStars) {
+        const es = expStars.get(name)
+        assert.ok(es, `${tag} ${ep.branch} ${name} 不在 iztro`)
+        // 庙旺只对主星对拍（本仓库只标主星，辅煞不标）
+        if (expMajor.has(name)) assert.equal(os.brightness ?? '', es.brightness, `${tag} ${ep.branch} ${name} 庙旺`)
+        assert.equal(os.hua ?? '', es.hua, `${tag} ${ep.branch} ${name} 四化`)
+      }
+      for (const name of expStars.keys()) assert.ok(ourStars.has(name), `${tag} ${ep.branch} 缺星 ${name}`)
+    }
+    assert.equal(chart.liuNian.ganZhi, exp.liuNian.ganZhi, `${tag} 流年干支`)
+    assert.equal(chart.liuNian.age, exp.liuNian.age, `${tag} 虚岁`)
+    assert.equal(chart.liuNian.mingGong, exp.liuNian.mingGong, `${tag} 流年命宫`)
+    assert.deepEqual(chart.liuNian.siHua, exp.liuNian.siHua, `${tag} 流年四化`)
+    assert.deepEqual(chart.xiaoXian, exp.xiaoXian, `${tag} 小限`)
+  }
 })
