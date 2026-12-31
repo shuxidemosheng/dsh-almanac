@@ -3935,3 +3935,84 @@ test('divination_cases 只读查询/统计工具（第 181 条）：多维过滤
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+// —— 2026-12-31：八字流月（liuYue，按节换月，不需要 gender）——
+test('八字流月 collectLiuYue（第 182 条）：五虎遁五种年干全 12 月交叉核对、交节区间衔接、十神与不需要 gender', async () => {
+  const { collectLiuYue, buildBazi: bb } = await import('../lib/lunar-core.js')
+  const G = '甲乙丙丁戊己庚辛壬癸'
+  // 五虎遁口诀独立核对表：甲己之年丙作首、乙庚之岁戊为头、丙辛必定寻庚起、丁壬壬位顺行流、戊癸甲寅之上求
+  const startGanByYearGan = { 甲: '丙', 己: '丙', 乙: '戊', 庚: '戊', 丙: '庚', 辛: '庚', 丁: '壬', 壬: '壬', 戊: '甲', 癸: '甲' }
+  const cases = [[2024, '甲辰'], [2025, '乙巳'], [2026, '丙午'], [2027, '丁未'], [2028, '戊申']]
+  for (const [year, yearGz] of cases) {
+    const res = collectLiuYue(year, '甲', 1998)
+    assert.equal(res.year, year)
+    assert.equal(res.ganZhi, yearGz)
+    assert.equal(res.items.length, 12)
+    const branches = '寅卯辰巳午未申酉戌亥子丑'
+    const jieNames = ['立春', '惊蛰', '清明', '立夏', '芒种', '小暑', '立秋', '白露', '寒露', '立冬', '大雪', '小寒']
+    const startIdx = G.indexOf(startGanByYearGan[yearGz[0]])
+    for (let i = 0; i < 12; i += 1) {
+      const it = res.items[i]
+      assert.equal(it.ganZhi, `${G[(startIdx + i) % 10]}${branches[i]}`, `${year} 第 ${i + 1} 流月应合五虎遁`)
+      assert.equal(it.jie, jieNames[i])
+      assert.equal(it.branch, branches[i])
+      assert.equal(it.age, year - 1998 + 1)
+      assert.equal(it.wuXing.length, 2)
+      if (i > 0) assert.equal(it.startSolar, res.items[i - 1].endSolar, '相邻流月交节时刻必须首尾衔接')
+      assert.match(it.startSolar, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
+    }
+    // 首尾覆盖：立春在 2 月 3–5 日，最后丑月的 endSolar 为次年立春
+    assert.ok(res.items[0].startSolar.startsWith(`${year}-02-0`))
+    assert.ok(res.items[11].endSolar.startsWith(`${year + 1}-02-0`))
+  }
+  // 十神核对：甲日主见丙月干 = 食神，见壬月干 = 偏印
+  const jia2027 = collectLiuYue(2027, '甲', 1998)
+  assert.equal(jia2027.items[0].ganZhi, '壬寅')
+  assert.equal(jia2027.items[0].shiShen, '偏印')
+  const jia2024 = collectLiuYue(2024, '甲', 1998)
+  assert.equal(jia2024.items[0].ganZhi, '丙寅')
+  assert.equal(jia2024.items[0].shiShen, '食神')
+
+  // buildBazi：不需要 gender 也出流月；不传 liuYue 不出流月；年份/范围校验
+  const chartNoGender = bb({ year: 1998, month: 8, day: 23, hour: 14, liuYue: true, liuYueYear: 2027 })
+  assert.ok(chartNoGender.liuYue !== undefined)
+  assert.equal(chartNoGender.liuYue.items[0].age, 30) // 2027 - 1998 + 1
+  assert.ok(chartNoGender.notes.some(n => n.includes('流月') && n.includes('非农历初一')))
+  const chartDefault = bb({ year: 1998, month: 8, day: 23, hour: 14 })
+  assert.equal(chartDefault.liuYue, undefined)
+  assert.throws(() => collectLiuYue(0, '甲', 1998), /liuYueYear/)
+  assert.throws(() => collectLiuYue(2027.5, '甲', 1998), /liuYueYear/)
+})
+
+test('八字流月出口（第 183 条）：bazi_chart 工具与 handle 句柄透传、文本渲染、/bazi 流月斜杠命令', async () => {
+  const { renderBazi } = await import('../lib/render.js')
+  const mod = await import('../lib/index.js')
+  const tools = new Map()
+  mod.apply({
+    tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
+    logger: { info() {}, warn() {}, error() {} },
+    get: () => undefined,
+  }, undefined)
+  const bazi = tools.get('bazi_chart')
+  const direct = await bazi.execute({ year: 1998, month: 8, day: 23, hour: 14, liuYue: true, liuYueYear: 2027 })
+  assert.equal(direct.gender, undefined)
+  assert.equal(direct.liuYue.year, 2027)
+  assert.equal(direct.liuYue.items.length, 12)
+  assert.ok(renderBazi(direct).includes('**流月**'))
+  assert.ok(renderBazi(direct).includes('立春起 寅月'))
+
+  // 先不带任何开关排一次拿 handle，再用 handle + liuYue/liuYueYear 追问（验证 BAZI_FLAG_KEYS 透传）
+  const base = await bazi.execute({ year: 1998, month: 8, day: 23, hour: 14 })
+  const viaHandle = await bazi.execute({ handle: base.handle, liuYue: true, liuYueYear: 2027 })
+  assert.equal(viaHandle.liuYue.year, 2027)
+  assert.equal(viaHandle.liuYue.items.length, 12)
+
+  // /bazi 末尾加「流月」（不带性别）
+  const { registerCommands } = await import('../lib/commands.js')
+  const registered = new Map()
+  registerCommands({ get: () => ({ register: def => registered.set(def.name, def) }), logger: { warn() {} } })
+  const baziCmd = registered.get('bazi')
+  const r = await baziCmd.handler({ rawInput: '1998-08-23 14:30 流月' })
+  assert.equal(r.kind, 'success')
+  assert.ok(r.text.includes('**流月**'))
+})

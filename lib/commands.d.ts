@@ -25,6 +25,8 @@ export interface ParsedBaziArgs {
     gender?: 'male' | 'female';
     /** 附带流年（0.6.0）：需要性别，否则 buildBazi 会在 notes 里说明。 */
     liuNian?: boolean;
+    /** 附带流月（0.42.0）：不需要性别。 */
+    liuYue?: boolean;
 }
 /**
  * 解析 /bazi 的自由文本。识别：公历日期（1998-08-23 / 1998/8/23 / 1998年8月23日）、

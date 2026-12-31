@@ -18,7 +18,7 @@ import { hourBranchOrdinal } from './ganzhi-utils.js'
 import { adjustToStandardTime } from './solar-time.js'
 import type { SolarCorrectionOptions } from './solar-time.js'
 // CJS default interop：取整体对象再解构（不依赖 Node 对 CJS 的具名导出探测）。
-const { Solar, Lunar } = lunarPkg as { Solar: any; Lunar: any }
+const { Solar, Lunar, LunarUtil } = lunarPkg as { Solar: any; Lunar: any; LunarUtil: { SHI_SHEN: Record<string, string> } }
 
 /** 所有工具输出统一携带的免责声明。 */
 export const DISCLAIMER =
@@ -865,6 +865,13 @@ export interface BaziInput {
   liuNianFrom?: number
   /** 流年条数 1-10，默认 10。 */
   liuNianCount?: number
+  /**
+   * 附加流月（0.42.0）：**不需要 gender**（流月由流年干支与十二「节」交节决定，不依赖大运）。
+   * 返回 targetYear 年立春至次年立春前共 12 个流月的干支、十神与精确起止交节时刻，不含吉凶判断。
+   */
+  liuYue?: boolean
+  /** 流月所属流年的公历年（立春为界），默认今年（当前公历年）。 */
+  liuYueYear?: number
   /** 附称骨算命（0.6.0）：按年干支 + 农历月/日/时折钱相加，只给重量不算命。 */
   boneWeight?: boolean
   /** 附合婚比对（0.6.0）：对方生辰；只输出地支关系与五行分布，不打分。 */
@@ -937,6 +944,87 @@ function collectLiuNian(
     }
   }
   return items
+}
+
+const LIU_YUE_GAN_WUXING: Readonly<Record<string, string>> = {
+  甲: '木', 乙: '木', 丙: '火', 丁: '火', 戊: '土', 己: '土', 庚: '金', 辛: '金', 壬: '水', 癸: '水',
+}
+const LIU_YUE_ZHI_WUXING: Readonly<Record<string, string>> = {
+  子: '水', 丑: '土', 寅: '木', 卯: '木', 辰: '土', 巳: '火',
+  午: '火', 未: '土', 申: '金', 酉: '金', 戌: '土', 亥: '水',
+}
+
+/** 把 lunar-javascript 的 Solar 时刻加上若干分钟（用 UTC 毫秒运算避免本地时区/DST 干扰），再取 Lunar。 */
+function lunarAfterMinutes(s: any, minutes: number): any {
+  const ms = Date.UTC(s.getYear(), s.getMonth() - 1, s.getDay(), s.getHour(), s.getMinute()) + minutes * 60_000
+  const d = new Date(ms)
+  return Solar.fromYmdHms(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), 0).getLunar()
+}
+
+/** 把 Solar 格式化成 YYYY-MM-DD HH:mm。 */
+function fmtSolarMinute(s: any): string {
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${s.getYear()}-${pad(s.getMonth())}-${pad(s.getDay())} ${pad(s.getHour())}:${pad(s.getMinute())}`
+}
+
+/**
+ * 收集指定流年的 12 个流月（0.42.0）：从 targetYear 年「立春」交节时刻起到次年「立春」交节时刻前，
+ * 依次按十二「节」（立春、惊蛰、清明、立夏、芒种、小暑、立秋、白露、寒露、立冬、大雪、小寒）换月。
+ *
+ * 口径要点：
+ * - **按节换月，不按农历初一换月**（惊蛰换卯月，不是二月初一换卯月），与八字月柱同口径；
+ * - 区间左闭右开：交节时刻起算入本流月，下一「节」交节时刻起算入下一流月；
+ * - 月干支用交节后 2 分钟的 `getMonthInGanZhiExact()` 取（避免卡在交节整分边界），与五虎遁结果一致；
+ * - 十神取流月天干对日主天干的 `LunarUtil.SHI_SHEN`（与 buildBazi 十神表同源）；
+ * - 不需要 gender（不依赖大运），只给客观数据，不含吉凶判断。
+ */
+export function collectLiuYue(
+  targetYear: number,
+  dayGan: string,
+  birthSolarYear: number,
+): { year: number; ganZhi: string; items: import('./types.js').LiuYueItem[] } {
+  if (!Number.isInteger(targetYear) || targetYear < 1 || targetYear > 9999) {
+    throw new Error(`liuYueYear must be an integer year 1-9999, got ${String(targetYear)}`)
+  }
+  if (!(dayGan in LIU_YUE_GAN_WUXING)) {
+    throw new Error(`dayGan must be a valid Heavenly Stem (甲乙丙丁戊己庚辛壬癸), got "${dayGan}"`)
+  }
+  // 1 月 1 日必在当年立春之前（立春恒在 2 月 3–5 日），由此向后找第一个「节」直到立春
+  let cursorLunar = Solar.fromYmd(targetYear, 1, 1).getLunar()
+  let jie = cursorLunar.getNextJie(false)
+  let guard = 0
+  while (jie.getName() !== '立春') {
+    cursorLunar = lunarAfterMinutes(jie.getSolar(), 1)
+    jie = cursorLunar.getNextJie(false)
+    guard += 1
+    if (guard > 4) throw new Error('failed to locate 立春 jie for liuYue')
+  }
+  // 流年干支取立春交节后 2 分钟的 getYearInGanZhiExact()（立春换年口径）
+  const liuNianGanZhi = lunarAfterMinutes(jie.getSolar(), 2).getYearInGanZhiExact() as string
+  const age = targetYear - birthSolarYear + 1
+  const items: import('./types.js').LiuYueItem[] = []
+  let curJie = jie
+  for (let i = 0; i < 12; i += 1) {
+    const nextLunar = lunarAfterMinutes(curJie.getSolar(), 1)
+    const nextJie = nextLunar.getNextJie(false)
+    const startSolar = curJie.getSolar()
+    const sample = lunarAfterMinutes(startSolar, 2)
+    const ganZhi = sample.getMonthInGanZhiExact() as string
+    const monthGan = ganZhi.slice(0, 1)
+    const branch = ganZhi.slice(1, 2)
+    items.push({
+      jie: curJie.getName() as string,
+      branch,
+      ganZhi,
+      wuXing: `${LIU_YUE_GAN_WUXING[monthGan]}${LIU_YUE_ZHI_WUXING[branch]}`,
+      shiShen: String(LunarUtil.SHI_SHEN[`${dayGan}${monthGan}`] ?? ''),
+      startSolar: fmtSolarMinute(startSolar),
+      endSolar: fmtSolarMinute(nextJie.getSolar()),
+      age,
+    })
+    curJie = nextJie
+  }
+  return { year: targetYear, ganZhi: liuNianGanZhi, items }
 }
 
 /** 排八字。历法/日期/时辰校验失败抛友好错误；性别给定时附起运与大运。 */
@@ -1121,6 +1209,15 @@ export function buildBazi(input: BaziInput): import('./types.js').BaziChart {
   } else if (input.liuNian === true) {
     // 没有性别就没有大运，也就取不到流年——明确告知而不是静默返回空。
     notes.push('流年需要性别（gender）才能排大运；未提供 gender，本次不输出流年。')
+  }
+
+  // 流月（0.42.0）：只取决于流年干支与十二「节」交节，**不需要 gender**；与流年开关相互独立。
+  if (input.liuYue === true) {
+    const targetYear = input.liuYueYear ?? new Date().getFullYear()
+    const dayGan = pillars.day.slice(0, 1)
+    const birthSolarYear = solar.getYear() as number
+    result.liuYue = collectLiuYue(targetYear, dayGan, birthSolarYear)
+    notes.push(`流月（${targetYear} 流年 ${result.liuYue.ganZhi}）按十二「节」交节时刻换月（非农历初一），区间为立春起至次年立春前；月干十神相对日主 ${dayGan} 计算，只给客观干支序列，不含吉凶判断。`)
   }
 
   // 称骨（0.6.0）：只做"查表相加"，歌诀不内置（各抄本用字差异大，凭记忆录入等于伪造文本）。

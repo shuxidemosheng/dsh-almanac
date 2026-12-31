@@ -43,6 +43,8 @@ export interface ParsedBaziArgs {
   gender?: 'male' | 'female'
   /** 附带流年（0.6.0）：需要性别，否则 buildBazi 会在 notes 里说明。 */
   liuNian?: boolean
+  /** 附带流月（0.42.0）：不需要性别。 */
+  liuYue?: boolean
 }
 
 /**
@@ -65,6 +67,8 @@ export function parseBaziArgs(raw: string): ParsedBaziArgs {
 
   // 流年开关（0.6.0）。
   if (/流年|liunian/i.test(text)) args.liuNian = true
+  // 流月开关（0.42.0，不需要性别）。
+  if (/流月|liuyue/i.test(text)) args.liuYue = true
 
   // 日期：ISO / 斜杠 / 中文年月日；"年"后可带"闰"字（农历闰月，月份转负数）。
   const dateMatch = text.match(
@@ -211,18 +215,19 @@ function buildCommands(): CommandSpec[] {
     },
     {
       name: 'bazi',
-      description: '排八字：/bazi 1998-08-23 14:30 男（支持 1998年8月23日14点半、农历关键词；末尾加"流年"附十年流年）',
-      hint: '出生日期 [时间] [男/女] [农历] [流年]',
+      description: '排八字：/bazi 1998-08-23 14:30 男（支持 1998年8月23日14点半、农历关键词；末尾加"流年"附十年流年、加"流月"附当年十二流月）',
+      hint: '出生日期 [时间] [男/女] [农历] [流年] [流月]',
       run(rawInput) {
         // 解构后窄化：可选字段收窄成 number 再传给 buildBazi。
-        const { year, month, day, hour, minute, calendar, gender, liuNian } = parseBaziArgs(rawInput)
+        const { year, month, day, hour, minute, calendar, gender, liuNian, liuYue } = parseBaziArgs(rawInput)
         if (year === undefined || month === undefined || day === undefined) {
           return [
-            '用法：/bazi 出生日期 [时间] [男/女] [农历] [流年]',
+            '用法：/bazi 出生日期 [时间] [男/女] [农历] [流年] [流月]',
             '例：/bazi 1998-08-23 14:30 男',
             '例：/bazi 1998年8月23日14点半 男',
             '例：/bazi 农历 1998年7月2日 14点 女',
             '例：/bazi 1998-08-23 14:30 男 流年（附未来十年流年干支）',
+            '例：/bazi 1998-08-23 14:30 流月（附当年立春起十二流月，无需性别）',
             '没有时辰也能排（时柱按占位计算并标注不可靠），但建议带时间。',
           ].join('\n')
         }
@@ -230,6 +235,8 @@ function buildCommands(): CommandSpec[] {
           year, month, day, hour, minute, calendar, gender,
           // 流年必须有性别（挂在大运下）；没有性别时 buildBazi 会在 notes 里说明
           ...(liuNian === true ? { liuNian: true, liuNianFrom: new Date().getFullYear(), liuNianCount: 10 } : {}),
+          // 流月不需要性别（按流年干支与十二节交节推算）
+          ...(liuYue === true ? { liuYue: true } : {}),
         }))
       },
     },

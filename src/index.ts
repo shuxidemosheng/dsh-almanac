@@ -174,6 +174,7 @@ const DESCRIBE_BAZI = 'BaZi (八字/四柱) chart from a birth date (+ optional 
   + 'Without `hour` the hour pillar is a 12:00 placeholder flagged unreliable — ask the user for birth time first, then call. '
   + 'Pass `liuNian: true` (requires `gender`) to also get future yearly pillars (流年: year/age/ganZhi/the DaYun segment). '
   + '`liuNian` returns objective data only — never invent a fortune rating from it. '
+  + 'Pass `liuYue: true` (NO gender required; target year via `liuYueYear`) to get 12 流月 for that 流年 (立春 to next 立春, switching at exact 节 solar-term moments, not lunar month 1) with ganZhi/wuXing/shiShen and start/end times. '
   + '`boneWeight: true` adds 称骨算命, which only sums the traditional weight table (no verse: copies differ). '
   + '`partner: {...}` adds 合婚, reporting only branch relations and WuXing distribution — '
   + 'never turn that into "you two are compatible/incompatible". '
@@ -721,7 +722,7 @@ const BAZI_CORE_KEYS = [
 ] as const
 
 /** 输出模式开关：只按本次入参决定，不从句柄继承（否则上次开了 ziwei，这次会莫名带上）。 */
-const BAZI_FLAG_KEYS = ['liuNian', 'liuNianFrom', 'liuNianCount', 'boneWeight', 'partner', 'ziwei', 'ziweiLeapMonth'] as const
+const BAZI_FLAG_KEYS = ['liuNian', 'liuNianFrom', 'liuNianCount', 'liuYue', 'liuYueYear', 'boneWeight', 'partner', 'ziwei', 'ziweiLeapMonth'] as const
 
 const BAZI_HANDLE_LIMIT = 64
 const baziHandles = new Map<string, BaziInput>()
@@ -855,6 +856,14 @@ function buildBaziTool(toolName: string) {
       liuNianCount: {
         type: 'integer',
         description: 'How many 流年 to return, 1-10 (default 10).',
+      },
+      liuYue: {
+        type: 'boolean',
+        description: 'When true, add 流月 (12 monthly pillars for one 流年, target year via liuYueYear, default current year): each item has 起止「节」交节时刻 startSolar/endSolar, 节名 jie, 月支 branch, 月干支 ganZhi, 五行 wuXing, 相对日主的月干十神 shiShen, 所属流年虚岁 age. Does NOT require gender (unlike liuNian). Objective data only — never rate fortune from it.',
+      },
+      liuYueYear: {
+        type: 'integer',
+        description: 'Target 流年 solar year for 流月 (only when `liuYue: true`; default current year; 立春 as year boundary).',
       },
       boneWeight: {
         type: 'boolean',
@@ -1027,6 +1036,33 @@ function buildBaziTool(toolName: string) {
                 age: { type: 'integer', required: true },
                 ganZhi: { type: 'string', required: true },
                 daYunGanZhi: { type: 'string', required: true },
+              },
+            },
+          },
+          // 0.42.0 可选字段：流月（请求 liuYue 时出现，不需要 gender；立春至次年立春共 12 个流月）
+          liuYue: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              year: { type: 'integer', required: true },
+              ganZhi: { type: 'string', required: true },
+              items: {
+                type: 'array',
+                required: true,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    jie: { type: 'string', required: true },
+                    branch: { type: 'string', required: true },
+                    ganZhi: { type: 'string', required: true },
+                    wuXing: { type: 'string', required: true },
+                    shiShen: { type: 'string', required: true },
+                    startSolar: { type: 'string', required: true },
+                    endSolar: { type: 'string', required: true },
+                    age: { type: 'integer', required: true },
+                  },
+                },
               },
             },
           },

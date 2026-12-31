@@ -707,6 +707,26 @@ export interface LiuNianItem {
   daYunGanZhi: string
 }
 
+/** 流月条目（0.42.0）：按十二「节」交节时刻换月，只给客观数据，不含吉凶判断。 */
+export interface LiuYueItem {
+  /** 本流月起始「节」名（立春 / 惊蛰 / … / 小寒） */
+  jie: string
+  /** 流月月支（寅 / 卯 / … / 丑） */
+  branch: string
+  /** 流月干支（如 "壬寅"） */
+  ganZhi: string
+  /** 干支五行两字（如 "水木"） */
+  wuXing: string
+  /** 流月天干相对日主天干的十神（如 "正财"） */
+  shiShen: string
+  /** 起始「节」交节时刻 YYYY-MM-DD HH:mm（含该时刻） */
+  startSolar: string
+  /** 下一「节」交节时刻 YYYY-MM-DD HH:mm（不含该时刻，流月区间左闭右开） */
+  endSolar: string
+  /** 所属流年虚岁（targetYear - 出生公历年 + 1；丑月落在次年 1 月仍属本流年） */
+  age: number
+}
+
 export interface BaziChart {
   /** 输入历法 solar | lunar */
   calendar: string
@@ -754,6 +774,8 @@ export interface BaziChart {
   }
   /** 流年（0.6.0）：仅提供 gender 且请求 liuNian 时出现，只含客观干支 */
   liuNian?: LiuNianItem[]
+  /** 流月（0.42.0）：请求 liuYue 时出现，**不需要 gender**；从 targetYear 立春至次年立春共 12 个流月（按节换月） */
+  liuYue?: { year: number; ganZhi: string; items: LiuYueItem[] }
   /** 称骨（0.6.0）：请求 boneWeight 时出现，只含分项重量与合计 */
   boneWeight?: BoneWeightResult
   /** 合婚（0.6.0）：提供 partner 时出现，只含关系与五行分布 */

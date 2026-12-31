@@ -175,6 +175,13 @@ export interface BaziInput {
     liuNianFrom?: number;
     /** 流年条数 1-10，默认 10。 */
     liuNianCount?: number;
+    /**
+     * 附加流月（0.42.0）：**不需要 gender**（流月由流年干支与十二「节」交节决定，不依赖大运）。
+     * 返回 targetYear 年立春至次年立春前共 12 个流月的干支、十神与精确起止交节时刻，不含吉凶判断。
+     */
+    liuYue?: boolean;
+    /** 流月所属流年的公历年（立春为界），默认今年（当前公历年）。 */
+    liuYueYear?: number;
     /** 附称骨算命（0.6.0）：按年干支 + 农历月/日/时折钱相加，只给重量不算命。 */
     boneWeight?: boolean;
     /** 附合婚比对（0.6.0）：对方生辰；只输出地支关系与五行分布，不打分。 */
@@ -196,6 +203,22 @@ export interface BaziInput {
     /** 紫微流年目标公历年（0.40.0，可选，默认当前年）：决定 liuNian / xiaoXian 输出。 */
     ziweiYear?: number;
 }
+/**
+ * 收集指定流年的 12 个流月（0.42.0）：从 targetYear 年「立春」交节时刻起到次年「立春」交节时刻前，
+ * 依次按十二「节」（立春、惊蛰、清明、立夏、芒种、小暑、立秋、白露、寒露、立冬、大雪、小寒）换月。
+ *
+ * 口径要点：
+ * - **按节换月，不按农历初一换月**（惊蛰换卯月，不是二月初一换卯月），与八字月柱同口径；
+ * - 区间左闭右开：交节时刻起算入本流月，下一「节」交节时刻起算入下一流月；
+ * - 月干支用交节后 2 分钟的 `getMonthInGanZhiExact()` 取（避免卡在交节整分边界），与五虎遁结果一致；
+ * - 十神取流月天干对日主天干的 `LunarUtil.SHI_SHEN`（与 buildBazi 十神表同源）；
+ * - 不需要 gender（不依赖大运），只给客观数据，不含吉凶判断。
+ */
+export declare function collectLiuYue(targetYear: number, dayGan: string, birthSolarYear: number): {
+    year: number;
+    ganZhi: string;
+    items: import('./types.js').LiuYueItem[];
+};
 /** 排八字。历法/日期/时辰校验失败抛友好错误；性别给定时附起运与大运。 */
 export declare function buildBazi(input: BaziInput): import('./types.js').BaziChart;
 /**
