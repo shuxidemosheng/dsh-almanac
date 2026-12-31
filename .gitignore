@@ -6,4 +6,6 @@ node_modules/
 assets/*
 !assets/screenshots/
 !assets/icon-512.png
+!assets/art/
+!assets/CREDITS.md
 HANDOFF.md

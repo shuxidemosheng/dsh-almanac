@@ -1,0 +1,55 @@
+{
+  "note": "All images are CC0 (public domain dedication) from Cleveland Museum of Art Open Access; share_license_status verified via openaccess-api.clevelandart.org on 2026-12-18.",
+  "images": [
+    {
+      "file": "assets/art/art-mountains.webp",
+      "id": 160137,
+      "accession_number": "1997.95",
+      "title": "Mountains of the Immortals",
+      "creators": [
+        "Chen Ruyan (Chinese, c. 1331–1371)",
+        "Ni Zan (Chinese, 1301–1374)"
+      ],
+      "creation_date": "1300–1370",
+      "type": "Painting",
+      "culture": "China, Yuan dynasty (1271-1368)",
+      "share_license_status": "CC0",
+      "museum_url": "https://clevelandart.org/art/1997.95",
+      "image_url": "https://openaccess-cdn.clevelandart.org/1997.95/1997.95_web.jpg",
+      "retrieved": "2026-12-18",
+      "processing": "cropped mounting borders, resized to 640px wide, WebP quality 66"
+    },
+    {
+      "file": "assets/art/art-deities.webp",
+      "id": 163119,
+      "accession_number": "2004.1.21",
+      "title": "Album of Daoist and Buddhist Themes: Procession of Daoist Deities: Leaf 21",
+      "creators": [],
+      "creation_date": "1200s",
+      "type": "Painting",
+      "culture": "China, Southern Song dynasty (1127-1279)",
+      "share_license_status": "CC0",
+      "museum_url": "https://clevelandart.org/art/2004.1.21",
+      "image_url": "https://openaccess-cdn.clevelandart.org/2004.1.21/2004.1.21_web.jpg",
+      "retrieved": "2026-12-18",
+      "processing": "cropped gray borders, resized to 420px wide, WebP quality 70"
+    },
+    {
+      "file": "assets/art/art-landscape.webp",
+      "id": 149613,
+      "accession_number": "1979.27.1.7",
+      "title": "Paintings after Ancient Masters: Daoist and Crane in Autumn Landscape",
+      "creators": [
+        "Chen Hongshou (Chinese, 1598/99–1652)"
+      ],
+      "creation_date": "1598–1652",
+      "type": "Painting",
+      "culture": "China, Ming dynasty (1368–1644)",
+      "share_license_status": "CC0",
+      "museum_url": "https://clevelandart.org/art/1979.27.1.7",
+      "image_url": "https://openaccess-cdn.clevelandart.org/1979.27.1.7/1979.27.1.7_web.jpg",
+      "retrieved": "2026-12-18",
+      "processing": "cropped mounting borders (25,107)-(707,854), resized to 640px wide, WebP quality 60"
+    }
+  ]
+}
