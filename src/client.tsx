@@ -133,6 +133,8 @@ interface UiState {
   revealCollapsedDate?: string
   /** 开发者视角（0.5.0）：卡片是否展示宜忌的开发语义翻译，默认关，记在本机。 */
   developerView: boolean
+  /** 提醒时自动展开卡片（默认开）：到点时自动取消隐藏/最小化；关闭后只记横幅与弹系统通知，不改卡片显隐。 */
+  reminderAutoExpand: boolean
   /** 视图（0.5.0 日/月；0.16.0 加年度回顾；0.18.0 加日程；0.20.0 加月度小结/年度信；0.32.0 加「与我」）：日卡 / 月历 / 年度回顾 / 日程 / 月度小结 / 年度信 / 我的黄历。 */
   view: 'day' | 'month' | 'year' | 'events' | 'summary' | 'letter' | 'me' | 'pick' | 'checkin'
 }
@@ -149,6 +151,8 @@ function loadState(): UiState {
         hidden: parsed.hidden === true,
         minimized: parsed.minimized === true,
         developerView: parsed.developerView === true,
+        // 缺省视为 true（与旧版「提醒强制展开」行为一致），只有明确存 false 才关
+        reminderAutoExpand: parsed.reminderAutoExpand !== false,
         view: parsed.view === 'month' ? 'month'
           : parsed.view === 'year' ? 'year'
             : parsed.view === 'events' ? 'events'
@@ -170,7 +174,7 @@ function loadState(): UiState {
       }
     }
   } catch { /* localStorage 不可用或损坏：用默认值 */ }
-  return { hidden: false, minimized: false, developerView: false, view: 'day', geom: { ...DEF_GEOM } }
+  return { hidden: false, minimized: false, developerView: false, reminderAutoExpand: true, view: 'day', geom: { ...DEF_GEOM } }
 }
 
 const uiStore = (() => {
@@ -580,9 +584,12 @@ function writeNotified(map: Record<string, boolean>): void {
  * - 旧宿主 / RPC 不可用时（本地兜底）：页面同时尝试浏览器 Notification。
  */
 function showReminder(text: string, options?: { system?: boolean }): void {
-  // 1) 横幅保底：若卡片被收起/隐藏，自动展开，确保用户看得到
+  // 1) 横幅保底：默认在卡片被收起/隐藏时自动展开确保用户看得到；
+  //    用户可在日程页关闭「提醒自动展开」偏好（reminderAutoExpand），关闭后只记录横幅不改显隐。
   try {
-    uiStore.set({ hidden: false, minimized: false }, { persist: true })
+    if (uiStore.getSnapshot().reminderAutoExpand !== false) {
+      uiStore.set({ hidden: false, minimized: false }, { persist: true })
+    }
   } catch { /* 忽略 */ }
   reminderBannerStore.show(text)
   if (options?.system === false) return
@@ -4858,6 +4865,8 @@ function EventsView({ palette, snapshot, onBack }: {
   const [editingId, setEditingId] = useState<string | null>(null)
   // 仅用于「测试提醒」后刷新系统通知权限文案
   const [, setPermTick] = useState(0)
+  // 提醒时是否自动展开卡片（持久化在 uiStore；本地 state 驱动按钮文字刷新）
+  const [autoExpand, setAutoExpand] = useState<boolean>(() => uiStore.getSnapshot().reminderAutoExpand !== false)
   // 0.31.0：日程列表筛选（关键词搜标题/备注 + 日期筛选）
   const [filterText, setFilterText] = useState('')
   const [filterDate, setFilterDate] = useState('')
@@ -5062,6 +5071,18 @@ function EventsView({ palette, snapshot, onBack }: {
               title="立即触发一条测试提醒（卡片横幅 + 尝试系统通知）"
               style={{ border: 'none', background: 'transparent', color: palette.seal, cursor: 'pointer', fontSize: 10, padding: 0, textDecoration: 'underline' }}
             >测试提醒</button>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !autoExpand
+                setAutoExpand(next)
+                try { uiStore.set({ reminderAutoExpand: next }, { persist: true }) } catch { /* 忽略持久化失败 */ }
+              }}
+              aria-pressed={autoExpand}
+              title="开启：到点提醒时若卡片被收起或隐藏，会自动展开确保看到横幅；关闭：保持卡片当前显隐（系统通知不受影响）"
+              style={{ border: 'none', background: 'transparent', color: autoExpand ? palette.seal : secondary, cursor: 'pointer', fontSize: 10, padding: 0, textDecoration: 'underline' }}
+            >{autoExpand ? '提醒自动展开：开' : '提醒自动展开：关'}</button>
           </div>
           <div style={{ marginTop: 2, fontSize: 10, lineHeight: 1.6, color: secondary }}>
             后台提醒：宿主进程每 20 秒检查一次，窗口关闭到托盘后仍会弹系统通知；彻底退出应用后不提醒（重新打开时 24 小时内错过提醒补一次）。
