@@ -103,7 +103,14 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "lib",
+    "lib/index.js",
+    "lib/skill-entry.js",
+    "lib/client.js",
+    "lib/index.d.ts",
+    "lib/types.d.ts",
+    "lib/quotes.d.ts",
+    "lib/skill-entry.d.ts",
+    "lib/client.d.ts",
     "data",
     "skills",
     "locale",
@@ -112,9 +119,7 @@
     "cordis.patch.yml",
     "assets/art",
     "assets/CREDITS.md",
-    "assets/icon-512.png",
-    "!lib/art-assets.js",
-    "!lib/art-assets.d.ts"
+    "assets/icon-512.png"
   ],
   "icon": "icon.svg",
   "publishConfig": {

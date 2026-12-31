@@ -12,7 +12,7 @@ import { palaceOf } from '../lib/najia.js'
 import { zhuangGua } from '../lib/najia.js'
 import { renderLiuyao } from '../lib/render.js'
 import { dayGanOf } from '../lib/lunar-core.js'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -3626,5 +3626,40 @@ test('monthOfYmd（2026-12-31）：日期选择器初始定位月的解析与非
   // 格式不符 / 溢出日期 → null（调用方回退到今天）
   for (const bad of ['', '2026-1-5', '2026/12/31', '2026-13-01', '2026-00-10', '2026-02-30', '2025-02-29', '2026-04-31', 'abc']) {
     assert.equal(monthOfYmd(bad), null, bad)
+  }
+})
+
+// —— 2026-12-31：npm 发布包 files 白名单自洽（收窄 files 后防漏配）——
+test('npm 包 files 白名单（2026-12-31）：只含入口 bundle 与类型闭包，不含 tsc 模块 js，且类型引用闭环', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  const files = pkg.files
+  assert.ok(Array.isArray(files) && !files.includes('lib'), 'files 不应再包含裸 lib 目录（会把未使用的 tsc 模块 js 打入包内）')
+  // 磁盘上 tsc 编出的 lib/*.js 里，只允许 3 个入口 bundle 出现在白名单（其余模块已内联进 bundle）
+  const libJsInFiles = files.filter(f => f.startsWith('lib/') && f.endsWith('.js'))
+  assert.deepEqual([...libJsInFiles].sort(), ['lib/client.js', 'lib/index.js', 'lib/skill-entry.js'])
+  // 磁盘上的 .d.ts 允许引用但不必全部入包；入包的 .d.ts 所引用的每个相对 .d.ts 也必须在 files 列表内
+  const entryTypes = ['lib/index.d.ts', 'lib/skill-entry.d.ts', 'lib/client.d.ts']
+  for (const e of entryTypes) assert.ok(files.includes(e), `缺少类型入口 ${e}`)
+  const seen = new Set()
+  const queue = [...entryTypes]
+  while (queue.length > 0) {
+    const f = queue.pop()
+    if (seen.has(f)) continue
+    seen.add(f)
+    assert.ok(files.includes(f), `类型闭包文件 ${f} 未列入 files`)
+    const text = readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')
+    for (const m of text.matchAll(/["'](\.\/[^"']+)["']/g)) {
+      const next = m[1].replace(/^\.\//, 'lib/').replace(/\.js$/, '.d.ts')
+      if (existsSync(new URL(`../${next}`, import.meta.url))) queue.push(next)
+    }
+  }
+  // exports 指向 ./lib/ 的目标也必须都在包内
+  for (const val of Object.values(pkg.exports)) {
+    if (typeof val === 'string') continue
+    for (const target of Object.values(val)) {
+      if (typeof target === 'string' && target.startsWith('./lib/') && !target.includes('*')) {
+        assert.ok(files.includes(target.slice(2)), `exports 目标 ${target} 未列入 files`)
+      }
+    }
   }
 })
