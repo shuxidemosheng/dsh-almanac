@@ -21,16 +21,42 @@ export interface EvidenceCard {
   title: string
   /** 速览行：盘面事实（label: value） */
   rows: EvidenceRow[]
+  /** 盘面明细（纯文本行，如六爻逐爻明细、紫微十二宫一览、灵签签诗；可无） */
+  details?: string[]
   /** 依据：每条事实的规则 / 口径 / 来源 */
   basis: string[]
-  /** 可复制纯文本：标题 + 速览行 + 依据 */
+  /** 可复制纯文本：标题 + 速览行 + 明细 + 依据 */
   text: string
+  /** 导出文件名基（不含扩展名），如 "liuyao-雷火丰" */
+  fileBase: string
 }
 
-/** 拼装卡片：text 由 title/rows/basis 生成，保证复制文本与展示内容一致。 */
-function assemble(title: string, rows: EvidenceRow[], basis: string[]): EvidenceCard {
-  const text = [`【${title}】`, ...rows.map(row => `${row.label}：${row.value}`), '依据：', ...basis.map(line => `- ${line}`)].join('\n')
-  return { title, rows, basis, text }
+/** 拼装卡片：text 由 title/rows/details/basis 生成，保证复制文本与展示内容一致。 */
+function assemble(title: string, rows: EvidenceRow[], basis: string[], details: string[] | undefined, fileBase: string): EvidenceCard {
+  const parts: string[] = [`【${title}】`, ...rows.map(row => `${row.label}：${row.value}`)]
+  if (details !== undefined && details.length > 0) parts.push('详情：', ...details)
+  parts.push('依据：', ...basis.map(line => `- ${line}`))
+  return { title, rows, ...(details === undefined || details.length === 0 ? {} : { details }), basis, text: parts.join('\n'), fileBase }
+}
+
+/** 导出用免责声明（与工具输出口径一致）。 */
+export const EVIDENCE_DISCLAIMER = '传统术数 / 民俗内容，仅供娱乐与参考，不构成任何决策依据。'
+
+/**
+ * 把证据卡转成 Markdown（导出 .md 用）：
+ * `# 标题`、速览列表、`## 详情`、`## 依据`、末尾免责引用。纯函数，便于测试。
+ */
+export function markdownOf(card: EvidenceCard): string {
+  const lines: string[] = [`# ${card.title}`, '']
+  for (const row of card.rows) lines.push(`- **${row.label}**：${row.value}`)
+  if (card.details !== undefined && card.details.length > 0) {
+    lines.push('', '## 详情', '')
+    for (const detail of card.details) lines.push(detail)
+  }
+  lines.push('', '## 依据', '')
+  for (const line of card.basis) lines.push(`- ${line}`)
+  lines.push('', `> ${EVIDENCE_DISCLAIMER}`)
+  return `${lines.join('\n')}\n`
 }
 
 /** 爻位名（自初爻起，与 src/najia.ts 的 LINE_ORDINALS 同序）。 */
@@ -67,7 +93,13 @@ export function liuyaoEvidenceCard(result: LiuyaoResult): EvidenceCard {
       : `推导链：共 ${trace.length} 步（${trace.map(step => step.label).join(' → ')}），可在下方「推导链」逐项核对。`,
     solarTimeBasis(result.solarTime, '未填经度：按钟表时间起卦（未做真太阳时校正）。'),
   ]
-  return assemble('六爻 · 盘面速览', rows, basis)
+  const details: string[] = [
+    '六爻明细（自下而上）：',
+    ...result.lines.map(line =>
+      `${LINE_ORDINALS[line.position - 1] ?? `第${line.position}爻`} ${line.description}（${line.value}）${line.moving ? ' 动' : ''} · 纳甲 ${line.ganZhi}（${line.wuXing}）· 六亲 ${line.liuQin} · 六神 ${line.liuShen}${line.shiYing === undefined ? '' : ` · ${line.shiYing}`}`,
+    ),
+  ]
+  return assemble('六爻 · 盘面速览', rows, basis, details, `liuyao-${result.original.name}`)
 }
 
 /** 梅花易数 · 盘面速览。 */
@@ -92,7 +124,12 @@ export function meihuaEvidenceCard(result: MeihuaResult): EvidenceCard {
     '体用：动爻所在为用卦、另一为体卦；体用关系按五行生克（比和 / 生 / 克）给出。',
     solarTimeBasis(result.solarTime, '未填经度：按钟表时间起卦（未做真太阳时校正）。'),
   ]
-  return assemble('梅花易数 · 盘面速览', rows, basis)
+  const details: string[] = [
+    `本卦 ${result.original.name}（${result.original.symbol}）六爻：${result.original.lines}（自下而上，1 阳 0 阴）`,
+    `互卦 ${result.mutual.name}（${result.mutual.symbol}）：${result.mutual.lines}`,
+    `变卦 ${result.changed.name}（${result.changed.symbol}）：${result.changed.lines}`,
+  ]
+  return assemble('梅花易数 · 盘面速览', rows, basis, details, `meihua-${result.original.name}`)
 }
 
 /** 小六壬 · 盘面速览。 */
@@ -111,7 +148,8 @@ export function xiaoliurenEvidenceCard(result: XiaoLiuRenResult): EvidenceCard {
     '闰月按本月计。',
     solarTimeBasis(result.solarTime, '未填经度：按钟表时间起课（未做真太阳时校正）。'),
   ]
-  return assemble('小六壬 · 盘面速览', rows, basis)
+  const details: string[] = [`落宫断语（通行本）：${result.result.verse}`]
+  return assemble('小六壬 · 盘面速览', rows, basis, details, `xiaoliuren-${result.result.name}`)
 }
 
 /** 紫微盘面速览的输入上下文（面板上有、ZiweiChart 里没有的展示信息）。 */
@@ -174,7 +212,25 @@ export function ziweiEvidenceCard(chart: ZiweiChart, context?: ZiweiEvidenceCont
     '星曜、庙旺（仅主星）、四化、四层十二神、大限、流年、小限已与 iztro 2.7.1 逐盘对拍（0.40.0）；辅煞不标庙旺。',
     '大限：局数起运、每宫 10 年、阳男阴女顺 / 阴男阳女逆；流年命宫 = 流年地支所在宫；小限：年支三合起 1 岁宫、男顺女逆；自化/飞化按宫干四化，来因宫 = 宫干与生年干相同的宫。',
   ]
-  return assemble('紫微斗数 · 盘面速览', rows, basis)
+  const details: string[] = chart.palaces.map(palace => {
+    const stars = palace.stars
+      .map(star => `${star.name}${star.brightness === undefined ? '' : `(${star.brightness})`}${star.hua === undefined ? '' : `化${star.hua}`}`)
+      .join('、')
+    const gods = [
+      palace.daxian === undefined ? '' : `大限 ${palace.daxian}`,
+      palace.changSheng === undefined ? '' : `长生${palace.changSheng}`,
+      palace.boShi === undefined ? '' : `博士${palace.boShi}`,
+      palace.jiangQian === undefined ? '' : `将前${palace.jiangQian}`,
+      palace.suiQian === undefined ? '' : `岁前${palace.suiQian}`,
+    ].filter(item => item !== '').join(' ')
+    const hua = [
+      palace.selfHua === undefined ? '' : `自化${palace.selfHua.join('/')}`,
+      ...(palace.feiHua === undefined ? [] : palace.feiHua.map(item => `飞${item.hua}→${item.target}`)),
+    ].filter(item => item !== '').join(' ')
+    const starText = stars === '' ? '—' : stars
+    return `${palace.name}（${palace.branch}·${palace.ganZhi}）：${starText}${gods === '' ? '' : ` ｜ ${gods}`}${hua === '' ? '' : ` ｜ ${hua}`}`
+  })
+  return assemble('紫微斗数 · 盘面速览', rows, basis, details, `ziwei-${context?.date ?? chart.mingGanZhi}`)
 }
 
 /** 观音灵签 · 签面速览。 */
@@ -189,5 +245,11 @@ export function lingqianEvidenceCard(sign: FortuneSign, question?: string, direc
     '观音灵签 100 签离线签库（data/guanyin-100.json；来源见 assets/CREDITS.md）。',
     '抽签为程序随机，每次结果不同；签文为传统文本，不判吉凶。',
   ]
-  return assemble('观音灵签 · 签面速览', rows, basis)
+  const details: string[] = [
+    `签诗：${sign.poem.join(' ')}`,
+    `浅释：${sign.gloss}`,
+    `象辞：${sign.xiang}`,
+    ...sign.items.map(item => `${item.key}：${item.value}`),
+  ]
+  return assemble('观音灵签 · 签面速览', rows, basis, details, `lingqian-${sign.number}`)
 }

@@ -30,7 +30,7 @@ const ZIWEI_IZTRO = JSON.parse(readFileSync(new URL('./fixtures/ziwei-iztro.json
 import { TRIGRAMS, makeHexagram } from '../lib/gua.js'
 import { buildZiwei } from '../lib/ziwei.js'
 import { fortuneDraw } from '../lib/fortune.js'
-import { liuyaoEvidenceCard, meihuaEvidenceCard, xiaoliurenEvidenceCard, ziweiEvidenceCard, lingqianEvidenceCard } from '../lib/evidence-card.js'
+import { liuyaoEvidenceCard, meihuaEvidenceCard, xiaoliurenEvidenceCard, ziweiEvidenceCard, lingqianEvidenceCard, markdownOf } from '../lib/evidence-card.js'
 import { dailyFortune } from '../lib/fortune-daily.js'
 import { applyCheckIn, checkInsInMonth, effectiveStreak, loadCheckIn, milestoneFor, totalCheckIns, yearSummary } from '../lib/checkin-core.js'
 import { dailyQuote, QUOTE_COUNT, QUOTE_LIST } from '../lib/quotes.js'
@@ -3484,4 +3484,36 @@ test('盘面速览/证据卡：五类占卜的速览行与依据（只复述事�
   assert.equal(qRows.get('所问'), '这次面试')
   assert.equal(qRows.get('询问方向'), '事业')
   assert.ok(ling.basis.some(line => line.includes('离线签库')))
+})
+
+// —— 2026-12-31：证据卡导出（.md / PNG 长图） ——
+
+test('证据卡导出（2026-12-31）：markdownOf 生成 .md（标题/速览/详情/依据/免责），各卡带 fileBase 与详情', () => {
+  const liuyao = liuyaoEvidenceCard(buildLiuyao([9, 7, 8, 6, 7, 8], '戊'))
+  assert.ok(liuyao.fileBase.startsWith('liuyao-'))
+  assert.ok(Array.isArray(liuyao.details) && liuyao.details.length >= 7) // 表头 + 6 爻
+  assert.ok(liuyao.details.some(line => line.includes('初爻') && line.includes('动')))
+  assert.ok(liuyao.text.includes('详情：'))
+  const md = markdownOf(liuyao)
+  assert.ok(md.startsWith('# 六爻 · 盘面速览'))
+  assert.ok(md.includes('- **本卦**：'))
+  assert.ok(md.includes('## 详情'))
+  assert.ok(md.includes('## 依据'))
+  assert.ok(md.includes('仅供娱乐与参考'))
+
+  const meihua = meihuaEvidenceCard(buildMeihua('2026-12-18', 14))
+  assert.ok(meihua.fileBase.startsWith('meihua-'))
+  assert.ok(meihua.details.some(line => line.includes('互卦')))
+  const xlr = xiaoliurenEvidenceCard(buildXiaoLiuRen('2026-11-30', 12))
+  assert.ok(xlr.details.some(line => line.includes('落宫断语')))
+  const ziwei = ziweiEvidenceCard(
+    buildBazi({ year: 1998, month: 8, day: 23, hour: 14, gender: 'male', ziwei: true, ziweiYear: 2026 }).ziwei,
+    { date: '1998-08-23', hour: '14', gender: 'male', leapRule: 'split' },
+  )
+  assert.equal(ziwei.fileBase, 'ziwei-1998-08-23')
+  assert.equal(ziwei.details.length, 12)
+  const ling = lingqianEvidenceCard(fortuneDraw('draw', { seed: 42 }).sign)
+  assert.equal(ling.fileBase, 'lingqian-61')
+  assert.ok(ling.details.some(line => line.startsWith('签诗：')))
+  assert.ok(markdownOf(ling).includes('## 详情'))
 })

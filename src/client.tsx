@@ -52,7 +52,7 @@ import { collectDueReminders, computeSinceMs, formatRemindBefore, trimNotified }
 import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, yearLetter } from './ritual-core.js'
 import { ART_IMAGES } from './art-assets.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide, type GuideSection } from './reading-guide.js'
-import { liuyaoEvidenceCard, meihuaEvidenceCard, xiaoliurenEvidenceCard, ziweiEvidenceCard, lingqianEvidenceCard, type EvidenceCard as EvidenceCardData } from './evidence-card.js'
+import { liuyaoEvidenceCard, meihuaEvidenceCard, xiaoliurenEvidenceCard, ziweiEvidenceCard, lingqianEvidenceCard, markdownOf, EVIDENCE_DISCLAIMER, type EvidenceCard as EvidenceCardData } from './evidence-card.js'
 import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, myAlmanacPrompt, pickPlanAskPrompt, hourRhythmPrompt, DIVINATION_DIRECTIONS, type DivinationDirection } from './ask-prompt.js'
 import { buildHourRhythm, type HourCell, type HourRhythm } from './hour-rhythm-core.js'
 import { computePersonChart, monthPersonalMark, personalDayInsight, WU_XING_LIST, type MyProfile, type WuXing } from './my-almanac-core.js'
@@ -1868,9 +1868,14 @@ function EvidenceCard({ card }: { card: EvidenceCardData }): ReactElement {
       background: 'color-mix(in srgb, #b4291f 4%, transparent)',
       fontSize: 12, lineHeight: 1.9,
     }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
         <span style={{ fontWeight: 600 }}>{card.title}</span>
         <CopyTextButton text={card.text} label="复制速览" />
+        <MiniButton
+          onClick={() => { downloadBlob(`${card.fileBase}.md`, new Blob([markdownOf(card)], { type: 'text/markdown;charset=utf-8' })) }}
+          label="导出 .md"
+        />
+        <MiniButton onClick={() => { downloadPng(card) }} label="导出 PNG" />
       </div>
       {card.rows.map(row => (
         <div key={row.label}>
@@ -1923,6 +1928,104 @@ function CopyTextButton({ text, label }: { text: string; label: string }): React
       }}
     >{copied ? '已复制 ✓' : label}</button>
   )
+}
+
+/** 小按钮（导出等，样式与复制按钮一致）。 */
+function MiniButton({ onClick, label }: { onClick: () => void; label: string }): ReactElement {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={{
+        border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))',
+        background: 'transparent',
+        color: 'var(--dsw-alias-label-primary, #e6e6e6)',
+        borderRadius: 6,
+        padding: '1px 6px',
+        fontSize: 10,
+        lineHeight: 1.4,
+        cursor: 'pointer',
+        flexShrink: 0,
+      }}
+    >{label}</button>
+  )
+}
+
+/** 触发浏览器下载（Blob → a[download]）。 */
+function downloadBlob(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  window.setTimeout(() => { URL.revokeObjectURL(url) }, 1000)
+}
+
+/**
+ * 导出 PNG 长图（2026-12-31）：用 Canvas 2D 自绘纸色长图，不引第三方截图库。
+ * 版式：宽 720 逻辑像素 × 2 倍缩放；纸色底 + 朱红左竖条；标题 20px、速览行 14px、
+ * 详情/依据 12px、免责 11px；中文按字符换行（measureText 逐字累加，长行不溢出）。
+ */
+function downloadPng(card: EvidenceCardData): void {
+  const probe = document.createElement('canvas').getContext('2d')
+  if (probe === null) return
+  const W = 720
+  const PAD = 36
+  const SCALE = 2
+  const FONT = '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif'
+  const content: { text: string; size: number; bold: boolean; color: string; gap: number }[] = []
+  const wrap = (text: string, size: number, bold: boolean, color: string, gap: number): void => {
+    probe.font = `${bold ? '600 ' : ''}${size}px ${FONT}`
+    const maxWidth = W - PAD * 2
+    let current = ''
+    let first = true
+    for (const ch of text) {
+      if (current !== '' && probe.measureText(current + ch).width > maxWidth) {
+        content.push({ text: current, size, bold, color, gap: first ? gap : 0 })
+        first = false
+        current = ch
+      } else {
+        current += ch
+      }
+    }
+    content.push({ text: current, size, bold, color, gap: first ? gap : 0 })
+  }
+  wrap(card.title, 20, true, '#1e1b16', 0)
+  for (const row of card.rows) wrap(`${row.label}：${row.value}`, 14, false, '#1e1b16', 10)
+  if (card.details !== undefined && card.details.length > 0) {
+    wrap('详情', 14, true, '#96762e', 18)
+    for (const detail of card.details) wrap(detail, 12, false, '#4b5563', 8)
+  }
+  wrap('依据', 14, true, '#96762e', 18)
+  for (const line of card.basis) wrap(`· ${line}`, 12, false, '#6b7280', 8)
+  wrap(EVIDENCE_DISCLAIMER, 11, false, '#857b66', 18)
+
+  const LINE_FACTOR = 1.55
+  const height = PAD * 2 + content.reduce((sum, item) => sum + item.gap + item.size * LINE_FACTOR, 0)
+  const canvas = document.createElement('canvas')
+  canvas.width = W * SCALE
+  canvas.height = Math.ceil(height) * SCALE
+  const ctx = canvas.getContext('2d')
+  if (ctx === null) return
+  ctx.scale(SCALE, SCALE)
+  ctx.fillStyle = '#f8f2e4'
+  ctx.fillRect(0, 0, W, height)
+  ctx.fillStyle = '#b4291f'
+  ctx.fillRect(PAD - 14, PAD, 3, height - PAD * 2)
+  ctx.textBaseline = 'top'
+  let y = PAD
+  for (const item of content) {
+    y += item.gap
+    ctx.font = `${item.bold ? '600 ' : ''}${item.size}px ${FONT}`
+    ctx.fillStyle = item.color
+    ctx.fillText(item.text, PAD, y)
+    y += item.size * LINE_FACTOR
+  }
+  canvas.toBlob(blob => {
+    if (blob !== null) downloadBlob(`${card.fileBase}.png`, blob)
+  }, 'image/png')
 }
 
 /**
