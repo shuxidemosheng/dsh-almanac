@@ -31,6 +31,8 @@ import { TRIGRAMS, makeHexagram } from '../lib/gua.js'
 import { buildZiwei } from '../lib/ziwei.js'
 import { fortuneDraw } from '../lib/fortune.js'
 import { liuyaoEvidenceCard, meihuaEvidenceCard, xiaoliurenEvidenceCard, ziweiEvidenceCard, lingqianEvidenceCard, markdownOf } from '../lib/evidence-card.js'
+import { contrastRatio } from '../lib/contrast.js'
+import { PAPER_LIGHT, PAPER_DARK, HUA_COLOR } from '../lib/paper-theme.js'
 import { dailyFortune } from '../lib/fortune-daily.js'
 import { applyCheckIn, checkInsInMonth, effectiveStreak, loadCheckIn, milestoneFor, totalCheckIns, yearSummary } from '../lib/checkin-core.js'
 import { dailyQuote, QUOTE_COUNT, QUOTE_LIST } from '../lib/quotes.js'
@@ -3516,4 +3518,23 @@ test('证据卡导出（2026-12-31）：markdownOf 生成 .md（标题/速览/�
   assert.equal(ling.fileBase, 'lingqian-61')
   assert.ok(ling.details.some(line => line.startsWith('签诗：')))
   assert.ok(markdownOf(ling).includes('## 详情'))
+})
+
+// —— 2026-12-31：配色对比度（WCAG 2.1 AA） ——
+
+test('配色对比度（WCAG 2.1 AA）：纸本浅/深主题文字色 ≥ 4.5（正文 ≥ 7），四化徽章白字 ≥ 4.5', () => {
+  assert.ok(contrastRatio('#000000', '#ffffff') >= 20.9)
+  assert.equal(contrastRatio('#ffffff', '#ffffff'), 1)
+  for (const [name, theme] of [['light', PAPER_LIGHT], ['dark', PAPER_DARK]]) {
+    for (const key of ['ink', 'ink2', 'ink3', 'red', 'gold', 'green']) {
+      const ratio = contrastRatio(theme[key], theme.bg)
+      assert.ok(ratio >= 4.5, `${name}.${key} on bg = ${ratio.toFixed(2)}`)
+    }
+    const body = contrastRatio(theme.ink, theme.bg)
+    assert.ok(body >= 7, `${name}.ink AAA = ${body.toFixed(2)}`)
+  }
+  for (const [hua, color] of Object.entries(HUA_COLOR)) {
+    const ratio = contrastRatio('#ffffff', color)
+    assert.ok(ratio >= 4.5, `四化 ${hua} 白字对比度 ${ratio.toFixed(2)}`)
+  }
 })

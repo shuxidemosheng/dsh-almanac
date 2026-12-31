@@ -379,6 +379,10 @@ user-invocable: true
 - 证据卡右上角另有「导出 .md」「导出 PNG」：`.md` 由 `markdownOf(card)` 生成（标题 / 速览列表 / 详情 / 依据 / 免责引用）；
   PNG 由客户端 Canvas 自绘纸色长图（720px 宽、2 倍缩放，不依赖截图库）；文件名基 `card.fileBase`
   （`liuyao-卦名` / `meihua-卦名` / `xiaoliuren-宫名` / `ziwei-日期或干支` / `lingqian-签号`）。
+- 窄屏布局：占卜面板容器宽度 < 560px 时左栏与结果区改为上下堆叠，紫微盘面保底 520px 宽、横向滚动
+  （客户端 `useNarrow` 用 ResizeObserver 监听容器宽度，不注入 `<style>`）。
+- 配色对比度：纸本浅/深主题文字色与四化徽章白字经 WCAG 2.1 AA 校验（`src/contrast.ts` 计算、`src/paper-theme.ts` 色板；
+  测试断言正文墨色 ≥ 7:1、其余 ≥ 4.5:1）。
 
 ## 边界与免责
 

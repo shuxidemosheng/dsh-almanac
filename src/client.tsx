@@ -53,6 +53,7 @@ import { greetingCardOf, lingqianShareText, monthSummary, monthSummaryText, year
 import { ART_IMAGES } from './art-assets.js'
 import { liuyaoGuide, meihuaGuide, xiaoliurenGuide, ziweiGuide, type GuideSection } from './reading-guide.js'
 import { liuyaoEvidenceCard, meihuaEvidenceCard, xiaoliurenEvidenceCard, ziweiEvidenceCard, lingqianEvidenceCard, markdownOf, EVIDENCE_DISCLAIMER, type EvidenceCard as EvidenceCardData } from './evidence-card.js'
+import { PAPER_LIGHT, PAPER_DARK, HUA_COLOR, CINNABAR, type PaperTheme } from './paper-theme.js'
 import { liuyaoAskPrompt, meihuaAskPrompt, xiaoliurenAskPrompt, ziweiAskPrompt, lingqianAskPrompt, myAlmanacPrompt, pickPlanAskPrompt, hourRhythmPrompt, DIVINATION_DIRECTIONS, type DivinationDirection } from './ask-prompt.js'
 import { buildHourRhythm, type HourCell, type HourRhythm } from './hour-rhythm-core.js'
 import { computePersonChart, monthPersonalMark, personalDayInsight, WU_XING_LIST, type MyProfile, type WuXing } from './my-almanac-core.js'
@@ -1928,6 +1929,28 @@ function CopyTextButton({ text, label }: { text: string; label: string }): React
       }}
     >{copied ? '已复制 ✓' : label}</button>
   )
+}
+
+/** 窄屏断点（2026-12-31）：占卜面板容器宽度小于此值时，左栏与结果区改为上下堆叠。 */
+const NARROW_BREAKPOINT = 560
+
+/**
+ * 容器查询（ResizeObserver 版，不注入 <style>）：监听容器自身宽度，返回是否窄屏。
+ * 宿主窗口可自由缩放、面板可被拖拽改宽，所以看容器宽度而不是 window.innerWidth；
+ * 组件卸载或断点变化时断开监听。
+ */
+function useNarrow(ref: { current: HTMLElement | null }, threshold: number = NARROW_BREAKPOINT): boolean {
+  const [narrow, setNarrow] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (el === null || typeof ResizeObserver === 'undefined') return
+    const update = (): void => { setNarrow(el.clientWidth > 0 && el.clientWidth < threshold) }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => { observer.disconnect() }
+  }, [ref, threshold])
+  return narrow
 }
 
 /** 小按钮（导出等，样式与复制按钮一致）。 */
@@ -5609,6 +5632,9 @@ function parseLongitude(raw: string): { value?: number; error?: string } {
 }
 
 function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<string, string> } }): ReactElement {
+  // 2026-12-31：窄屏容器查询——左栏与结果区上下堆叠
+  const rootRef = useRef<HTMLDivElement>(null)
+  const narrow = useNarrow(rootRef)
   const [result, setResult] = useState<LiuyaoResult | null>(null)
   const [tossing, setTossing] = useState(false)
   const [manual, setManual] = useState('')
@@ -5706,11 +5732,13 @@ function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<stri
   }, [replay?.nonce])
 
   return (
-    <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+    <div ref={rootRef} style={{ display: 'flex', flexDirection: narrow ? 'column' : 'row', flex: 1, minHeight: 0 }}>
       {/* 左：操作区 */}
       <div style={{
-        width: 244, flexShrink: 0, padding: '20px 18px', overflow: 'auto',
-        borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
+        width: narrow ? '100%' : 244, flexShrink: 0, padding: narrow ? '14px 16px' : '20px 18px', overflow: 'auto',
+        ...(narrow
+          ? { borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))' }
+          : { borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))' }),
         display: 'flex', flexDirection: 'column', gap: 14,
       }}>
         <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
@@ -5801,7 +5829,7 @@ function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<stri
       </div>
 
       {/* 右：盘面 */}
-      <div style={{ flex: 1, minWidth: 0, padding: '20px 24px', overflow: 'auto' }}>
+      <div style={{ flex: 1, minWidth: 0, padding: narrow ? '14px 16px' : '20px 24px', overflow: 'auto' }}>
         {result === null
           ? (
             <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
@@ -5968,6 +5996,9 @@ function meihuaCastInputOf(params: Record<string, string>): MeihuaCastInput {
 
 /** 梅花交互：默认按当前时刻起卦，也可指定日期时辰复盘；0.38.0 起可切到报数起卦。 */
 function MeihuaPanel({ replay }: { replay?: { nonce: number; params: Record<string, string> } }): ReactElement {
+  // 2026-12-31：窄屏容器查询——左栏与结果区上下堆叠
+  const rootRef = useRef<HTMLDivElement>(null)
+  const narrow = useNarrow(rootRef)
   const [result, setResult] = useState<MeihuaResult | null>(null)
   const [mode, setMode] = useState<MeihuaCastMode>('time')
   const [date, setDate] = useState('')
@@ -6068,10 +6099,12 @@ function MeihuaPanel({ replay }: { replay?: { nonce: number; params: Record<stri
   }
 
   return (
-    <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+    <div ref={rootRef} style={{ display: 'flex', flexDirection: narrow ? 'column' : 'row', flex: 1, minHeight: 0 }}>
       <div style={{
-        width: 244, flexShrink: 0, padding: '20px 18px', overflow: 'auto',
-        borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
+        width: narrow ? '100%' : 244, flexShrink: 0, padding: narrow ? '14px 16px' : '20px 18px', overflow: 'auto',
+        ...(narrow
+          ? { borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))' }
+          : { borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))' }),
         display: 'flex', flexDirection: 'column', gap: 12,
       }}>
         <AskContextFields question={question} onQuestion={setQuestion} direction={direction} onDirection={setDirection} />
@@ -6156,7 +6189,7 @@ function MeihuaPanel({ replay }: { replay?: { nonce: number; params: Record<stri
         </div>
       </div>
 
-      <div style={{ flex: 1, minWidth: 0, padding: '20px 24px', overflow: 'auto' }}>
+      <div style={{ flex: 1, minWidth: 0, padding: narrow ? '14px 16px' : '20px 24px', overflow: 'auto' }}>
         {/* 内容限宽居中：宽屏下不左贴，窄屏自然铺满 */}
         <div style={{ maxWidth: 660, margin: '0 auto' }}>
           {result === null
@@ -6267,6 +6300,9 @@ function LingqianBoard({ sign, question, direction }: { sign: FortuneSign; quest
 
 /** 灵签交互：输入所问之事，摇出一签。 */
 function LingqianPanel({ replay }: { replay?: { nonce: number; params: Record<string, string> } }): ReactElement {
+  // 2026-12-31：窄屏容器查询——左栏与结果区上下堆叠
+  const rootRef = useRef<HTMLDivElement>(null)
+  const narrow = useNarrow(rootRef)
   const [sign, setSign] = useState<FortuneSign | null>(null)
   const [question, setQuestion] = useState('')
   // 0.26.0：询问方向（改方向不重摇签，只影响解读与提问文本）
@@ -6308,10 +6344,12 @@ function LingqianPanel({ replay }: { replay?: { nonce: number; params: Record<st
   }, [replay?.nonce])
 
   return (
-    <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+    <div ref={rootRef} style={{ display: 'flex', flexDirection: narrow ? 'column' : 'row', flex: 1, minHeight: 0 }}>
       <div style={{
-        width: 244, flexShrink: 0, padding: '20px 18px', overflow: 'auto',
-        borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
+        width: narrow ? '100%' : 244, flexShrink: 0, padding: narrow ? '14px 16px' : '20px 18px', overflow: 'auto',
+        ...(narrow
+          ? { borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))' }
+          : { borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))' }),
         display: 'flex', flexDirection: 'column', gap: 12,
       }}>
         <div style={{ display: 'flex', justifyContent: 'center' }}>
@@ -6355,7 +6393,7 @@ function LingqianPanel({ replay }: { replay?: { nonce: number; params: Record<st
         </div>
       </div>
 
-      <div style={{ flex: 1, minWidth: 0, padding: '20px 24px', overflow: 'auto' }}>
+      <div style={{ flex: 1, minWidth: 0, padding: narrow ? '14px 16px' : '20px 24px', overflow: 'auto' }}>
         {sign === null
           ? (
             <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 10 }}>
@@ -6467,6 +6505,9 @@ function XiaoLiuRenBoard({ result, question, direction, caseParams }: { result: 
 
 /** 小六壬交互：默认按当前时刻起课，也可指定日期时辰复盘。 */
 function XiaoLiuRenPanel({ replay }: { replay?: { nonce: number; params: Record<string, string> } }): ReactElement {
+  // 2026-12-31：窄屏容器查询——左栏与结果区上下堆叠
+  const rootRef = useRef<HTMLDivElement>(null)
+  const narrow = useNarrow(rootRef)
   const [result, setResult] = useState<XiaoLiuRenResult | null>(null)
   const [date, setDate] = useState('')
   const [hour, setHour] = useState('')
@@ -6537,10 +6578,12 @@ function XiaoLiuRenPanel({ replay }: { replay?: { nonce: number; params: Record<
   }
 
   return (
-    <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+    <div ref={rootRef} style={{ display: 'flex', flexDirection: narrow ? 'column' : 'row', flex: 1, minHeight: 0 }}>
       <div style={{
-        width: 244, flexShrink: 0, padding: '20px 18px', overflow: 'auto',
-        borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
+        width: narrow ? '100%' : 244, flexShrink: 0, padding: narrow ? '14px 16px' : '20px 18px', overflow: 'auto',
+        ...(narrow
+          ? { borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))' }
+          : { borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))' }),
         display: 'flex', flexDirection: 'column', gap: 12,
       }}>
         <AskContextFields question={question} onQuestion={setQuestion} direction={direction} onDirection={setDirection} />
@@ -6586,7 +6629,7 @@ function XiaoLiuRenPanel({ replay }: { replay?: { nonce: number; params: Record<
         </div>
       </div>
 
-      <div style={{ flex: 1, minWidth: 0, padding: '20px 24px', overflow: 'auto' }}>
+      <div style={{ flex: 1, minWidth: 0, padding: narrow ? '14px 16px' : '20px 24px', overflow: 'auto' }}>
         {result === null
           ? (
             <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
@@ -6649,17 +6692,6 @@ const ZIWEI_POS: Readonly<Record<string, readonly [number, number]>> = {
   卯: [3, 1], 戌: [3, 4],
   寅: [4, 1], 丑: [4, 2], 子: [4, 3], 亥: [4, 4],
 }
-
-/** 四化配色：固定色，不随主题 token 走——纸本主题下 brand-primary 已改成朱红，若沿用会与「忌」撞色。 */
-const HUA_COLOR: Readonly<Record<string, string>> = {
-  禄: '#2f7d45', // 墨绿
-  权: '#2f5f9e', // 靛蓝
-  科: '#23746c', // 青
-  忌: '#b4291f', // 朱红
-}
-
-/** 朱红：传统点缀色，只用于「标记」（命宫框、回纹角饰、要点竖条），不铺大面积。 */
-const CINNABAR = '#b4291f'
 
 /** 三方四正：命宫、财帛、官禄、迁移四宫（对宫 + 三合两宫），盘面上加淡金底。 */
 const SAN_FANG_SI_ZHENG: ReadonlySet<string> = new Set(['命宫', '财帛', '官禄', '迁移'])
@@ -6752,7 +6784,7 @@ function ZiweiCell({ palace }: { palace: ZiweiPalace }): ReactElement {
 }
 
 /** 紫微盘面：4×4 宫格，中宫放五行局与命身主。 */
-function ZiweiBoard({ chart, leapCompare, solarCompare, caseParams }: { chart: ZiweiChart; leapCompare?: ZiweiLeapCompare | null; solarCompare?: ZiweiSolarCompare | null; caseParams?: Record<string, string> }): ReactElement {
+function ZiweiBoard({ chart, leapCompare, solarCompare, caseParams, narrow }: { chart: ZiweiChart; leapCompare?: ZiweiLeapCompare | null; solarCompare?: ZiweiSolarCompare | null; caseParams?: Record<string, string>; narrow?: boolean }): ReactElement {
   const [showLegend, setShowLegend] = useState(false)
   // 2026-12-31：盘面速览 / 证据卡（带上出生输入与闰月口径）
   const evParams = caseParams ?? {}
@@ -6816,8 +6848,8 @@ function ZiweiBoard({ chart, leapCompare, solarCompare, caseParams }: { chart: Z
         )}
       </div>
 
-      {/* 盘面外框：外 1px 朱红细线 + 四角回纹，让宫格看起来是一块「盘」而非表格 */}
-      <div style={{ position: 'relative', maxWidth: 800 }}>
+      {/* 盘面外框：外 1px 朱红细线 + 四角回纹，让宫格看起来是一块「盘」而非表格；窄屏时盘面保底 520px 宽、横向滚动 */}
+      <div style={{ position: 'relative', maxWidth: 800, overflowX: narrow === true ? 'auto' : 'visible' }}>
         <div style={{
           position: 'absolute', inset: -6, borderRadius: 10, pointerEvents: 'none',
           border: '1px solid color-mix(in srgb, #b91c1c 28%, transparent)',
@@ -6831,6 +6863,7 @@ function ZiweiBoard({ chart, leapCompare, solarCompare, caseParams }: { chart: Z
           display: 'grid',
           gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
           gridTemplateRows: 'repeat(4, minmax(96px, auto))',
+          minWidth: narrow === true ? 520 : undefined,
           borderTop: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
           borderLeft: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
           borderRadius: 'var(--dsw-radius-sm, 8px)',
@@ -6890,6 +6923,9 @@ function ZiweiBoard({ chart, leapCompare, solarCompare, caseParams }: { chart: Z
 
 /** 紫微交互：输入公历生辰（日期 + 时辰）。 */
 function ZiweiPanel({ replay }: { replay?: { nonce: number; params: Record<string, string> } }): ReactElement {
+  // 2026-12-31：窄屏容器查询——左栏与结果区上下堆叠
+  const rootRef = useRef<HTMLDivElement>(null)
+  const narrow = useNarrow(rootRef)
   const [chart, setChart] = useState<ZiweiChart | null>(null)
   const [date, setDate] = useState('')
   const [hour, setHour] = useState('')
@@ -6992,10 +7028,12 @@ function ZiweiPanel({ replay }: { replay?: { nonce: number; params: Record<strin
   }
 
   return (
-    <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+    <div ref={rootRef} style={{ display: 'flex', flexDirection: narrow ? 'column' : 'row', flex: 1, minHeight: 0 }}>
       <div style={{
-        width: 244, flexShrink: 0, padding: '20px 18px', overflow: 'auto',
-        borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))',
+        width: narrow ? '100%' : 244, flexShrink: 0, padding: narrow ? '14px 16px' : '20px 18px', overflow: 'auto',
+        ...(narrow
+          ? { borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))' }
+          : { borderRight: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.2))' }),
         display: 'flex', flexDirection: 'column', gap: 12,
       }}>
         <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
@@ -7079,7 +7117,7 @@ function ZiweiPanel({ replay }: { replay?: { nonce: number; params: Record<strin
         </div>
       </div>
 
-      <div style={{ flex: 1, minWidth: 0, padding: '20px 24px', overflow: 'auto' }}>
+      <div style={{ flex: 1, minWidth: 0, padding: narrow ? '14px 16px' : '20px 24px', overflow: 'auto' }}>
         {chart === null
           ? (
             <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8 }}>
@@ -7089,58 +7127,13 @@ function ZiweiPanel({ replay }: { replay?: { nonce: number; params: Record<strin
               </div>
             </div>
           )
-          : <ZiweiBoard chart={chart} leapCompare={leapCompare} solarCompare={solarCompare} caseParams={{ date, hour, longitude, leapRule, gender, liuYear }} />}
+          : <ZiweiBoard chart={chart} leapCompare={leapCompare} solarCompare={solarCompare} caseParams={{ date, hour, longitude, leapRule, gender, liuYear }} narrow={narrow} />}
       </div>
     </div>
   )
 }
 
 /** 占卜视图根组件：方法切换 + 各方法的交互面板。 */
-/** 纸本配色（方案 B：黑白灰 + 朱红 + 宣纸黄）。只作用于占卜视图的子树。 */
-interface PaperTheme {
-  bg: string
-  ink: string
-  ink2: string
-  ink3: string
-  line: string
-  line2: string
-  line3: string
-  surface: string
-  red: string
-  gold: string
-  green: string
-}
-
-const PAPER_LIGHT: PaperTheme = {
-  // 0.13.0 参数微调：宣纸黄略调浅、降饱和；墨线加深一档，避免白底上线条「飘」
-  bg: '#f8f2e4',
-  ink: '#1e1b16',
-  ink2: '#5c5343',
-  ink3: '#857b66',
-  line: 'rgba(70,55,25,0.26)',
-  line2: 'rgba(70,55,25,0.40)',
-  line3: 'rgba(70,55,25,0.56)',
-  surface: 'rgba(90,70,30,0.08)',
-  red: '#b4291f',
-  gold: '#96762e',
-  green: '#2f6b3d',
-}
-
-/** 深色主题下的「夜纸」：墨底 + 暖白字，仍用朱红做点缀。 */
-const PAPER_DARK: PaperTheme = {
-  bg: '#211d16',
-  ink: '#ece3cf',
-  ink2: '#b9ad93',
-  ink3: '#8d8268',
-  line: 'rgba(220,205,165,0.24)',
-  line2: 'rgba(220,205,165,0.38)',
-  line3: 'rgba(220,205,165,0.55)',
-  surface: 'rgba(220,205,165,0.09)',
-  red: '#d1604f',
-  gold: '#c8a258',
-  green: '#7fb389',
-}
-
 /** 宣纸颗粒：150×150 的灰度噪点（SVG feTurbulence），透明度 4.5%，叠在纸底上避免大块纯色发假。 */
 const PAPER_GRAIN = 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'150\' height=\'150\'><filter id=\'n\'><feTurbulence type=\'fractalNoise\' baseFrequency=\'0.8\' numOctaves=\'2\' stitchTiles=\'stitch\'/><feColorMatrix type=\'saturate\' values=\'0\'/></filter><rect width=\'100%\' height=\'100%\' filter=\'url(%23n)\' opacity=\'0.045\'/></svg>")'
 
