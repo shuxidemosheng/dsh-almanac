@@ -27,8 +27,10 @@ import { buildAlmanac, buildBazi, buildRange, daysBetween, pickDays, resolveSola
 import { buildXiaoLiuRen, hourBranchName } from './xiao-liu-ren.js'
 import { buildMeihua, type MeihuaNumberInput } from './meihua.js'
 import { buildLiuyao } from './liuyao.js'
+import { liuyaoSchoolReading } from './liuyao-reading.js'
 import { castClockOf, guaPillarsOf } from './lunar-core.js'
 import type { SolarCorrectionOptions } from './solar-time.js'
+import type { GuaSchoolReading } from './types.js'
 import { fortuneDraw } from './fortune.js'
 import { dailyQuote } from './quotes.js'
 import { renderAlmanac, renderBazi, renderCalendarEvent, renderDivinationCases, renderFortune, renderMyAlmanac, renderPick, renderPickPlan, renderRange, renderXiaoLiuRen, renderGua } from './render.js'
@@ -210,7 +212,9 @@ const DESCRIBE_GUA =
   + 'or omit them to let the program toss; returns full 装卦 — 八宫归属, 纳甲, 六亲, 世应, 六神, '
   + 'plus 变卦 装好（六亲按变卦自身宫）, and a `trace` chain (八宫→世应→纳甲→六亲→六神→变卦) '
   + 'explaining how each piece is derived so the user can hand-check it. '
-  + 'Only the chart is computed — no 用神/旺衰/应期 and no fortune verdict. '
+  + 'By default only the chart is computed (no 用神/旺衰/应期, no verdict). '
+  + 'Pass `schoolReading: true` (optional `direction` 综合/财运/事业/感情/健康/学业/出行) to append a SEPARATE traditional-school reading layer (`schoolReading`): for liuyao, 《增删卜易》 用神/元神/忌神/仇神, 暗动/日破, 应期候选 with chapter citations (0.43.0). It is folk interpretation with sources — never present it as a prediction or as objective fact. '
+  + 'For liuyao, `sect: 2` keeps the current day pillar in 晚子时 (23:00–24:00); default 1 = day changes at 23:00. '
   + 'Explain the structure and let the user read it; never claim the hexagram predicts an outcome. '
   + 'True solar time: pass `longitude` (east positive) to correct the casting moment by 4 min per degree from 120°E '
   + '(China 1986–1991 summer DST rewinds 60 min unless `dst: off`); omitted = clock time. '
@@ -1455,6 +1459,20 @@ function buildGuaTool(toolName: string) {
     },
   } as const
 
+  // 0.43.0 可选输出：流派参考（独立于客观盘面字段，带出处与免责）
+  const schoolReadingSchema = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      school: { type: 'string', required: true },
+      summary: { type: 'array', required: true, items: { type: 'string' } },
+      details: { type: 'array', required: true, items: { type: 'string' } },
+      candidates: { type: 'array', required: true, items: { type: 'string' } },
+      basis: { type: 'array', required: true, items: { type: 'string' } },
+      disclaimer: { type: 'string', required: true },
+    },
+  } as const
+
   return defineTool({
     name: toolName,
     description: DESCRIBE_GUA,
@@ -1486,6 +1504,20 @@ function buildGuaTool(toolName: string) {
         type: 'array',
         items: { type: 'integer' },
         description: 'liuyao only: 6 values 6/7/8/9 bottom-up (6 老阴、7 少阳、8 少阴、9 老阳). Omit to have the program toss.',
+      },
+      sect: {
+        type: 'integer',
+        enum: [1, 2],
+        description: 'liuyao only: 晚子时 (23:00–24:00) day-pillar convention. 1 (default) = day changes at 23:00 (晚子时算次日); 2 = 晚子时日柱仍算当天 (aligns with bazi default sect=2). Month pillar always switches at the exact 节.',
+      },
+      direction: {
+        type: 'string',
+        enum: ['综合', '财运', '事业', '感情', '健康', '学业', '出行'],
+        description: 'Only used when schoolReading is true: what the user is asking about; it decides which 六亲 is taken as 用神 per 《增删卜易·用神章》 (default 综合 = 世爻).',
+      },
+      schoolReading: {
+        type: 'boolean',
+        description: 'When true, append a traditional-school reading layer in `schoolReading` (0.43.0): for liuyao, 《增删卜易》 用神/元神/忌神/仇神, 暗动/日破, 应期候选, with chapter citations; for meihua, 《梅花易数·体用总诀》 卦气盛衰与体用生克 (0.43.0). It is folk interpretation with sources — NOT a prediction. Default false.',
       },
       longitude: {
         type: 'number',
@@ -1629,18 +1661,35 @@ function buildGuaTool(toolName: string) {
               note: { type: 'string', required: true },
             },
           },
+          schoolReading: schoolReadingSchema,
         },
       },
       render: (_args, value) => [{ type: 'text', text: renderGua(value) }],
     },
     execute(args) {
       const correction = solarCorrectionOf(args)
+      // 晚子时口径（0.43.0）：仅在显式传 2 时透传；缺省 1 与旧行为（23 点换日）完全一致
+      const pillarOptions = args.sect === 2 ? { ...correction, sect: 2 as const } : correction
       if (args.method === 'liuyao') {
         const clock = castClockOf(undefined, undefined, correction)
-        const pillars = guaPillarsOf(undefined, undefined, correction)
+        const pillars = guaPillarsOf(undefined, undefined, pillarOptions)
+        const liuyao = buildLiuyao(args.lines, pillars.dayGan, clock.adjustment, { monthGanZhi: pillars.monthGanZhi, dayGanZhi: pillars.dayGanZhi })
+        // 流派参考（0.43.0，可选）：独立字段，不改动上面的客观盘面
+        const reading = args.schoolReading === true
+          ? liuyaoSchoolReading(liuyao, args.direction !== undefined ? { direction: args.direction } : {})
+          : null
+        const schoolReading: GuaSchoolReading | undefined = reading === null ? undefined : {
+          school: reading.school,
+          summary: reading.summary,
+          details: reading.details,
+          candidates: reading.yingQi.map(q => q.text),
+          basis: reading.basis,
+          disclaimer: reading.disclaimer,
+        }
         return Promise.resolve({
           method: 'liuyao' as const,
-          liuyao: buildLiuyao(args.lines, pillars.dayGan, clock.adjustment, { monthGanZhi: pillars.monthGanZhi, dayGanZhi: pillars.dayGanZhi }),
+          liuyao,
+          ...(schoolReading !== undefined ? { schoolReading } : {}),
         })
       }
       // 报数起卦（0.38.0）：给了 numbers 就走报数口径；数量不对时报明确错误，而不是悄悄退回时间起卦。

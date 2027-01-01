@@ -1,5 +1,13 @@
 import type { ZiweiLeapMonthRule } from './ziwei.js';
 import type { SolarCorrectionOptions } from './solar-time.js';
+/**
+ * 起卦时刻干支选项：真太阳时/夏令时校正 + 晚子时日柱口径。
+ * `sect` 与八字 `BaziInput.sect` 同义：1（缺省）= 23:00 起算次日日柱；2 = 晚子时（23:00–24:00）日柱仍算当天。
+ * 注意：六爻默认（缺省）沿用 23 点换日（与八字默认 sect=2 不同），需要对齐时显式传 sect。
+ */
+export interface GuaPillarOptions extends SolarCorrectionOptions {
+    sect?: 1 | 2;
+}
 /** 所有工具输出统一携带的免责声明。 */
 export declare const DISCLAIMER = "\u4F20\u7EDF\u5386\u6CD5\u4E0E\u547D\u7406\u5185\u5BB9\u4EC5\u4F9B\u53C2\u8003\u4E0E\u5A31\u4E50\uFF0C\u4E0D\u6784\u6210\u4EFB\u4F55\u4E13\u4E1A\u5EFA\u8BAE\u3002\u5B9C\u5FCC\u6570\u636E\u7531\u5F00\u6E90\u4E07\u5E74\u5386\u5E93\u6574\u7406\uFF0C\u53EF\u80FD\u4E0E\u5176\u4ED6\u9EC4\u5386\u7248\u672C\u5B58\u5728\u51FA\u5165\u3002";
 /** 择日扫描的日期上限：黄历词条是按天的，超过两个月的扫描对模型没有意义。 */
@@ -56,7 +64,7 @@ export declare function castSolar(date: string | undefined, hour: number | undef
  * @param hour 小时 0-23，缺省当前小时（仅缺省日期时有意义）
  * @param options 真太阳时/夏令时校正（0.14.0）：给了经度按校正后的时刻取日干
  */
-export declare function dayGanOf(date?: string, hour?: number, options?: SolarCorrectionOptions): string;
+export declare function dayGanOf(date?: string, hour?: number, options?: GuaPillarOptions): string;
 /**
  * 起卦时刻的月建 / 日辰干支（与 dayGanOf 同一精确口径）：
  * - `dayGanZhi` 用 `getDayInGanZhiExact()`（23 点晚子时换日，与 `getDayGanExact()` 同源，
@@ -64,7 +72,7 @@ export declare function dayGanOf(date?: string, hour?: number, options?: SolarCo
  * - `monthGanZhi` 用 `getMonthInGanZhiExact()`（按十二「节」精确到交节时刻换月柱，如惊蛰交节后才换卯月），
  *   与六爻月建口径一致；`dayGan` 直接取 `dayGanZhi[0]`。
  */
-export declare function guaPillarsOf(date?: string, hour?: number, options?: SolarCorrectionOptions): {
+export declare function guaPillarsOf(date?: string, hour?: number, options?: GuaPillarOptions): {
     dayGan: string;
     dayGanZhi: string;
     monthGanZhi: string;

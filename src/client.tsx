@@ -43,6 +43,7 @@ import {
   companionGuidance, companionPromptOf, findRepeatInquiry, addRecentInquiry, parseRecentInquiries, INQUIRY_KIND_LABELS,
   type InquiryKind, type RecentInquiry,
 } from './companion-core.js'
+import { liuyaoSchoolReading, liuyaoReadingLines } from './liuyao-reading.js'
 import { buildMeihua, MEIHUA_NUMBER_MAX, type MeihuaNumberInput } from './meihua.js'
 import { buildXiaoLiuRen } from './xiao-liu-ren.js'
 import { pickSign, type SignRecord } from './fortune-core.js'
@@ -1298,6 +1299,56 @@ function CompanionSection(props: {
       ))}
       <div style={{ fontSize: 12, lineHeight: 1.75, marginTop: 6 }}><strong>今天能做的一件小事：</strong>{g.smallStep}</div>
       <div style={{ fontSize: 10, color: 'var(--dsw-alias-label-tertiary, #9ca3af)', marginTop: 8 }}>{g.note}</div>
+    </div>
+  )
+}
+
+/**
+ * 流派参考卡片（0.43.0）：常显传统倾向摘要与应期候选，折叠区放取用明细、逐爻标记与原文依据。
+ * 数据来自纯函数模块（六爻：《增删卜易》；梅花：《体用总诀》），卡片只负责展示，不做任何计算。
+ */
+function SchoolReadingCard(props: {
+  school: string
+  summary: string[]
+  details: string[]
+  candidates: string[]
+  basis: string[]
+  disclaimer: string
+}): ReactElement {
+  const [open, setOpen] = useState(false)
+  return (
+    <div style={{
+      marginTop: 14, padding: '12px 14px', borderRadius: 10,
+      border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
+      background: 'color-mix(in srgb, var(--dsw-alias-state-warn-label, #b45309) 4%, transparent)',
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+        <span style={{ fontSize: 12, fontWeight: 600 }}>流派参考 · {props.school}</span>
+        <span style={{ fontSize: 10, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>传统读法，民俗参考，非预测</span>
+      </div>
+      {props.summary.map((line, i) => (
+        <div key={i} style={{ fontSize: 12, lineHeight: 1.75 }}>{line}</div>
+      ))}
+      {props.candidates.length > 0 && (
+        <div style={{ fontSize: 11, lineHeight: 1.7, marginTop: 6, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+          应期候选（规则日期，非预测）：{props.candidates.join('；')}
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={() => setOpen(v => !v)}
+        style={{
+          marginTop: 8, padding: 0, border: 'none', background: 'none', cursor: 'pointer',
+          fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)',
+        }}
+      >{open ? '▾' : '▸'} 取用明细、逐爻标记与原文依据</button>
+      {open && (
+        <div style={{ marginTop: 6, fontSize: 11, lineHeight: 1.85, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
+          {props.details.map((d, i) => <div key={i}>· {d}</div>)}
+          <div style={{ marginTop: 6 }}>依据：{props.basis.join(' ')}</div>
+        </div>
+      )}
+      <div style={{ marginTop: 6, fontSize: 10, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>{props.disclaimer}</div>
     </div>
   )
 }
@@ -6623,7 +6674,9 @@ function LiuyaoBoard({ result, question, direction, longitude }: { result: Liuya
   // trace 是 0.14.0 新增的可选字段：旧结果没有时按空数组处理
   const trace = Array.isArray(result.trace) ? result.trace : []
   // 0.25.0 / 0.26.0：生成发给模型的提问文本（含所问/方向），并登记为「占卜问」的最近一次结果
-  const askPrompt = liuyaoAskPrompt(result, { question, direction })
+  // 0.43.0 流派参考（《增删卜易》口径）：独立计算，不改变盘面与证据卡；有月建日辰才生成
+  const schoolReading = liuyaoSchoolReading(result, { direction: direction ?? '综合' })
+  const askPrompt = liuyaoAskPrompt(result, { question, direction }, schoolReading === null ? undefined : liuyaoReadingLines(schoolReading))
   useEffect(() => { setLastAskPrompt(askPrompt) }, [askPrompt])
   // 0.28.0：卦例库草稿（只存参数：六爻值 + 日干 + 经度 + 所问/方向，重排时还原同一卦）
   const caseDraft = {
@@ -6736,11 +6789,21 @@ function LiuyaoBoard({ result, question, direction, longitude }: { result: Liuya
       )}
       <CompanionSection kind="liuyao" question={question} direction={direction} basePrompt={askPrompt}
         traditionalLines={[`本卦 ${result.original.name}（上${result.original.upper}下${result.original.lower}）${result.changed !== undefined ? ` · 变卦 ${result.changed.name}` : ''} · ${result.positionName}`, `动爻：${result.movingLines.length > 0 ? `第 ${result.movingLines.join('、')} 爻` : '无（六爻皆静）'} · 世爻第 ${result.shi} 爻 / 应爻第 ${result.ying} 爻`]} />
+      {schoolReading !== null && (
+        <SchoolReadingCard
+          school={schoolReading.school}
+          summary={schoolReading.summary}
+          details={schoolReading.details}
+          candidates={schoolReading.yingQi.map(q => q.text)}
+          basis={schoolReading.basis}
+          disclaimer={schoolReading.disclaimer}
+        />
+      )}
       <EvidenceCard card={liuyaoEvidenceCard(result)} />
       <ReadingGuide sections={liuyaoGuide(result, { question, direction })} extra={<><AskModelButton prompt={askPrompt} /><SaveCaseButton draft={caseDraft} /></>} />
       <ZhouyiPanel reading={zhouyiReading(result.original.name, result.movingLines)} />
       <div style={{ marginTop: 8, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
-        六亲以本卦宫为准，变卦以其自身宫为准。断卦（用神、旺衰、应期）不做，只给盘面。
+        六亲以本卦宫为准，变卦以其自身宫为准。客观盘面只列装卦事实；上方「流派参考」按《增删卜易》口径单独列出（民俗解读，非预测）。
       </div>
     </div>
   )
@@ -6898,6 +6961,8 @@ function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<stri
   // 0.26.0：所问之事 + 询问方向（改问题/方向不重摇卦，只影响解读与提问文本）
   const [question, setQuestion] = useState('')
   const [direction, setDirection] = useState<DivinationDirection>('综合')
+  // 0.43.0 晚子时口径：默认 false = 23 点换日（getDayInGanZhiExact）；true = 晚子时日柱仍算当天（sect 2）
+  const [sect2, setSect2] = useState(false)
   const [hint, setHint] = useState('')
   const { items: recent, remember, forget } = useRecent('liuyao')
   const { guard: guardRepeat, modal: guardModal } = useRepeatInquiryGuard()
@@ -6905,7 +6970,7 @@ function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<stri
   /** 按当前（可选经度校正后的）起卦时刻取日干、月建/日辰干支与校正摘要（与工具 guaPillarsOf 同源）。 */
   const clockOf = (lng: number | undefined): { dayGan: string; dayGanZhi: string; monthGanZhi: string; adjustment?: LiuyaoResult['solarTime'] } => {
     const correction = lng === undefined ? undefined : { longitude: lng }
-    const p = guaPillarsOf(undefined, undefined, correction)
+    const p = guaPillarsOf(undefined, undefined, sect2 ? { ...(correction ?? {}), sect: 2 } : correction)
     return {
       dayGan: p.dayGan,
       dayGanZhi: p.dayGanZhi,
@@ -7040,6 +7105,20 @@ function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<stri
 
         <button
           type="button"
+          onClick={() => setSect2(v => !v)}
+          aria-pressed={sect2}
+          title="流派之别：晚子时（23:00–24:00）日柱是按次日（默认，23 点换日）还是仍算当天；月建始终按节气交节换月"
+          style={{
+            padding: '4px 8px', fontSize: 11, cursor: 'pointer', alignSelf: 'flex-start',
+            borderRadius: 6,
+            border: `1px solid ${sect2 ? 'var(--dsw-alias-brand-primary, #4f6ef7)' : 'var(--dsw-alias-border-l2, rgba(128,128,128,0.32))'}`,
+            background: 'transparent',
+            color: 'var(--dsw-alias-label-primary, #1f2328)',
+          }}
+        >晚子时日柱按当天（sect 2）{sect2 ? ' ✓' : ''}</button>
+
+        <button
+          type="button"
           onClick={startToss}
           disabled={tossing}
           style={{
@@ -7102,7 +7181,7 @@ function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<stri
         />
 
         <div style={{ marginTop: 'auto', fontSize: 11, lineHeight: 1.6, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
-          起卦时刻决定日干，六神据此起。日辰按子时换日（23 点后算次日）。
+          起卦时刻决定日干，六神据此起。日辰默认按子时换日（23 点后算次日），可切换「晚子时日柱按当天」。
         </div>
       </div>
 

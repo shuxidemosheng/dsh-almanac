@@ -1173,7 +1173,12 @@ test('排盘句柄：凭 handle 叠加紫微/流年，显式字段覆盖句柄�
   const withGender = await tool.execute({ handle: base.handle, gender: 'male' })
   assert.ok(withGender.yun !== undefined)
   const liu = await tool.execute({ handle: base.handle, gender: 'male', liuNian: true, liuNianCount: 2 })
-  assert.deepEqual(liu.liuNian.map(item => item.ganZhi), ['丙午', '丁未'])
+  // 流年默认从「当前年份」起排：按系统年份动态算期望，避免跨年（如 2026→2027）后测试误报
+  const nowYear = new Date().getFullYear()
+  const { Solar } = await import('lunar-javascript')
+  const gzOf = y => Solar.fromYmd(y, 7, 1).getLunar().getYearInGanZhi()
+  assert.deepEqual(liu.liuNian.map(item => item.year), [nowYear, nowYear + 1])
+  assert.deepEqual(liu.liuNian.map(item => item.ganZhi), [gzOf(nowYear), gzOf(nowYear + 1)])
 })
 
 test('排盘句柄：输出开关不从句柄继承；失效句柄与缺参给出明确报错', async () => {
@@ -4299,4 +4304,168 @@ test('年度信手账升级（第 189 条）：不传或传空与旧版完全一
   const ob = one.paragraphs.join('\n')
   assert.ok(ob.includes('…'))
   assert.equal(ob.split('写过').length - 1, 1)
+})
+
+// —— 2027-01-01：流派第一批-A（六爻《增删卜易》参考层 + sect 晚子时透传）——
+test('六爻 sect 晚子时口径（第 190 条）：默认 23 点换日、sect=2 晚子时日柱算当天、月建不受影响且与八字 sect 同义', async () => {
+  const { guaPillarsOf, dayGanOf } = await import('../lib/lunar-core.js')
+  // 2026-12-18 23:30：默认（sect 1）= 次日丁卯；sect 2 = 当天丙寅
+  assert.equal(guaPillarsOf('2026-12-18', 23).dayGanZhi, '丁卯')
+  assert.equal(guaPillarsOf('2026-12-18', 23, { sect: 2 }).dayGanZhi, '丙寅')
+  assert.equal(guaPillarsOf('2026-12-18', 23, { sect: 1 }).dayGanZhi, '丁卯')
+  assert.equal(dayGanOf('2026-12-18', 23), '丁')
+  assert.equal(dayGanOf('2026-12-18', 23, { sect: 2 }), '丙')
+  // 月建不受晚子时口径影响
+  assert.equal(guaPillarsOf('2026-12-18', 23).monthGanZhi, guaPillarsOf('2026-12-18', 23, { sect: 2 }).monthGanZhi)
+  // 白天（22:30）两种口径一致
+  assert.equal(guaPillarsOf('2026-12-18', 22).dayGanZhi, guaPillarsOf('2026-12-18', 22, { sect: 2 }).dayGanZhi)
+
+  // 与八字 BaziInput.sect 语义对齐：同一时刻 23:30，八字默认 sect=2 得当天日柱（丙寅），显式 sect=1 得次日（丁卯）
+  const { buildBazi } = await import('../lib/lunar-core.js')
+  const baziDefault = buildBazi({ year: 2026, month: 12, day: 18, hour: 23, minute: 30 })
+  const baziSect1 = buildBazi({ year: 2026, month: 12, day: 18, hour: 23, minute: 30, sect: 1 })
+  assert.equal(baziDefault.pillars.day, '丙寅')
+  assert.equal(baziSect1.pillars.day, '丁卯')
+  assert.equal(guaPillarsOf('2026-12-18', 23, { sect: 2 }).dayGanZhi, baziDefault.pillars.day)
+  assert.equal(guaPillarsOf('2026-12-18', 23, { sect: 1 }).dayGanZhi, baziSect1.pillars.day)
+
+  // 找一个「次日天干与当日天干六神组不同」的日期，验证六神随日干切换：乙(青龙)→丙(朱雀)
+  let probe = null
+  for (let d = 1; d <= 31 && probe === null; d += 1) {
+    const ymd = `2026-12-${String(d).padStart(2, '0')}`
+    const a = guaPillarsOf(ymd, 23)
+    const b = guaPillarsOf(ymd, 23, { sect: 2 })
+    if (a.dayGan !== b.dayGan) { probe = { ymd, a, b }; break }
+  }
+  assert.ok(probe !== null)
+  const { buildLiuyao } = await import('../lib/liuyao.js')
+  const mk = p => buildLiuyao([7, 7, 7, 7, 7, 7], p.dayGan, undefined, { dayGanZhi: p.dayGanZhi, monthGanZhi: p.monthGanZhi })
+  const g1 = mk(probe.a), g2 = mk(probe.b)
+  assert.notEqual(g1.dayGan, g2.dayGan)
+  assert.notEqual(g1.lines[0].liuShen, g2.lines[0].liuShen) // 六神起法随日干改变
+  assert.equal(g1.lines[0].liuQin, g2.lines[0].liuQin) // 六亲与日干无关
+})
+
+test('六爻《增删卜易》流派参考（第 191 条）：取用、元忌仇、旺衰生克、暗动日破、旬空月破、多现取舍与应期候选', async () => {
+  const { buildLiuyao } = await import('../lib/liuyao.js')
+  const { liuyaoSchoolReading, liuyaoReadingLines, LIU_HE, LIU_CHONG, nextDatesForBranch } = await import('../lib/liuyao-reading.js')
+  const { branchRelation } = await import('../lib/ganzhi-utils.js')
+  const { Solar } = await import('lunar-javascript')
+
+  // 六合/六冲表与 ganzhi-utils 交叉核对（防止手写表抄错）
+  for (const b of '子丑寅卯辰巳午未申酉戌亥') {
+    assert.equal(branchRelation(b, LIU_HE[b]), '六合', `${b} 的六合应为 ${LIU_HE[b]}`)
+    assert.equal(branchRelation(b, LIU_CHONG[b]), '六冲', `${b} 的六冲应为 ${LIU_CHONG[b]}`)
+  }
+
+  // 无月建日辰的旧调用不出参考层
+  assert.equal(liuyaoSchoolReading(buildLiuyao([7, 7, 7, 7, 7, 7], '戊')), null)
+
+  const qian = buildLiuyao([7, 7, 7, 7, 7, 7], '戊', undefined, { monthGanZhi: '庚子', dayGanZhi: '戊午' })
+  // 1) 财运 → 用神妻财（二爻寅木）：子月水生木（相），生 1 克 0 + 旺相 → good
+  const wealth = liuyaoSchoolReading(qian, { direction: '财运', fromYmd: '2026-12-31' })
+  assert.equal(wealth.yong.length, 1)
+  assert.equal(wealth.yong[0].key, '妻财')
+  assert.equal(wealth.yong[0].position, 2)
+  assert.equal(wealth.tendency, 'good')
+  assert.ok(wealth.summary.some(s => s.includes('所问易成')))
+  assert.ok(wealth.summary.some(s => s.includes('劫神'))) // 财运附注（用神章第八）
+  assert.deepEqual(wealth.gods.map(g => [g.key, g.wuXing, g.liuQin]), [
+    ['元神', '水', '子孙'], ['忌神', '金', '兄弟'], ['仇神', '土', '父母'],
+  ])
+  // 应期：二爻安静 → 静而逢值逢冲（寅日 / 申日），日期真实落在对应日支上
+  assert.equal(wealth.yingQi.length, 2)
+  assert.ok(wealth.yingQi[0].rule.includes('静而逢值逢冲') && wealth.yingQi[0].branch === '寅')
+  assert.ok(wealth.yingQi[1].branch === '申')
+  for (const q of wealth.yingQi) {
+    assert.equal(q.dates.length, 2)
+    for (const d of q.dates) {
+      const [y, m, dd] = d.split('-').map(Number)
+      const zhi = Solar.fromYmdHms(y, m, dd, 12, 0, 0).getLunar().getDayZhi()
+      assert.equal(zhi, q.branch, `${d} 应为 ${q.branch} 日`)
+    }
+  }
+  // 2) 事业 → 用神官鬼（四爻午火）：月建子水克火 + 月破但临日辰（逢破不破）+ 休囚 → mixed，并带「子孙剥官」附注
+  const career = liuyaoSchoolReading(qian, { direction: '事业', fromYmd: '2026-12-31' })
+  assert.equal(career.yong[0].key, '官鬼')
+  assert.equal(career.yong[0].position, 4)
+  assert.equal(career.tendency, 'mixed')
+  assert.ok(career.evals[0].ke.some(s => s.includes('月建子（水）克用神')))
+  assert.ok(career.evals[0].sheng.some(s => s.includes('临日辰')))
+  assert.ok(career.evals[0].notes.some(n => n.includes('逢月破而不破')))
+  assert.ok(career.summary.some(s => s.includes('剥官')))
+  // 逐爻标记：初爻子水旬空且逢日冲 → 冲空则实 + 旬空（不为空，子月水旺）；四爻午火 → 月破（逢破不破）
+  assert.ok(career.marks.some(m => m.position === 1 && m.name === '冲空则实'))
+  assert.ok(career.marks.some(m => m.position === 1 && m.name === '旬空（不为空）'))
+  assert.ok(career.marks.some(m => m.position === 4 && m.name === '月破（逢破不破）'))
+
+  // 3) 暗动 / 日破：卯月甲申日（金冲寅木，卯月木旺 → 暗动）；卯月甲寅日（木冲申金，卯月金囚 → 日破）
+  const anDongChart = buildLiuyao([7, 7, 7, 7, 7, 7], '甲', undefined, { monthGanZhi: '辛卯', dayGanZhi: '甲申' })
+  const anDongReading = liuyaoSchoolReading(anDongChart, { direction: '综合', fromYmd: '2026-12-31' })
+  assert.ok(anDongReading.marks.some(m => m.position === 2 && m.name === '暗动'))
+  const riPoChart = buildLiuyao([7, 7, 7, 7, 7, 7], '甲', undefined, { monthGanZhi: '辛卯', dayGanZhi: '甲寅' })
+  const riPoReading = liuyaoSchoolReading(riPoChart, { direction: '综合', fromYmd: '2026-12-31' })
+  assert.ok(riPoReading.marks.some(m => m.position === 5 && m.name === '日破'))
+  assert.ok(riPoReading.marks.some(m => m.position === 1 && m.name === '旬空（无气）')) // 甲寅旬空子丑，子水在卯月休且无生扶
+
+  // 4) 用神多现：学业 → 父母爻（三爻辰土、上爻戌土）
+  // 4a) 一爻发动取动爻：上爻 9 动 → 取第 6 爻
+  const moving = buildLiuyao([7, 7, 7, 7, 7, 9], '甲', undefined, { monthGanZhi: '辛卯', dayGanZhi: '甲寅' })
+  const studyMoving = liuyaoSchoolReading(moving, { direction: '学业', fromYmd: '2026-12-31' })
+  assert.equal(studyMoving.yong[0].position, 6)
+  assert.ok(studyMoving.yong[0].rule.includes('取动爻'))
+  // 4b) 俱静取旺者：午月甲子日（甲子旬空戌亥），两父母俱静俱相，戌落旬空 → 取不空的第 3 爻辰土
+  const still = buildLiuyao([7, 7, 7, 7, 7, 7], '甲', undefined, { monthGanZhi: '丙午', dayGanZhi: '甲子' })
+  const studyStill = liuyaoSchoolReading(still, { direction: '学业', fromYmd: '2026-12-31' })
+  assert.equal(studyStill.yong[0].position, 3)
+  assert.ok(studyStill.yong[0].rule.includes('取其旺者'))
+
+  // 5) 感情未提供性别：妻财/官鬼并列、不下合并倾向
+  const love = liuyaoSchoolReading(qian, { direction: '感情', fromYmd: '2026-12-31' })
+  assert.equal(love.yong.length, 2)
+  assert.equal(love.tendency, 'multi')
+  assert.ok(love.summary.some(s => s.includes('并列')))
+
+  // 6) 文本输出与 nextDatesForBranch 基本形态
+  const lines = liuyaoReadingLines(wealth)
+  assert.ok(lines[0].includes('增删卜易') && lines[0].includes('非预测'))
+  assert.ok(lines.some(l => l.includes('依据：')))
+  assert.equal(nextDatesForBranch('寅', 'bad-date').length, 0)
+  assert.equal(nextDatesForBranch('子', '2026-12-31', 1)[0], '2027-01-09') // 2026-12-31 后最近一个子日
+})
+
+test('六爻流派参考出口（第 192 条）：gua_divine 参数 schoolReading/direction、默认关闭、渲染与提问文本同步', async () => {
+  const { renderGua } = await import('../lib/render.js')
+  const { liuyaoAskPrompt } = await import('../lib/ask-prompt.js')
+  const { liuyaoSchoolReading, liuyaoReadingLines } = await import('../lib/liuyao-reading.js')
+  const mod = await import('../lib/index.js')
+  const tools = new Map()
+  mod.apply({
+    tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
+    logger: { info() {}, warn() {}, error() {} },
+    get: () => undefined,
+  }, { backgroundReminders: false })
+  const gua = tools.get('gua_divine')
+
+  // 默认不带 schoolReading
+  const plain = await gua.execute({ method: 'liuyao', lines: [7, 7, 7, 7, 7, 7] })
+  assert.equal(plain.schoolReading, undefined)
+  assert.ok(!renderGua(plain).includes('流派参考'))
+
+  // schoolReading: true + direction 财运 → 带流派参考对象
+  const withReading = await gua.execute({ method: 'liuyao', lines: [7, 7, 7, 7, 7, 7], direction: '财运', schoolReading: true })
+  assert.ok(withReading.schoolReading !== undefined)
+  assert.ok(withReading.schoolReading.school.includes('增删卜易'))
+  assert.ok(withReading.schoolReading.summary.length > 0)
+  assert.ok(withReading.schoolReading.details.some(d => d.includes('取用')))
+  assert.ok(withReading.schoolReading.candidates.length > 0)
+  assert.ok(withReading.schoolReading.basis.some(b => b.includes('用神章第八')))
+  assert.ok(withReading.schoolReading.disclaimer.includes('不是对事实或未来的预测'))
+  assert.ok(renderGua(withReading).includes('流派参考') && renderGua(withReading).includes('增删卜易'))
+
+  // 提问文本带流派参考行 + 转述要求
+  const reading = liuyaoSchoolReading(withReading.liuyao, { direction: '财运' })
+  const prompt = liuyaoAskPrompt(withReading.liuyao, { question: '年底奖金', direction: '财运' }, liuyaoReadingLines(reading))
+  assert.ok(prompt.includes('【流派参考') && prompt.includes('增删卜易'))
+  assert.ok(prompt.includes('民俗参考、不是对未来的预测'))
 })

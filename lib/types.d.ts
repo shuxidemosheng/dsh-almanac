@@ -583,10 +583,25 @@ export interface LiuyaoResult {
     note: string;
 }
 /** gua_divine 的统一返回：按 method 二选一挂载。 */
+/**
+ * 流派参考（0.43.0 可选）：按一部明确典籍口径给出的传统解读层（民俗参考、非预测，每条带出处）。
+ * 独立于客观排盘字段，只有请求 schoolReading 时才出现。
+ */
+export interface GuaSchoolReading {
+    school: string;
+    summary: string[];
+    details: string[];
+    /** 应期候选（传统规则的候选日期文本；梅花暂无，空数组） */
+    candidates: string[];
+    basis: string[];
+    disclaimer: string;
+}
 export interface GuaResult {
     method: 'meihua' | 'liuyao';
     meihua?: MeihuaResult;
     liuyao?: LiuyaoResult;
+    /** 0.43.0 可选：流派参考（schoolReading: true 时出现） */
+    schoolReading?: GuaSchoolReading;
 }
 /** 六神名（小六壬）。枚举式联合，保证 schema enum 与运行值一致。 */
 export type XlrDeityName = '大安' | '留连' | '速喜' | '赤口' | '小吉' | '空亡';

@@ -17,6 +17,15 @@ import type { ZiweiLeapMonthRule } from './ziwei.js'
 import { hourBranchOrdinal } from './ganzhi-utils.js'
 import { adjustToStandardTime } from './solar-time.js'
 import type { SolarCorrectionOptions } from './solar-time.js'
+
+/**
+ * 起卦时刻干支选项：真太阳时/夏令时校正 + 晚子时日柱口径。
+ * `sect` 与八字 `BaziInput.sect` 同义：1（缺省）= 23:00 起算次日日柱；2 = 晚子时（23:00–24:00）日柱仍算当天。
+ * 注意：六爻默认（缺省）沿用 23 点换日（与八字默认 sect=2 不同），需要对齐时显式传 sect。
+ */
+export interface GuaPillarOptions extends SolarCorrectionOptions {
+  sect?: 1 | 2
+}
 // CJS default interop：取整体对象再解构（不依赖 Node 对 CJS 的具名导出探测）。
 const { Solar, Lunar, LunarUtil } = lunarPkg as { Solar: any; Lunar: any; LunarUtil: { SHI_SHEN: Record<string, string> } }
 
@@ -188,9 +197,11 @@ export function castSolar(
  * @param hour 小时 0-23，缺省当前小时（仅缺省日期时有意义）
  * @param options 真太阳时/夏令时校正（0.14.0）：给了经度按校正后的时刻取日干
  */
-export function dayGanOf(date?: string, hour?: number, options?: SolarCorrectionOptions): string {
+export function dayGanOf(date?: string, hour?: number, options?: GuaPillarOptions): string {
   const clock = castClockOf(date, hour, options)
-  return Solar.fromYmdHms(clock.year, clock.month, clock.day, clock.hour, clock.minute, 0).getLunar().getDayGanExact() as string
+  const lunar = Solar.fromYmdHms(clock.year, clock.month, clock.day, clock.hour, clock.minute, 0).getLunar()
+  // 晚子时口径（sect，与八字同义）：1/缺省 = 23 点后算次日（getDayGanExact）；2 = 晚子时日柱仍算当天（getDayGan）
+  return (options?.sect === 2 ? lunar.getDayGan() : lunar.getDayGanExact()) as string
 }
 
 /**
@@ -200,14 +211,16 @@ export function dayGanOf(date?: string, hour?: number, options?: SolarCorrection
  * - `monthGanZhi` 用 `getMonthInGanZhiExact()`（按十二「节」精确到交节时刻换月柱，如惊蛰交节后才换卯月），
  *   与六爻月建口径一致；`dayGan` 直接取 `dayGanZhi[0]`。
  */
-export function guaPillarsOf(date?: string, hour?: number, options?: SolarCorrectionOptions): {
+export function guaPillarsOf(date?: string, hour?: number, options?: GuaPillarOptions): {
   dayGan: string
   dayGanZhi: string
   monthGanZhi: string
 } {
   const clock = castClockOf(date, hour, options)
   const lunar = Solar.fromYmdHms(clock.year, clock.month, clock.day, clock.hour, clock.minute, 0).getLunar()
-  const dayGanZhi = lunar.getDayInGanZhiExact() as string
+  // 日辰：默认 getDayInGanZhiExact（23 点换日，与 getDayGanExact 同源）；sect=2 时改用 getDayInGanZhi（晚子时日柱仍算当天，干与支同属当天一柱）
+  const dayGanZhi = (options?.sect === 2 ? lunar.getDayInGanZhi() : lunar.getDayInGanZhiExact()) as string
+  // 月建不受晚子时影响，始终按十二节交节时刻换月
   const monthGanZhi = lunar.getMonthInGanZhiExact() as string
   return { dayGan: dayGanZhi.slice(0, 1), dayGanZhi, monthGanZhi }
 }
