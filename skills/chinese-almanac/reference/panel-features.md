@@ -36,3 +36,5 @@
   - 隐私与分享：落盘 `$DSH_HOME/almanac-journal.json`（`entries` 与 `letters` 两个字段），与 `localStorage['dsh-almanac-journal-cache-v1']` 按 `updatedAt` 双向合并。模型工具**完全无法读取**该文件；用户点「预览手账给模型聊聊 ›」→ 勾选日期 → 点「生成预览文本」→ 阅读预览框全文 → 点「确认发送」后才会通过输入框（或剪贴板）发送；改选勾选日期会立即清空预览强制重新生成。
   - 未来信：纸本月历选开启日（须明天及以后）封存；到开启日在打卡页置顶提示，并由全局每 60s 检查触发一次当天卡片横幅提醒（`localStorage['dsh-almanac-letter-notified-date']` 防重复）。
 - **年度信手账摘录**：年度信视图（年度回顾 → 年度信，`view === 'letter'` 的 `YearLetterView`）在存在当年手账时自动把真实摘录段落并入信中。
+
+- **「此刻需要一点安慰」区块**：独立打卡页手账上方（`ComfortSection`）。两个页签：「古人的一句话」先选 8 个心情场景之一，显示该场景 3 条公版古诗文原句 + 出处 + 处境共读（数据在 `src/comfort-quotes.ts`）；「缓一缓呼吸」为 4-2-6 呼吸圆环（6 轮约 1 分钟，尊重 `prefers-reduced-motion`）与可展开的 5-4-3-2-1 着陆文字引导。纯前端、无网络、不存储。

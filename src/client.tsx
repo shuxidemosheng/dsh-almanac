@@ -44,6 +44,7 @@ import {
   type InquiryKind, type RecentInquiry,
 } from './companion-core.js'
 import { liuyaoSchoolReading, liuyaoReadingLines } from './liuyao-reading.js'
+import { COMFORT_SCENES, comfortSceneById } from './comfort-quotes.js'
 import { meihuaSchoolReading, meihuaReadingLines } from './meihua-reading.js'
 import { buildMeihua, MEIHUA_NUMBER_MAX, type MeihuaNumberInput } from './meihua.js'
 import { buildXiaoLiuRen } from './xiao-liu-ren.js'
@@ -4400,6 +4401,167 @@ function JournalShareModal({ palette, entries, onClose }: {
   )
 }
 
+/**
+ * 4-2-6 呼吸练习小卡（0.43.0 情感陪伴 P2）：
+ * 吸气 4 秒 → 停 2 秒 → 呼气 6 秒为一轮，共 6 轮（约 72 秒）。
+ * 圆环缩放用 CSS transition 驱动（不用注入 style 标签），系统开了「减少动态效果」时不缩放、只显示文字节拍。
+ * 这是放松练习，不是医疗治疗；如感到头晕请停下来自然呼吸。
+ */
+function BreathingExercise(): ReactElement {
+  const [running, setRunning] = useState(false)
+  const [phase, setPhase] = useState<0 | 1 | 2>(0) // 0 吸气 / 1 停 / 2 呼气
+  const [round, setRound] = useState(1)
+  const [showGrounding, setShowGrounding] = useState(false)
+  const reduced = useMemo(() => {
+    try { return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches } catch { return false }
+  }, [])
+  const totalRounds = 6
+
+  useEffect(() => {
+    if (!running) return
+    const durations = [4000, 2000, 6000] as const
+    const timer = window.setTimeout(() => {
+      if (phase < 2) {
+        setPhase((phase + 1) as 0 | 1 | 2)
+      } else if (round < totalRounds) {
+        setRound(round + 1)
+        setPhase(0)
+      } else {
+        setRunning(false)
+        setPhase(0)
+        setRound(1)
+      }
+    }, durations[phase])
+    return () => { window.clearTimeout(timer) }
+  }, [running, phase, round])
+
+  const label = !running
+    ? '准备好了再开始：吸气 4 秒 → 停 2 秒 → 呼气 6 秒'
+    : phase === 0 ? '吸气…' : phase === 1 ? '停一停…' : '慢慢呼气…'
+  const scale = !running ? 1 : phase === 0 ? 1.35 : phase === 2 ? 0.9 : 1.35
+  const transition = !running
+    ? 'transform 0.4s ease'
+    : phase === 0 ? 'transform 4s ease-in-out' : phase === 1 ? 'transform 0.3s linear' : 'transform 6s ease-in-out'
+  const secondary = 'var(--dsw-alias-label-secondary, #6b7280)'
+
+  return (
+    <div style={{ marginTop: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <div
+          aria-hidden="true"
+          style={{
+            width: 68, height: 68, borderRadius: '50%', flexShrink: 0,
+            border: '2px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 55%, transparent)',
+            background: 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4f6ef7) 12%, transparent)',
+            transform: `scale(${reduced ? 1 : scale})`,
+            transition: reduced ? 'none' : transition,
+          }}
+        />
+        <div style={{ flex: 1, minWidth: 160 }}>
+          <div style={{ fontSize: 12, lineHeight: 1.6 }}>{label}{running ? ` · 第 ${round}/${totalRounds} 轮` : ''}</div>
+          <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => {
+                if (running) { setRunning(false); setPhase(0); setRound(1) }
+                else { setPhase(0); setRound(1); setRunning(true) }
+              }}
+              style={{
+                padding: '4px 10px', fontSize: 11, borderRadius: 6, cursor: 'pointer',
+                border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))', background: 'transparent', color: 'inherit',
+              }}
+            >{running ? '停下来' : '开始 1 分钟呼吸'}</button>
+            <button
+              type="button"
+              onClick={() => setShowGrounding(v => !v)}
+              style={{
+                padding: '4px 10px', fontSize: 11, borderRadius: 6, cursor: 'pointer',
+                border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32))', background: 'transparent', color: 'inherit',
+              }}
+            >{showGrounding ? '收起 5-4-3-2-1 着陆' : '慌得坐不住？试试 5-4-3-2-1 着陆'}</button>
+          </div>
+        </div>
+      </div>
+      {showGrounding && (
+        <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, fontSize: 11, lineHeight: 1.85, color: secondary, border: '1px dashed var(--dsw-alias-border-l2, rgba(128,128,128,0.28))' }}>
+          <div>把注意力从脑子里拉回到身边，慢慢说出：</div>
+          <div>· 5 样你此刻能<strong>看到</strong>的东西</div>
+          <div>· 4 样你能<strong>摸到</strong>的东西（桌面的凉、衣服的软）</div>
+          <div>· 3 样你能<strong>听到</strong>的声音</div>
+          <div>· 2 样你能<strong>闻到</strong>的气味</div>
+          <div>· 1 样你能<strong>尝到</strong>的味道，或喝一口温水</div>
+        </div>
+      )}
+      <div style={{ fontSize: 10, color: secondary, marginTop: 6 }}>这是放松练习，不是医疗治疗；如头晕请停下来自然呼吸。</div>
+    </div>
+  )
+}
+
+/** 「此刻需要一点安慰」区块（0.43.0 P2）：按心情场景选古人的一句话 + 呼吸练习小卡。 */
+function ComfortSection({ palette }: { palette: Palette }): ReactElement {
+  const [tab, setTab] = useState<'quote' | 'breathe'>('quote')
+  const [sceneId, setSceneId] = useState<string | null>(null)
+  const scene = sceneId === null ? null : (comfortSceneById(sceneId) ?? null)
+  const secondary = 'var(--dsw-alias-label-secondary, #6b7280)'
+  const chip = (active: boolean): CSSProperties => ({
+    padding: '3px 9px', fontSize: 11, borderRadius: 14, cursor: 'pointer',
+    border: `1px solid ${active ? palette.seal : palette.revealBorder}`,
+    background: active ? `color-mix(in srgb, ${palette.seal} 10%, transparent)` : 'transparent',
+    color: active ? palette.seal : secondary, fontWeight: active ? 600 : 400,
+  })
+  return (
+    <div style={{
+      marginTop: 10, padding: '10px 12px', borderRadius: 10,
+      border: `1px solid ${palette.revealBorder}`,
+      background: `color-mix(in srgb, ${palette.revealBg} 55%, transparent)`,
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+        <span style={{ fontSize: 12, fontWeight: 600, color: palette.ink }}>此刻需要一点安慰</span>
+        <span style={{ flex: 1 }} />
+        <button type="button" onClick={() => setTab('quote')} style={chip(tab === 'quote')}>古人的一句话</button>
+        <button type="button" onClick={() => setTab('breathe')} style={chip(tab === 'breathe')}>缓一缓呼吸</button>
+      </div>
+
+      {tab === 'quote' ? (
+        <div>
+          <div style={{ fontSize: 10, color: secondary, marginBottom: 5 }}>先选一个此刻最接近的心情（不用准确，选一个就行）：</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+            {COMFORT_SCENES.map(item => (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={sceneId === item.id}
+                onClick={() => setSceneId(prev => (prev === item.id ? null : item.id))}
+                style={chip(sceneId === item.id)}
+              >{item.label}</button>
+            ))}
+          </div>
+          {scene === null ? (
+            <div style={{ fontSize: 11, color: secondary, marginTop: 8 }}>选好之后，这里会出现三句古人写过的话，以及它们当时是在什么处境里写的。</div>
+          ) : (
+            <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {scene.quotes.map((q, i) => (
+                <div key={i} style={{
+                  padding: '8px 10px', borderRadius: 8,
+                  border: `1px solid ${palette.revealBorder}`,
+                  background: `color-mix(in srgb, ${palette.gold} 4%, transparent)`,
+                }}>
+                  <div style={{ fontSize: 13, lineHeight: 1.85, color: palette.ink, letterSpacing: 0.5 }}>{q.text}</div>
+                  <div style={{ fontSize: 10, color: palette.gold, marginTop: 3 }}>—— {q.source}</div>
+                  <div style={{ fontSize: 11, color: secondary, marginTop: 4, lineHeight: 1.65 }}>{q.note}</div>
+                </div>
+              ))}
+              <div style={{ fontSize: 10, color: secondary }}>古人留下的不是预言，而是「有人也曾这样难过，而且他走过来了」。</div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <BreathingExercise />
+      )}
+    </div>
+  )
+}
+
 /** 心情手账整块区域（挂在独立「打卡」页）：今日/历史编辑、最近记录回看、备份与「预览后分享」。 */
 function JournalSection({ palette }: { palette: Palette }): ReactElement {
   const state = useSyncExternalStore(journalStore.subscribe, journalStore.getSnapshot)
@@ -4790,6 +4952,7 @@ function CheckinView({ palette, onBack, onOpenSummary, onOpenYear }: {
           </>
         )}
       </div>
+      <ComfortSection palette={palette} />
       <JournalSection palette={palette} />
       <FutureLetterSection palette={palette} />
       <div style={{ marginTop: 6, fontSize: 9, color: secondary, lineHeight: 1.5 }}>

@@ -4561,3 +4561,31 @@ test('梅花流派参考出口（第 194 条）：gua_divine 参数 schoolReadin
   assert.ok(prompt.includes('【流派参考') && prompt.includes('梅花易数'))
   assert.ok(prompt.includes('民俗参考、不是对未来的预测'))
 })
+
+// —— 2027-01-01：情感陪伴 P2（按心情场景选古诗文）——
+test('心情场景古诗文（第 195 条）：8 个场景、出处与共读齐全、句子全局不重复、未知 id 返回 undefined', async () => {
+  const { COMFORT_SCENES, comfortSceneById, allComfortQuotes } = await import('../lib/comfort-quotes.js')
+  assert.equal(COMFORT_SCENES.length, 8)
+  const ids = new Set()
+  const texts = new Set()
+  for (const scene of COMFORT_SCENES) {
+    assert.ok(scene.id !== '' && scene.label !== '')
+    assert.ok(!ids.has(scene.id), `场景 id 重复：${scene.id}`)
+    ids.add(scene.id)
+    assert.equal(scene.quotes.length, 3, `${scene.label} 应有 3 句`)
+    for (const q of scene.quotes) {
+      assert.ok(q.text.length >= 6, `原句过短：${q.text}`)
+      assert.ok(q.source.length >= 3 && q.source.includes('《'), `出处格式异常：${q.source}`)
+      assert.ok(q.note.length >= 10, `共读过短：${q.note}`)
+      assert.ok(!texts.has(q.text), `原句重复：${q.text}`)
+      texts.add(q.text)
+    }
+  }
+  assert.equal(allComfortQuotes().length, 24)
+  assert.equal(comfortSceneById('lost').label, '迷茫找不到方向')
+  assert.equal(comfortSceneById('no-such-scene'), undefined)
+  // 句子不含「必」「一定会」这类断言式承诺（避免伪承诺话术）
+  for (const q of allComfortQuotes()) {
+    assert.ok(!/一定会|必然|注定/.test(q.note), `共读含断言式措辞：${q.note}`)
+  }
+})
