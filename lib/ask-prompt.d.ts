@@ -23,7 +23,7 @@ export interface AskContext {
 /** 六爻：本卦/变卦、动爻、世应、六爻纳甲六亲六神。 */
 export declare function liuyaoAskPrompt(result: LiuyaoResult, context?: AskContext, schoolReadingLines?: string[]): string;
 /** 梅花易数：本互变三卦、体用、动爻、起卦数。 */
-export declare function meihuaAskPrompt(result: MeihuaResult, context?: AskContext): string;
+export declare function meihuaAskPrompt(result: MeihuaResult, context?: AskContext, schoolReadingLines?: string[]): string;
 /** 小六壬：落宫、断语、三步推演轨迹。 */
 export declare function xiaoliurenAskPrompt(result: XiaoLiuRenResult, context?: AskContext): string;
 /** 紫微斗数：命身宫/五行局/十二宫星曜与四化。 */

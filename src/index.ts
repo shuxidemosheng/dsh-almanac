@@ -28,6 +28,7 @@ import { buildXiaoLiuRen, hourBranchName } from './xiao-liu-ren.js'
 import { buildMeihua, type MeihuaNumberInput } from './meihua.js'
 import { buildLiuyao } from './liuyao.js'
 import { liuyaoSchoolReading } from './liuyao-reading.js'
+import { meihuaSchoolReading } from './meihua-reading.js'
 import { castClockOf, guaPillarsOf } from './lunar-core.js'
 import type { SolarCorrectionOptions } from './solar-time.js'
 import type { GuaSchoolReading } from './types.js'
@@ -213,7 +214,7 @@ const DESCRIBE_GUA =
   + 'plus 变卦 装好（六亲按变卦自身宫）, and a `trace` chain (八宫→世应→纳甲→六亲→六神→变卦) '
   + 'explaining how each piece is derived so the user can hand-check it. '
   + 'By default only the chart is computed (no 用神/旺衰/应期, no verdict). '
-  + 'Pass `schoolReading: true` (optional `direction` 综合/财运/事业/感情/健康/学业/出行) to append a SEPARATE traditional-school reading layer (`schoolReading`): for liuyao, 《增删卜易》 用神/元神/忌神/仇神, 暗动/日破, 应期候选 with chapter citations (0.43.0). It is folk interpretation with sources — never present it as a prediction or as objective fact. '
+  + 'Pass `schoolReading: true` (optional `direction` 综合/财运/事业/感情/健康/学业/出行) to append a SEPARATE traditional-school reading layer (`schoolReading`): for liuyao, 《增删卜易》 用神/元神/忌神/仇神, 暗动/日破, 应期候选 with chapter citations; for meihua, 《梅花易数·体用总诀》 卦气盛衰/他卦生克/体党用党 (0.43.0). It is folk interpretation with sources — never present it as a prediction or as objective fact. '
   + 'For liuyao, `sect: 2` keeps the current day pillar in 晚子时 (23:00–24:00); default 1 = day changes at 23:00. '
   + 'Explain the structure and let the user read it; never claim the hexagram predicts an outcome. '
   + 'True solar time: pass `longitude` (east positive) to correct the casting moment by 4 min per degree from 120°E '
@@ -1701,7 +1702,18 @@ function buildGuaTool(toolName: string) {
         const [upper, lower] = args.numbers as number[]
         cast = { upper: upper!, lower: lower!, ...(args.addHour !== undefined ? { addHour: args.addHour } : {}) }
       }
-      return Promise.resolve({ method: 'meihua' as const, meihua: buildMeihua(args.date, args.hour, correction, cast) })
+      const meihua = buildMeihua(args.date, args.hour, correction, cast)
+      // 梅花流派参考（0.43.0，可选）：独立字段，不改动上面的客观盘面
+      const mReading = args.schoolReading === true ? meihuaSchoolReading(meihua) : null
+      const mSchoolReading: GuaSchoolReading | undefined = mReading === null ? undefined : {
+        school: mReading.school,
+        summary: mReading.summary,
+        details: mReading.details,
+        candidates: [],
+        basis: mReading.basis,
+        disclaimer: mReading.disclaimer,
+      }
+      return Promise.resolve({ method: 'meihua' as const, meihua, ...(mSchoolReading !== undefined ? { schoolReading: mSchoolReading } : {}) })
     },
     presentCall: () => ({ card: 'generic', title: CARD_TITLES.gua, kind: 'other' }),
   })

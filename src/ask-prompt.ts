@@ -90,7 +90,7 @@ export function liuyaoAskPrompt(result: LiuyaoResult, context?: AskContext, scho
 }
 
 /** 梅花易数：本互变三卦、体用、动爻、起卦数。 */
-export function meihuaAskPrompt(result: MeihuaResult, context?: AskContext): string {
+export function meihuaAskPrompt(result: MeihuaResult, context?: AskContext, schoolReadingLines?: string[]): string {
   const lines: string[] = []
   lines.push('请帮我解读这一次梅花易数起卦。')
   lines.push(...contextLines(context))
@@ -114,6 +114,11 @@ export function meihuaAskPrompt(result: MeihuaResult, context?: AskContext): str
   }
   if (result.solarTime !== undefined && result.solarTime.notes.length > 0) {
     lines.push(`真太阳时校正：${result.solarTime.notes.join('；')}`)
+  }
+  if (schoolReadingLines !== undefined && schoolReadingLines.length > 0) {
+    lines.push('')
+    lines.push(...schoolReadingLines)
+    lines.push('转述以上流派参考时，请说明所属典籍口径，并强调它是传统民俗参考、不是对未来的预测。')
   }
   lines.push(COMMON_TAIL)
   return lines.join('\n')

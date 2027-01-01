@@ -4469,3 +4469,95 @@ test('六爻流派参考出口（第 192 条）：gua_divine 参数 schoolReadin
   assert.ok(prompt.includes('【流派参考') && prompt.includes('增删卜易'))
   assert.ok(prompt.includes('民俗参考、不是对未来的预测'))
 })
+
+// —— 2027-01-01：流派第一批-B（梅花《体用总诀》体用断法）——
+test('梅花《体用总诀》参考层（第 193 条）：卦气盛衰表、他卦对体生克、体党用党、变卦末后之期与倾向', async () => {
+  const { buildMeihua } = await import('../lib/meihua.js')
+  const { meihuaSchoolReading, meihuaReadingLines, meihuaMonthBranchOf } = await import('../lib/meihua-reading.js')
+
+  // 案例 1：2026-12-31 12 时，报数 6·1 → 上坎(6) 下乾(1)，动爻 (6+1)%6=1（下卦动 → 下卦为用、上卦为体）
+  // 冬月（子月）坎为「盛」；用乾金生体坎水（用生体）；互卦：上互离火（体克）、下互兑金（生体）；变卦下卦巽木（体生）
+  const r1 = buildMeihua('2026-12-31', 12, undefined, { upper: 6, lower: 1 })
+  assert.equal(r1.ti, '坎')
+  assert.equal(r1.yong, '乾')
+  assert.equal(meihuaMonthBranchOf(r1), '子')
+  const s1 = meihuaSchoolReading(r1)
+  assert.equal(s1.season, '冬')
+  assert.equal(s1.tiQi, '盛')
+  assert.deepEqual(s1.others.map(o => [o.label, o.trigram, o.wuXing, o.relation]), [
+    ['用卦', '乾', '金', '生体'],
+    ['体互', '离', '火', '体克'],
+    ['用互', '兑', '金', '生体'],
+    ['变卦', '巽', '木', '体生'],
+  ])
+  assert.equal(s1.tiDang, 0) // 他卦中无与体同五行（水）者
+  assert.equal(s1.yongDang, 2) // 用卦乾金 + 用互兑金
+  assert.equal(s1.tendency, 'good') // 用生体 +2、体盛 +1、用党多 -1、变卦体生 0 → 2
+  const txt1 = s1.summary.join('\n')
+  assert.ok(txt1.includes('用生体，有进益之喜'))
+  assert.ok(txt1.includes('体盛则吉'))
+  assert.ok(txt1.includes('体党 0 · 用党 2'))
+  assert.ok(txt1.includes('末后之期'))
+  assert.ok(s1.basis.some(b => b.includes('体克用，诸事吉')))
+  assert.ok(s1.disclaimer.includes('不是对事实或未来的预测'))
+
+  // 案例 2：2026-12-31 12 时，报数 3·6 → 上离(3) 下坎(6)，动爻 (3+6)%6=3（下卦动 → 下卦为用、上卦为体）
+  // 冬月离为「衰」；用坎水克体离火（用克体）→ 倾向偏不利
+  const r2 = buildMeihua('2026-12-31', 12, undefined, { upper: 3, lower: 6 })
+  assert.equal(r2.ti, '离')
+  assert.equal(r2.yong, '坎')
+  const s2 = meihuaSchoolReading(r2)
+  assert.equal(s2.season, '冬')
+  assert.equal(s2.tiQi, '衰')
+  assert.equal(s2.others[0].relation, '克体')
+  assert.equal(s2.tendency, 'bad')
+  const txt2 = s2.summary.join('\n')
+  assert.ok(txt2.includes('用克体，诸事凶'))
+  assert.ok(txt2.includes('体衰则凶'))
+  assert.ok(txt2.includes('偏不利'))
+
+  // 案例 3：动爻在上卦（报数 1·1 → 上乾 下乾，动爻 (1+1)%6=2 在下卦；改 2·2 → 动爻 4 在上卦）
+  const r3 = buildMeihua('2026-12-31', 12, undefined, { upper: 2, lower: 2 })
+  assert.equal(r3.movingLine, 4)
+  const s3 = meihuaSchoolReading(r3)
+  // 动爻在上卦 → 上卦为用、下卦为体；变卦上卦为用卦所变
+  assert.equal(s3.others[0].trigram, r3.yong)
+  assert.equal(s3.others[3].trigram, r3.changed.upper)
+
+  // 文本输出
+  const lines = meihuaReadingLines(s1)
+  assert.ok(lines[0].includes('梅花易数') && lines[0].includes('非预测'))
+  assert.ok(lines.some(l => l.includes('依据：')))
+})
+
+test('梅花流派参考出口（第 194 条）：gua_divine 参数 schoolReading、渲染与提问文本同步', async () => {
+  const { renderGua } = await import('../lib/render.js')
+  const { meihuaAskPrompt } = await import('../lib/ask-prompt.js')
+  const { meihuaSchoolReading, meihuaReadingLines } = await import('../lib/meihua-reading.js')
+  const mod = await import('../lib/index.js')
+  const tools = new Map()
+  mod.apply({
+    tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
+    logger: { info() {}, warn() {}, error() {} },
+    get: () => undefined,
+  }, { backgroundReminders: false })
+  const gua = tools.get('gua_divine')
+
+  const plain = await gua.execute({ method: 'meihua', numbers: [6, 1] })
+  assert.equal(plain.schoolReading, undefined)
+  assert.ok(!renderGua(plain).includes('流派参考'))
+
+  const withReading = await gua.execute({ method: 'meihua', numbers: [6, 1], schoolReading: true })
+  assert.ok(withReading.schoolReading !== undefined)
+  assert.ok(withReading.schoolReading.school.includes('梅花易数'))
+  assert.ok(withReading.schoolReading.summary.length > 0)
+  assert.deepEqual(withReading.schoolReading.candidates, [])
+  assert.ok(withReading.schoolReading.basis.some(b => b.includes('体用总诀')))
+  assert.ok(withReading.schoolReading.disclaimer.includes('不是对事实或未来的预测'))
+  assert.ok(renderGua(withReading).includes('流派参考') && renderGua(withReading).includes('梅花易数'))
+
+  const lines = meihuaReadingLines(meihuaSchoolReading(withReading.meihua))
+  const prompt = meihuaAskPrompt(withReading.meihua, { question: '下周面试', direction: '事业' }, lines)
+  assert.ok(prompt.includes('【流派参考') && prompt.includes('梅花易数'))
+  assert.ok(prompt.includes('民俗参考、不是对未来的预测'))
+})

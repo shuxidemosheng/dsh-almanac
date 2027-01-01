@@ -44,6 +44,7 @@ import {
   type InquiryKind, type RecentInquiry,
 } from './companion-core.js'
 import { liuyaoSchoolReading, liuyaoReadingLines } from './liuyao-reading.js'
+import { meihuaSchoolReading, meihuaReadingLines } from './meihua-reading.js'
 import { buildMeihua, MEIHUA_NUMBER_MAX, type MeihuaNumberInput } from './meihua.js'
 import { buildXiaoLiuRen } from './xiao-liu-ren.js'
 import { pickSign, type SignRecord } from './fortune-core.js'
@@ -7213,7 +7214,9 @@ function MeihuaBoard({ result, question, direction, caseParams }: { result: Meih
     { label: '变卦', hex: result.changed },
   ]
   // 0.25.0 / 0.26.0：生成发给模型的提问文本（含所问/方向），并登记为「占卜问」的最近一次结果
-  const askPrompt = meihuaAskPrompt(result, { question, direction })
+  // 0.43.0 流派参考（《梅花易数·体用总诀》口径）：独立计算，不改变盘面与证据卡
+  const schoolReading = meihuaSchoolReading(result)
+  const askPrompt = meihuaAskPrompt(result, { question, direction }, meihuaReadingLines(schoolReading))
   useEffect(() => { setLastAskPrompt(askPrompt) }, [askPrompt])
   // 0.28.0：卦例库草稿（只存起卦输入参数 + 所问/方向）
   const caseDraft = {
@@ -7317,11 +7320,19 @@ function MeihuaBoard({ result, question, direction, caseParams }: { result: Meih
 
       <CompanionSection kind="meihua" question={question} direction={direction} basePrompt={askPrompt}
         traditionalLines={[`${result.original.name}（互 ${result.mutual.name}） → 变 ${result.changed.name}`, `体卦 ${result.ti}（${result.tiWuXing}）· 用卦 ${result.yong}（${result.yongWuXing}）· 体用关系：${result.relation}`]} />
+      <SchoolReadingCard
+        school={schoolReading.school}
+        summary={schoolReading.summary}
+        details={schoolReading.details}
+        candidates={[]}
+        basis={schoolReading.basis}
+        disclaimer={schoolReading.disclaimer}
+      />
       <EvidenceCard card={meihuaEvidenceCard(result)} />
       <ReadingGuide sections={meihuaGuide(result, { question, direction })} extra={<><AskModelButton prompt={askPrompt} /><SaveCaseButton draft={caseDraft} /></>} />
       <ZhouyiPanel reading={zhouyiReading(result.original.name, [result.movingLine])} />
       <div style={{ marginTop: 12, fontSize: 11, color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>
-        体用只给五行关系，吉凶断语不做。
+        客观盘面只给体用五行关系；上方「流派参考」按《梅花易数·体用总诀》口径单独列出（民俗解读，非预测）。
       </div>
     </div>
   )
