@@ -46,7 +46,7 @@
 - 外链方式：`window.open('https://github.com/shuxidemosheng/dsh-almanac', '_blank', 'noopener,noreferrer')`（与宿主 `openExternalLink` 同实现；不内嵌 iframe、不请求网络）。带 `noopener` 时返回值恒为 `null`，无法据此判断弹窗是否被拦截，因此点击后条内会显示仓库地址供手动复制。
 - 常驻入口：独立打卡页底部说明行末尾的小链接「喜欢的话，去 GitHub 点个 ☆」。
 
-## 陪伴轻入口（2027-01-02 新增，0.45.0 候选）
+## 陪伴轻入口（0.45.0）
 
 - **日卡轻入口**：黄历浮窗日卡打卡区下方新增一行「今天过得怎么样？」+「写一句」「缓一缓」两个 chip（`AlmanacPanel`，仅在今天视图且卡片展开时显示）。「写一句」→ 打开独立打卡页并滚动到 `#almanac-journal`（心情手账）；「缓一缓」→ 打开独立打卡页并滚动到 `#almanac-comfort`（「此刻需要一点安慰」）。滚动行为尊重 `prefers-reduced-motion`（减少动态时直接跳转）。
 - **占卜空状态陪伴入口**：六爻 / 梅花 / 灵签 / 小六壬四个面板未起卦时，在器物纹样与提示语下方新增一行「不想起卦也没关系：写一句 / 缓一缓」（`CompanionEmptyHint`）；点击通过 `openCheckinAt()` 打开黄历浮窗的打卡页（取消隐藏/最小化）并定位到对应区块。紫微面板空状态是排盘提示，未加此入口。
