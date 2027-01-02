@@ -3244,6 +3244,60 @@ function StarPromptBar({ palette, checkinDays, inquiries }: {
   )
 }
 
+/**
+ * 打卡页定位（0.45.0 陪伴入口）：从日卡或占卜空状态点「写一句 / 缓一缓」时，
+ * 打开黄历浮窗的独立打卡页并把滚动定位到心情手账 / 「此刻需要一点安慰」区块。
+ * 用独立的轻量 store，不把瞬态塞进会写 localStorage 的 uiStore。
+ */
+type CheckinFocusKind = 'comfort' | 'journal'
+let checkinFocusState: { kind: CheckinFocusKind; nonce: number } | null = null
+const checkinFocusListeners = new Set<() => void>()
+const checkinFocusStore = {
+  subscribe(listener: () => void): () => void {
+    checkinFocusListeners.add(listener)
+    return () => { checkinFocusListeners.delete(listener) }
+  },
+  getSnapshot(): { kind: CheckinFocusKind; nonce: number } | null { return checkinFocusState },
+  set(kind: CheckinFocusKind | null): void {
+    checkinFocusState = kind === null ? null : { kind, nonce: (checkinFocusState?.nonce ?? 0) + 1 }
+    for (const listener of checkinFocusListeners) listener()
+  },
+}
+
+/** 打开黄历浮窗的打卡页并定位到指定区块（同时取消隐藏/最小化）。 */
+function openCheckinAt(kind: CheckinFocusKind): void {
+  checkinFocusStore.set(kind)
+  uiStore.set({ view: 'checkin', minimized: false, hidden: false }, { persist: false })
+}
+
+/** 日卡轻入口 / 占卜空状态陪伴入口的小 chip 样式（跟随纸本色板）。 */
+function companionChipStyle(palette: Palette): CSSProperties {
+  return {
+    padding: '2px 9px', fontSize: 10, lineHeight: 1.6, borderRadius: 12, cursor: 'pointer',
+    border: `1px solid ${palette.revealBorder}`, background: `color-mix(in srgb, ${palette.gold} 8%, transparent)`,
+    color: palette.ink,
+  }
+}
+
+/**
+ * 占卜面板空状态的陪伴入口（0.45.0）：还没起卦时也给一个「不想起卦也可以」的出口。
+ * 「写一句」跳到黄历浮窗打卡页的心情手账，「缓一缓」跳到「此刻需要一点安慰」区块。
+ */
+function CompanionEmptyHint(): ReactElement {
+  const chip: CSSProperties = {
+    padding: '2px 9px', fontSize: 11, lineHeight: 1.6, borderRadius: 12, cursor: 'pointer',
+    border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))',
+    background: 'transparent', color: 'var(--dsw-alias-label-secondary, #6b7280)',
+  }
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11 }}>
+      <span style={{ color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>不想起卦也没关系：</span>
+      <button type="button" onClick={() => { openCheckinAt('journal') }} style={chip} title="打开黄历浮窗的心情手账，写一句今天">写一句</button>
+      <button type="button" onClick={() => { openCheckinAt('comfort') }} style={chip} title="打开黄历浮窗的「此刻需要一点安慰」">缓一缓</button>
+    </div>
+  )
+}
+
 function AlmanacPanel(): ReactElement {
   const state = useSyncExternalStore(uiStore.subscribe, uiStore.getSnapshot)
   const snap = useSyncExternalStore(almanacStore.subscribe, almanacStore.getSnapshot)
@@ -3950,6 +4004,19 @@ function AlmanacPanel(): ReactElement {
           <CheckInSection almanac={snap.data} palette={palette} />
         </div>
       )}
+      {/* 0.45.0 陪伴轻入口：不用先点「卡」再往下翻，日卡上就能去写一句手账或看「此刻需要一点安慰」 */}
+      {!minimized && view === 'day' && snap.viewingToday && (
+        <div style={{
+          padding: '0 14px 9px', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap',
+          fontSize: 11, position: 'relative', zIndex: 1,
+        }}>
+          <span style={{ color: 'var(--dsw-alias-label-secondary, #9a9a92)' }}>今天过得怎么样？</span>
+          <button type="button" onClick={() => { openCheckinAt('journal') }} title="打开心情手账，写一句今天"
+            style={companionChipStyle(palette)}>写一句</button>
+          <button type="button" onClick={() => { openCheckinAt('comfort') }} title="打开「此刻需要一点安慰」：古人的一句话 / 缓一缓呼吸"
+            style={companionChipStyle(palette)}>缓一缓</button>
+        </div>
+      )}
       {!minimized && (
         <StarPromptBar
           palette={palette}
@@ -4595,7 +4662,7 @@ function ComfortSection({ palette }: { palette: Palette }): ReactElement {
     color: active ? palette.seal : secondary, fontWeight: active ? 600 : 400,
   })
   return (
-    <div style={{
+    <div id="almanac-comfort" style={{
       marginTop: 10, padding: '10px 12px', borderRadius: 10,
       border: `1px solid ${palette.revealBorder}`,
       background: `color-mix(in srgb, ${palette.revealBg} 55%, transparent)`,
@@ -4671,7 +4738,7 @@ function JournalSection({ palette }: { palette: Palette }): ReactElement {
   }
 
   return (
-    <div style={{
+    <div id="almanac-journal" style={{
       marginTop: 10, padding: '10px 12px', borderRadius: 10,
       border: `1px solid ${palette.revealBorder}`,
       background: `color-mix(in srgb, ${palette.revealBg} 55%, transparent)`,
@@ -4941,6 +5008,14 @@ function CheckinView({ palette, onBack, onOpenSummary, onOpenYear }: {
   onOpenYear: () => void
 }): ReactElement {
   const state = useSyncExternalStore(checkinStore.subscribe, checkinStore.getSnapshot)
+  // 0.45.0 陪伴入口：从日卡或占卜空状态点「写一句 / 缓一缓」跳来时，滚动到对应区块
+  const checkinFocus = useSyncExternalStore(checkinFocusStore.subscribe, checkinFocusStore.getSnapshot)
+  useEffect(() => {
+    if (checkinFocus === null) return
+    const el = document.getElementById(checkinFocus.kind === 'journal' ? 'almanac-journal' : 'almanac-comfort')
+    if (el !== null) el.scrollIntoView({ block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+    checkinFocusStore.set(null) // 滚动一次后清掉，避免下次进入打卡页重复定位
+  }, [checkinFocus])
   const today = todayYmd()
   const todayAlmanac = useMemo(() => {
     try { return buildAlmanac(today) } catch { return null }
@@ -7449,6 +7524,7 @@ function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<stri
               <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                 点「摇卦」起一卦，或按手中所摇输入六爻
               </div>
+              <CompanionEmptyHint />
             </div>
           )
           : <LiuyaoBoard result={result} question={question} direction={direction} longitude={longitude} />}
@@ -7831,6 +7907,7 @@ function MeihuaPanel({ replay }: { replay?: { nonce: number; params: Record<stri
                 <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                   {mode === 'number' ? '填两个数，点「报数起卦」' : '点「时间起卦」，或指定日期时辰'}
                 </div>
+                <CompanionEmptyHint />
               </div>
             )
             : <MeihuaBoard result={result} question={question} direction={direction} caseParams={{ mode, date, hour, longitude, upper, lower, addHour: addHour ? '1' : '', question, direction }} />}
@@ -8056,6 +8133,7 @@ function LingqianPanel({ replay }: { replay?: { nonce: number; params: Record<st
               <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                 点「摇签」求一支
               </div>
+              <CompanionEmptyHint />
             </div>
           )
           : <LingqianBoard sign={sign} question={question} direction={direction} />}
@@ -8289,6 +8367,7 @@ function XiaoLiuRenPanel({ replay }: { replay?: { nonce: number; params: Record<
               <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                 点「起课」，或指定时刻复盘
               </div>
+              <CompanionEmptyHint />
             </div>
           )
           : <XiaoLiuRenBoard result={result} question={question} direction={direction} caseParams={{ date, hour, longitude, question, direction }} />}
