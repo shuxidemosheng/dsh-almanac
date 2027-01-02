@@ -16,6 +16,7 @@ import { buildZiwei } from './ziwei.js'
 import type { ZiweiLeapMonthRule } from './ziwei.js'
 import { hourBranchOrdinal } from './ganzhi-utils.js'
 import { adjustToStandardTime } from './solar-time.js'
+import { addDaysYmd, isValidYmdText } from './day-math.js'
 import type { SolarCorrectionOptions } from './solar-time.js'
 
 /**
@@ -442,6 +443,29 @@ export function dayOccasionOf(date: string): DayOccasion {
   const names: string[] = [...lunar.getFestivals(), ...lunar.getOtherFestivals()]
   const festivals = [...new Set(names.filter(name => typeof name === 'string' && name !== ''))]
   return { date: solar.toYmd(), jieQi, festivals }
+}
+
+/**
+ * 区间内的节气列表（0.46.0「即将到来」与 .ics 导出用）。
+ * 返回 from..to（含两端）内的节气日 `{ date, name }`，按日期升序；非法日期或 from > to 返回空数组。
+ * 走 `getNextJieQi()` 跳跃式推进（约 24 次/年），不逐日扫描，所以长区间也很便宜。
+ */
+export function jieQiBetween(from: string, to: string): { date: string; name: string }[] {
+  if (!isValidYmdText(from) || !isValidYmdText(to) || from > to) return []
+  const out: { date: string; name: string }[] = []
+  let cursor = from
+  // guard 上限 800 ≈ 33 年，足够任何合法调用；同时兼作接口异常时的死循环保护
+  for (let guard = 0; guard < 800 && cursor <= to; guard += 1) {
+    const solar = resolveSolar(cursor, 'date')
+    const lunar = solar.getLunar()
+    const name = (lunar.getJieQi() ?? '') as string
+    if (name !== '') out.push({ date: solar.toYmd(), name })
+    const next = lunar.getNextJieQi()
+    const nextYmd = next.getSolar().toYmd() as string
+    // 下一个候选日：通常是下一个节气当天；若库仍返回当天，就前进一天，避免原地打转
+    cursor = nextYmd > cursor ? nextYmd : addDaysYmd(cursor, 1)
+  }
+  return out
 }
 
 // —— 区间黄历（0.6.0） ——

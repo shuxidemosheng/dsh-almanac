@@ -4631,3 +4631,294 @@ test('GitHub Star 提示条纯逻辑（第 196 条）：门槛、稍后静默 14
   assert.equal(shouldShowStarPrompt(null, { now, checkinDays: 2.9, inquiries: 0 }), false)
   assert.equal(shouldShowStarPrompt(null, { now, checkinDays: 3.9, inquiries: 0 }), true)
 })
+
+// —— 2027-01-02：P0 三项（统一时间线聚合 / 即将到来 + .ics 导出 / UI 渲染冒烟）——
+test('统一时间线聚合（第 197 条）：某一天的日程/手账/卦例/未来信/生日/打卡一次聚合，空白日如实为空', async () => {
+  const { buildTimelineDay, birthdaysOn } = await import('../lib/timeline-core.js')
+  const { addDaysYmd, localDateOfIso, daysBetweenYmd, isValidYmdText } = await import('../lib/day-math.js')
+
+  // day-math 基础（UTC 做日历加减，跨月/跨年/闰年边界）
+  assert.equal(addDaysYmd('2027-01-05', 1), '2027-01-06')
+  assert.equal(addDaysYmd('2027-12-31', 1), '2028-01-01')
+  assert.equal(addDaysYmd('2028-03-01', -1), '2028-02-29')
+  assert.equal(addDaysYmd('2027-03-01', -1), '2027-02-28')
+  assert.equal(daysBetweenYmd('2027-01-02', '2027-01-05'), 3)
+  assert.equal(daysBetweenYmd('2027-01-05', '2027-01-02'), -3)
+  assert.equal(isValidYmdText('2027-02-30'), false)
+  assert.equal(isValidYmdText('2027-02-28'), true)
+  assert.equal(isValidYmdText('2027-2-8'), false)
+  assert.equal(localDateOfIso('not-a-date'), null)
+  // 本地时区折算：用本地时间构造 ISO，任何时区都应折回同一天
+  const localIso = new Date(2027, 0, 5, 23, 30).toISOString()
+  assert.equal(localDateOfIso(localIso), '2027-01-05')
+
+  const profile = { self: { birthDate: '1998-01-05' }, relatives: [{ id: 'r1', label: '妈妈', birthDate: '1970-01-05', zodiac: '狗' }] }
+  const day = buildTimelineDay({
+    date: '2027-01-05',
+    today: '2027-01-06',
+    events: [
+      { id: 'e1', title: '体检', date: '2027-01-05', time: '09:00', repeat: 'none', remindBefore: 60, note: '空腹', createdAt: 'x' },
+      { id: 'e2', title: '年会', date: '2020-01-05', repeat: 'yearly-solar', remindBefore: 0, createdAt: 'x' },
+      { id: 'e3', title: '别的日子', date: '2027-01-07', repeat: 'none', remindBefore: 0, createdAt: 'x' },
+    ],
+    cases: [
+      { id: 'c1', at: localIso, kind: 'liuyao', label: '六爻 · 地泽临', question: '这次面试', status: 'pending', params: {} },
+      { id: 'c2', at: new Date(2027, 0, 4, 10, 0).toISOString(), kind: 'meihua', label: '梅花', question: '前一天', status: 'hit', params: {} },
+    ],
+    journalEntries: [{ date: '2027-01-05', mood: ['平静', '期待'], event: '面试结束了', need: '想被听见', updatedAt: '2027-01-05T12:00:00.000Z' }],
+    letters: [
+      { id: 'l1', createdAt: '2026-12-01T00:00:00.000Z', openOn: '2027-01-05', body: '一年后的你，还好吗？这是一封比较长的信，用来测试预览截断。' },
+      { id: 'l2', createdAt: '2026-12-02T00:00:00.000Z', openOn: '2027-01-05', body: '已经拆开的信', openedAt: '2027-01-05T01:00:00.000Z' },
+    ],
+    profile,
+    checkinDates: ['2027-01-04', '2027-01-05'],
+  })
+
+  // 黄历摘要与同日黄历一致
+  assert.equal(day.weekday, '周二')
+  assert.equal(day.lunarText, '丙午(马)年冬月廿八')
+  assert.deepEqual(day.ganzhi, { year: '丙午', month: '辛丑', day: '甲申' })
+  assert.equal(day.jieQi, '小寒')
+  assert.equal(day.isToday, false) // today 传的是 01-06
+  assert.equal(day.checked, true)
+  assert.equal(day.hasAny, true)
+  // 日程：当日 + 每年公历周年命中，另一天的不算；排序沿用 eventsOnDate（全天在前、定时在后）
+  assert.deepEqual(day.events.map(e => e.id), ['e2', 'e1'])
+  assert.equal(day.events[1].time, '09:00')
+  assert.equal(day.events[1].note, '空腹')
+  // 手账
+  assert.deepEqual(day.journal.mood, ['平静', '期待'])
+  assert.equal(day.journal.event, '面试结束了')
+  assert.equal(day.journal.need, '想被听见')
+  // 卦例：只归当日（UTC 时刻按本地日期折算），前一天的不混进来
+  assert.deepEqual(day.cases.map(c => c.id), ['c1'])
+  assert.equal(day.cases[0].label, '六爻 · 地泽临')
+  // 未来信：两封都在当日开启；未拆的 due=true 且有 24 字预览，已拆的 due=false
+  assert.deepEqual(day.letters.map(l => l.id), ['l1', 'l2'])
+  assert.equal(day.letters[0].due, true)
+  assert.ok(day.letters[0].preview.endsWith('…'))
+  assert.equal([...day.letters[0].preview].length, 25) // 24 字 + 省略号
+  assert.equal(day.letters[1].due, false)
+  assert.equal(day.letters[1].openedAt, '2027-01-05T01:00:00.000Z')
+  // 生日：本人 + 亲友（只按月日匹配）
+  assert.deepEqual(day.birthdays.map(b => [b.label, b.relation]), [['我的生日', 'self'], ['妈妈生日', 'relative']])
+  assert.deepEqual(birthdaysOn(profile, '2027-01-06'), [])
+
+  // 空白日：结构完整、hasAny=false
+  const empty = buildTimelineDay({ date: '2027-01-06', events: [], cases: [], journalEntries: [], letters: [], profile: { relatives: [] }, today: '2027-01-06' })
+  assert.equal(empty.hasAny, false)
+  assert.equal(empty.isToday, true)
+  assert.deepEqual([empty.events, empty.journal, empty.cases, empty.letters, empty.birthdays], [[], null, [], [], []])
+  assert.equal(empty.jieQi, '')
+  // 非法日期抛错（由调用方保证来自日期选择器）
+  assert.throws(() => buildTimelineDay({ date: '2027-02-30', events: [], cases: [], journalEntries: [], letters: [], profile: { relatives: [] } }))
+})
+
+test('「即将到来」聚合（第 198 条）：未来 N 天的日程/生日/未来信/节气按日期升序，已拆信与窗口外不提醒', async () => {
+  const { upcomingOf, daysFromLabel, daysUntil, UPCOMING_MAX_DAYS } = await import('../lib/upcoming-core.js')
+  const { jieQiBetween } = await import('../lib/lunar-core.js')
+
+  const jq = jieQiBetween('2027-01-02', '2027-02-01')
+  assert.deepEqual(jq, [{ date: '2027-01-05', name: '小寒' }, { date: '2027-01-20', name: '大寒' }])
+
+  const items = upcomingOf({
+    from: '2027-01-02',
+    days: 30,
+    events: [
+      { id: 'e1', title: '体检', date: '2027-01-02', time: '09:00', repeat: 'none', remindBefore: 60, createdAt: 'x' },
+      { id: 'e2', title: '交房租', date: '2027-01-08', repeat: 'none', remindBefore: 0, createdAt: 'x' },
+      { id: 'e3', title: '农历周年', date: '2026-12-20', repeat: 'yearly-lunar', remindBefore: 0, createdAt: 'x' },
+    ],
+    profile: { self: { birthDate: '1998-01-10' }, relatives: [{ id: 'r1', label: '妈妈', birthDate: '1970-01-20', zodiac: '狗' }] },
+    letters: [
+      { id: 'l1', createdAt: '2026-12-01T00:00:00.000Z', openOn: '2027-01-20', body: '给未来' },
+      { id: 'l2', createdAt: '2026-12-02T00:00:00.000Z', openOn: '2027-01-12', body: '已拆', openedAt: '2027-01-12T01:00:00.000Z' },
+      { id: 'l3', createdAt: '2026-12-03T00:00:00.000Z', openOn: '2027-03-01', body: '窗口外' },
+    ],
+    jieQi: jq,
+  })
+  assert.deepEqual(items.map(i => [i.date, i.kind, i.label]), [
+    ['2027-01-02', 'event', '体检'],
+    ['2027-01-05', 'jieqi', '节气 · 小寒'],
+    ['2027-01-08', 'event', '交房租'],
+    ['2027-01-10', 'birthday', '我的生日'],
+    ['2027-01-20', 'jieqi', '节气 · 大寒'],
+    ['2027-01-20', 'birthday', '妈妈生日'],
+    ['2027-01-20', 'letter', '拆一封信（写给未来的自己）'],
+  ])
+  assert.equal(items[0].detail, '09:00')
+  assert.equal(items[2].detail, '全天')
+  assert.equal(items[0].daysFrom, 0)
+  assert.equal(items[1].daysFrom, 3)
+  // 已拆的信（l2）与窗口外的（l3）都不出现
+  assert.ok(!items.some(i => i.kind === 'letter' && i.date === '2027-01-12'))
+  assert.ok(!items.some(i => i.date === '2027-03-01'))
+  // 每年农历事件 2026-12-20（农历十一月十二）的下一次在 2027-12-09，30 天窗口内不出现
+  assert.ok(!items.some(i => i.kind === 'event' && i.label === '农历周年'))
+
+  // 文案与天数
+  assert.equal(daysFromLabel(0), '今天')
+  assert.equal(daysFromLabel(1), '明天')
+  assert.equal(daysFromLabel(2), '后天')
+  assert.equal(daysFromLabel(9), '9 天后')
+  assert.equal(daysUntil('2027-01-02', '2027-01-20'), 18)
+  assert.equal(daysUntil('bad', '2027-01-20'), null)
+  // 非法输入 / 空窗口 / 超大窗口
+  assert.deepEqual(upcomingOf({ from: '2027-13-40', days: 30, events: [], profile: { relatives: [] }, letters: [], jieQi: [] }), [])
+  assert.deepEqual(upcomingOf({ from: '2027-01-02', days: 0, events: [], profile: { relatives: [] }, letters: [], jieQi: [] }), [])
+  assert.ok(Array.isArray(upcomingOf({ from: '2027-01-02', days: 99999, events: [], profile: { relatives: [] }, letters: [], jieQi: [] })))
+  assert.equal(UPCOMING_MAX_DAYS, 366)
+  // 节气接口边界
+  assert.deepEqual(jieQiBetween('2027-01-05', '2027-01-05'), [{ date: '2027-01-05', name: '小寒' }])
+  assert.deepEqual(jieQiBetween('2027-02-01', '2027-01-01'), [])
+  assert.deepEqual(jieQiBetween('bad', '2027-01-01'), [])
+})
+
+test('.ics 导出（第 199 条）：RFC 5545 折行/转义/全天与定时/VALARM/RRULE，农历周年按年展开，未来信不导正文', async () => {
+  const { buildIcs, icsItemsOf, foldIcsLine, escapeIcsText } = await import('../lib/ics-core.js')
+  const { jieQiBetween } = await import('../lib/lunar-core.js')
+  const now = new Date(Date.UTC(2027, 0, 2, 12, 0, 0))
+
+  const ics = buildIcs([
+    { uid: 'a', date: '2027-01-05', summary: '体检', time: '09:00', description: '空腹, 带报告; 别迟到', remindBefore: 60 },
+    { uid: 'b', date: '2027-01-06', summary: '妈妈生日', rrule: 'FREQ=YEARLY' },
+    { uid: 'c', date: '2027-02-30', summary: '非法日期应被跳过' },
+  ], { now })
+  const lines = ics.split('\r\n')
+  assert.equal(ics.endsWith('\r\n'), true)
+  assert.equal(lines[0], 'BEGIN:VCALENDAR')
+  assert.ok(lines.includes('VERSION:2.0'))
+  assert.ok(lines.includes('DTSTAMP:20270102T120000Z'))
+  // 定时事件：浮动时间（不带 Z）+ 1 小时 DTEND + VALARM
+  assert.ok(lines.includes('DTSTART:20270105T090000'))
+  assert.ok(lines.includes('DTEND:20270105T100000'))
+  assert.ok(lines.includes('TRIGGER:-PT60M'))
+  assert.ok(lines.includes('ACTION:DISPLAY'))
+  // 全天事件：VALUE=DATE，DTEND 为次日
+  assert.ok(lines.includes('DTSTART;VALUE=DATE:20270106'))
+  assert.ok(lines.includes('DTEND;VALUE=DATE:20270107'))
+  assert.ok(lines.includes('RRULE:FREQ=YEARLY'))
+  // 转义：逗号/分号
+  assert.ok(lines.some(l => l === 'DESCRIPTION:空腹\\, 带报告\\; 别迟到'))
+  // 非法日期被跳过
+  assert.ok(!ics.includes('非法日期应被跳过'))
+  assert.equal((ics.match(/BEGIN:VEVENT/g) ?? []).length, 2)
+  assert.equal((ics.match(/END:VEVENT/g) ?? []).length, 2)
+
+  // 折行：每行 ≤ 75 字节、续行以空格开头、还原后内容不丢
+  const long = `这是一段很长的中文说明，用来验证折行不会把 UTF-8 多字节字符劈开，也不会超过 75 个八位组的上限。${'A'.repeat(40)}`
+  const folded = foldIcsLine(`DESCRIPTION:${long}`)
+  const fl = folded.split('\r\n')
+  assert.ok(fl.length >= 2)
+  for (const line of fl) assert.ok(Buffer.byteLength(line, 'utf8') <= 75, `line too long: ${Buffer.byteLength(line, 'utf8')}`)
+  for (let i = 1; i < fl.length; i += 1) assert.ok(fl[i].startsWith(' '))
+  assert.equal(fl.map((l, i) => (i === 0 ? l : l.slice(1))).join(''), `DESCRIPTION:${long}`)
+  assert.equal(escapeIcsText('a,b;c\\d\ne'), 'a\\,b\\;c\\\\d\\ne')
+
+  // 条目组装
+  const jq = jieQiBetween('2027-01-02', '2028-01-01')
+  const items = icsItemsOf({
+    from: '2027-01-02',
+    years: 2,
+    events: [
+      { id: 'lunar', title: '农历周年', date: '2026-12-20', repeat: 'yearly-lunar', remindBefore: 0, createdAt: 'x' },
+      { id: 'solar', title: '每年公历', date: '2026-12-25', repeat: 'yearly-solar', remindBefore: 0, createdAt: 'x' },
+      { id: 'past', title: '过期一次性', date: '2026-01-01', repeat: 'none', remindBefore: 0, createdAt: 'x' },
+      { id: 'future', title: '未来一次性', date: '2027-01-09', repeat: 'none', remindBefore: 0, createdAt: 'x' },
+    ],
+    profile: { self: { birthDate: '1998-01-10' }, relatives: [{ id: 'r1', label: '妈妈', birthDate: '1970-05-01', zodiac: '狗' }] },
+    letters: [
+      { id: 'open', createdAt: '2026-12-01T00:00:00.000Z', openOn: '2027-02-01', body: '私密正文不应该进日历' },
+      { id: 'done', createdAt: '2026-12-01T00:00:00.000Z', openOn: '2027-02-02', body: '已拆', openedAt: '2027-02-02T00:00:00.000Z' },
+    ],
+    jieQi: jq,
+  })
+  // 农历周年：2026-12-20 = 农历十一月十二 → 2027-12-09 与 2028-12-27 各一条
+  const lunarItems = items.filter(i => i.uid.startsWith('event-lunar-'))
+  assert.deepEqual(lunarItems.map(i => i.date), ['2027-12-09', '2028-12-27'])
+  // 每年公历：单条 + RRULE
+  const solarItems = items.filter(i => i.uid === 'event-solar')
+  assert.equal(solarItems.length, 1)
+  assert.equal(solarItems[0].rrule, 'FREQ=YEARLY')
+  // 过期一次性不导出，未来一次性导出
+  assert.ok(!items.some(i => i.uid === 'event-past'))
+  assert.ok(items.some(i => i.uid === 'event-future' && i.date === '2027-01-09'))
+  // 生日：本人 + 亲友各一条 RRULE
+  assert.ok(items.some(i => i.uid === 'birthday-self' && i.rrule === 'FREQ=YEARLY'))
+  assert.ok(items.some(i => i.uid === 'birthday-r1' && i.summary === '妈妈生日'))
+  // 未来信：只导未拆的、标题泛化、无 description（正文不外泄）
+  const letterItems = items.filter(i => i.uid.startsWith('letter-'))
+  assert.equal(letterItems.length, 1)
+  assert.equal(letterItems[0].summary, '拆一封信（写给未来的自己）')
+  assert.equal(letterItems[0].description, undefined)
+  assert.ok(!JSON.stringify(items).includes('私密正文'))
+  // 节气：2027 全年 24 个
+  const jieqiItems = items.filter(i => i.uid.startsWith('jieqi-'))
+  assert.equal(jieqiItems.length, 24)
+  // 结果按日期升序
+  const dates = items.map(i => i.date)
+  assert.deepEqual(dates, dates.slice().sort())
+  // 导出文本里不出现私密正文，且每行都不超 75 字节
+  const text = buildIcs(items, { now })
+  assert.ok(!text.includes('私密正文'))
+  for (const line of text.split('\r\n')) assert.ok(Buffer.byteLength(line, 'utf8') <= 75)
+  // 非法 from → 空
+  assert.deepEqual(icsItemsOf({ events: [], profile: { relatives: [] }, letters: [], jieQi: [], from: 'bad' }), [])
+})
+
+test('UI 渲染冒烟（第 200 条）：陪伴入口 / 时间线日卡 / 即将到来清单在 Node 里渲染出预期结构与文案', async () => {
+  const React = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { CompanionEmptyHint } = await import('../lib/companion-ui.js')
+  const { TimelineDayCard, UpcomingList } = await import('../lib/timeline-ui.js')
+  const { buildTimelineDay } = await import('../lib/timeline-core.js')
+  const { upcomingOf } = await import('../lib/upcoming-core.js')
+  const { jieQiBetween } = await import('../lib/lunar-core.js')
+
+  const palette = { yi: '#2f7d4f', ji: '#b4452f', seal: '#b93a2b', revealBg: '#f6f1e6', revealBorder: '#d9cfbb', ink: '#2a2620', gold: '#b08a3e' }
+
+  // 1) 陪伴入口：两个按钮 + 提示语
+  const hint = renderToStaticMarkup(React.createElement(CompanionEmptyHint, { onPick: () => {} }))
+  assert.ok(hint.includes('不想起卦也没关系：'))
+  assert.ok(hint.includes('>写一句<') && hint.includes('>缓一缓<'))
+  assert.equal((hint.match(/<button/g) ?? []).length, 2)
+
+  // 2) 时间线日卡：把某一天的内容渲染出来（含 id 锚点，供打卡页定位）
+  const day = buildTimelineDay({
+    date: '2027-01-05',
+    today: '2027-01-06',
+    events: [{ id: 'e1', title: '体检', date: '2027-01-05', time: '09:00', repeat: 'none', remindBefore: 0, createdAt: 'x' }],
+    cases: [{ id: 'c1', at: new Date(2027, 0, 5, 10, 0).toISOString(), kind: 'liuyao', label: '六爻 · 地泽临', question: '这次面试', status: 'pending', params: {} }],
+    journalEntries: [{ date: '2027-01-05', mood: ['平静'], event: '面试结束了', need: '想被听见', updatedAt: '2027-01-05T12:00:00.000Z' }],
+    letters: [{ id: 'l1', createdAt: '2026-12-01T00:00:00.000Z', openOn: '2027-01-05', body: '一年后的你，还好吗？' }],
+    profile: { self: { birthDate: '1998-01-05' }, relatives: [] },
+    checkinDates: ['2027-01-05'],
+  })
+  const html = renderToStaticMarkup(React.createElement(TimelineDayCard, { palette, day }))
+  assert.ok(html.includes('id="almanac-timeline-day"'))
+  assert.ok(html.includes('2027-01-05') && html.includes('周二'))
+  assert.ok(html.includes('丙午(马)年冬月廿八') && html.includes('小寒'))
+  for (const section of ['日程', '手账', '卦例', '未来信', '生日']) assert.ok(html.includes(`>${section}<`), `缺少分区：${section}`)
+  assert.ok(html.includes('体检') && html.includes('面试结束了') && html.includes('六爻 · 地泽临') && html.includes('待验'))
+  assert.ok(html.includes('我的生日') && html.includes('这一天打过卡'))
+  // 空白日：给出说明而不是一片空白
+  const emptyDay = buildTimelineDay({ date: '2027-01-06', events: [], cases: [], journalEntries: [], letters: [], profile: { relatives: [] }, today: '2027-01-06' })
+  const emptyHtml = renderToStaticMarkup(React.createElement(TimelineDayCard, { palette, day: emptyDay }))
+  assert.ok(emptyHtml.includes('这一天没有留下记录'))
+  assert.ok(!emptyHtml.includes('>手账<'))
+
+  // 3) 即将到来清单：有内容与空清单两种形态
+  const items = upcomingOf({
+    from: '2027-01-02',
+    days: 30,
+    events: [{ id: 'e1', title: '体检', date: '2027-01-02', time: '09:00', repeat: 'none', remindBefore: 0, createdAt: 'x' }],
+    profile: { relatives: [] },
+    letters: [],
+    jieQi: jieQiBetween('2027-01-02', '2027-02-01'),
+  })
+  const upHtml = renderToStaticMarkup(React.createElement(UpcomingList, { palette, items }))
+  assert.ok(upHtml.includes('id="almanac-upcoming"'))
+  assert.ok(upHtml.includes('体检') && upHtml.includes('节气 · 小寒') && upHtml.includes('今天') && upHtml.includes('3 天后'))
+  const noneHtml = renderToStaticMarkup(React.createElement(UpcomingList, { palette, items: [] }))
+  assert.ok(noneHtml.includes('没有日程、生日或节气'))
+})

@@ -31,7 +31,7 @@
 import { useLayoutEffect, useSyncExternalStore, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactElement, ReactNode, PointerEvent as ReactPointerEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { buildAlmanac, dayOccasionOf, daysBetween, ZODIAC_LIST, guaPillarsOf, DISCLAIMER, buildZiweiAtClock, castClockOf } from './lunar-core.js'
+import { buildAlmanac, dayOccasionOf, daysBetween, ZODIAC_LIST, guaPillarsOf, DISCLAIMER, buildZiweiAtClock, castClockOf, jieQiBetween } from './lunar-core.js'
 import { buildLiuyao } from './liuyao.js'
 import {
   MOOD_OPTIONS, NEED_OPTIONS, JOURNAL_EVENT_MAX, upsertJournalEntry, mergeJournalEntries,
@@ -50,6 +50,12 @@ import {
   shouldShowStarPrompt, snoozeStarPrompt, neverShowStarPrompt, type StarPromptState,
 } from './star-prompt.js'
 import { meihuaSchoolReading, meihuaReadingLines } from './meihua-reading.js'
+import { CompanionEmptyHint, type CheckinFocusKind } from './companion-ui.js'
+import { TimelineDayCard, UpcomingList } from './timeline-ui.js'
+import { buildTimelineDay } from './timeline-core.js'
+import { upcomingOf } from './upcoming-core.js'
+import { buildIcs, icsItemsOf } from './ics-core.js'
+import { addDaysYmd } from './day-math.js'
 import { buildMeihua, MEIHUA_NUMBER_MAX, type MeihuaNumberInput } from './meihua.js'
 import { buildXiaoLiuRen } from './xiao-liu-ren.js'
 import { pickSign, type SignRecord } from './fortune-core.js'
@@ -3249,7 +3255,6 @@ function StarPromptBar({ palette, checkinDays, inquiries }: {
  * 打开黄历浮窗的独立打卡页并把滚动定位到心情手账 / 「此刻需要一点安慰」区块。
  * 用独立的轻量 store，不把瞬态塞进会写 localStorage 的 uiStore。
  */
-type CheckinFocusKind = 'comfort' | 'journal'
 let checkinFocusState: { kind: CheckinFocusKind; nonce: number } | null = null
 const checkinFocusListeners = new Set<() => void>()
 const checkinFocusStore = {
@@ -3277,25 +3282,6 @@ function companionChipStyle(palette: Palette): CSSProperties {
     border: `1px solid ${palette.revealBorder}`, background: `color-mix(in srgb, ${palette.gold} 8%, transparent)`,
     color: palette.ink,
   }
-}
-
-/**
- * 占卜面板空状态的陪伴入口（0.45.0）：还没起卦时也给一个「不想起卦也可以」的出口。
- * 「写一句」跳到黄历浮窗打卡页的心情手账，「缓一缓」跳到「此刻需要一点安慰」区块。
- */
-function CompanionEmptyHint(): ReactElement {
-  const chip: CSSProperties = {
-    padding: '2px 9px', fontSize: 11, lineHeight: 1.6, borderRadius: 12, cursor: 'pointer',
-    border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.28))',
-    background: 'transparent', color: 'var(--dsw-alias-label-secondary, #6b7280)',
-  }
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11 }}>
-      <span style={{ color: 'var(--dsw-alias-label-tertiary, #9ca3af)' }}>不想起卦也没关系：</span>
-      <button type="button" onClick={() => { openCheckinAt('journal') }} style={chip} title="打开黄历浮窗的心情手账，写一句今天">写一句</button>
-      <button type="button" onClick={() => { openCheckinAt('comfort') }} style={chip} title="打开黄历浮窗的「此刻需要一点安慰」">缓一缓</button>
-    </div>
-  )
 }
 
 function AlmanacPanel(): ReactElement {
@@ -5037,6 +5023,23 @@ function CheckinView({ palette, onBack, onOpenSummary, onOpenYear }: {
     }
     return out
   }, [history, today])
+  // 0.46.0 统一时间线（P0-1）：四份本机数据本来就都在渲染进程内存里，这里只做纯函数聚合，
+  // 不新增 RPC、不新建存储文件，所以不需要重启宿主、也不会出现「两份数据不一致」。
+  const timelineEvents = useSyncExternalStore(calendarStore.subscribe, calendarStore.getSnapshot).events
+  const timelineCases = useSyncExternalStore(caseStore.subscribe, caseStore.getSnapshot)
+  const timelineJournal = useSyncExternalStore(journalStore.subscribe, journalStore.getSnapshot)
+  const timelineProfile = useSyncExternalStore(myProfileStore.subscribe, myProfileStore.getSnapshot).profile
+  const [timelineDate, setTimelineDate] = useState(today)
+  const timelineDay = useMemo(() => buildTimelineDay({
+    date: timelineDate,
+    events: timelineEvents,
+    cases: timelineCases,
+    journalEntries: timelineJournal.entries,
+    letters: timelineJournal.letters,
+    profile: timelineProfile,
+    checkinDates: history,
+    today,
+  }), [timelineDate, timelineEvents, timelineCases, timelineJournal, timelineProfile, history, today])
   const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
   const plainBtn: CSSProperties = {
     padding: '2px 7px', fontSize: 10, borderRadius: 6, cursor: 'pointer',
@@ -5092,6 +5095,22 @@ function CheckinView({ palette, onBack, onOpenSummary, onOpenYear }: {
             </div>
           ))}
         </div>
+      </div>
+      {/* 0.46.0 统一时间线：回看某一天（黄历摘要 + 打卡 + 日程 + 手账 + 卦例 + 未来信 + 生日） */}
+      <div id="almanac-timeline" style={{ marginTop: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 10, color: secondary }}>回看某一天</span>
+          <PaperDatePicker
+            value={timelineDate}
+            onChange={setTimelineDate}
+            ariaLabel="回看日期"
+            style={{ padding: '2px 6px', fontSize: 10, borderRadius: 6, background: 'transparent' }}
+          />
+          {timelineDate !== today && (
+            <button type="button" onClick={() => setTimelineDate(today)} style={plainBtn}>回到今天</button>
+          )}
+        </div>
+        <TimelineDayCard palette={palette} day={timelineDay} />
       </div>
       {/* 今日打卡 + 运势签（dedicated：已打卡即常显） */}
       <div style={{
@@ -6175,6 +6194,19 @@ function EventsView({ palette, snapshot, onBack }: {
   // 0.31.0：日程列表筛选（关键词搜标题/备注 + 日期筛选）
   const [filterText, setFilterText] = useState('')
   const [filterDate, setFilterDate] = useState('')
+  // 0.46.0 即将到来 + .ics 导出（P0-2）：档案与未来信也在内存里，直接纯函数聚合
+  const eventsProfileSnap = useSyncExternalStore(myProfileStore.subscribe, myProfileStore.getSnapshot)
+  const eventsJournalSnap = useSyncExternalStore(journalStore.subscribe, journalStore.getSnapshot)
+  const [icsNote, setIcsNote] = useState('')
+  const eventsToday = todayYmd()
+  const upcoming = useMemo(() => upcomingOf({
+    from: eventsToday,
+    days: 30,
+    events: snapshot.events,
+    profile: eventsProfileSnap.profile,
+    letters: eventsJournalSnap.letters,
+    jieQi: jieQiBetween(eventsToday, addDaysYmd(eventsToday, 30)),
+  }), [eventsToday, snapshot.events, eventsProfileSnap.profile, eventsJournalSnap.letters])
   const secondary = 'var(--dsw-alias-label-secondary, #b5b1a9)'
 
   const resetForm = (): void => {
@@ -6268,9 +6300,51 @@ function EventsView({ palette, snapshot, onBack }: {
     return sorted.filter(({ event }) => matchesCalendarFilter(event, { keyword: filterText, date: dateFilterText }))
   }, [sorted, filterText, dateFilterText, hasFilter])
 
+  /** 导出 .ics：日程 + 生日 + 未拆的未来信 + 未来两年节气，纯本地下载，不发任何网络请求。 */
+  const exportIcs = (): void => {
+    const from = eventsToday
+    const years = 2
+    const to = addDaysYmd(from, years * 366)
+    const jieQi = jieQiBetween(from, to)
+    const items = icsItemsOf({
+      events: snapshot.events,
+      profile: eventsProfileSnap.profile,
+      letters: eventsJournalSnap.letters,
+      jieQi,
+      from,
+      years,
+    })
+    const ok = downloadText(`dsh-almanac-${from}.ics`, buildIcs(items), 'text/calendar;charset=utf-8')
+    setIcsNote(ok
+      ? `已导出 ${items.length} 条（日程 / 生日 / 未来信 / 节气），用系统日历打开即可导入。`
+      : '导出失败：下载被拦截了，请检查浏览器的下载权限。')
+  }
   return (
     <div style={{ padding: '8px 12px 12px', fontSize: 11 }}>
-      <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>日程</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+        <span style={{ fontSize: 12, fontWeight: 600 }}>日程</span>
+        <span style={{ flex: 1 }} />
+        {snapshot.available && (
+          <button
+            type="button"
+            onClick={exportIcs}
+            title="把日程、生日、未拆的未来信与未来两年节气导出成 .ics，可导入手机/电脑系统日历（纯本地文件，不联网）"
+            style={{
+              padding: '2px 7px', fontSize: 10, borderRadius: 6, cursor: 'pointer',
+              border: `1px solid ${palette.revealBorder}`, background: 'transparent', color: palette.gold,
+            }}
+          >导出 .ics</button>
+        )}
+      </div>
+      {icsNote !== '' && (
+        <div style={{ fontSize: 10, color: secondary, marginBottom: 4, lineHeight: 1.6 }}>{icsNote}</div>
+      )}
+      {snapshot.available && (
+        <div style={{ marginBottom: 6 }}>
+          <div style={{ fontSize: 10, color: secondary, marginBottom: 2 }}>未来 30 天</div>
+          <UpcomingList palette={palette} items={upcoming} />
+        </div>
+      )}
       {!snapshot.available && snapshot.loaded && (
         <div style={{ color: secondary, lineHeight: 1.7 }}>
           当前宿主版本不支持本地日程（缺少连接服务），升级宿主后可在此添加日程。
@@ -7524,7 +7598,7 @@ function LiuyaoPanel({ replay }: { replay?: { nonce: number; params: Record<stri
               <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                 点「摇卦」起一卦，或按手中所摇输入六爻
               </div>
-              <CompanionEmptyHint />
+              <CompanionEmptyHint onPick={openCheckinAt} />
             </div>
           )
           : <LiuyaoBoard result={result} question={question} direction={direction} longitude={longitude} />}
@@ -7907,7 +7981,7 @@ function MeihuaPanel({ replay }: { replay?: { nonce: number; params: Record<stri
                 <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                   {mode === 'number' ? '填两个数，点「报数起卦」' : '点「时间起卦」，或指定日期时辰'}
                 </div>
-                <CompanionEmptyHint />
+                <CompanionEmptyHint onPick={openCheckinAt} />
               </div>
             )
             : <MeihuaBoard result={result} question={question} direction={direction} caseParams={{ mode, date, hour, longitude, upper, lower, addHour: addHour ? '1' : '', question, direction }} />}
@@ -8133,7 +8207,7 @@ function LingqianPanel({ replay }: { replay?: { nonce: number; params: Record<st
               <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                 点「摇签」求一支
               </div>
-              <CompanionEmptyHint />
+              <CompanionEmptyHint onPick={openCheckinAt} />
             </div>
           )
           : <LingqianBoard sign={sign} question={question} direction={direction} />}
@@ -8367,7 +8441,7 @@ function XiaoLiuRenPanel({ replay }: { replay?: { nonce: number; params: Record<
               <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
                 点「起课」，或指定时刻复盘
               </div>
-              <CompanionEmptyHint />
+              <CompanionEmptyHint onPick={openCheckinAt} />
             </div>
           )
           : <XiaoLiuRenBoard result={result} question={question} direction={direction} caseParams={{ date, hour, longitude, question, direction }} />}

@@ -96,6 +96,15 @@ export interface DayOccasion {
     festivals: string[];
 }
 export declare function dayOccasionOf(date: string): DayOccasion;
+/**
+ * 区间内的节气列表（0.46.0「即将到来」与 .ics 导出用）。
+ * 返回 from..to（含两端）内的节气日 `{ date, name }`，按日期升序；非法日期或 from > to 返回空数组。
+ * 走 `getNextJieQi()` 跳跃式推进（约 24 次/年），不逐日扫描，所以长区间也很便宜。
+ */
+export declare function jieQiBetween(from: string, to: string): {
+    date: string;
+    name: string;
+}[];
 /** 区间黄历的最大天数：再长就该用择吉日或按月看，一天天列出来模型也读不完。 */
 export declare const RANGE_MAX_DAYS = 7;
 /**

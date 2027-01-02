@@ -51,3 +51,16 @@
 - **日卡轻入口**：黄历浮窗日卡打卡区下方新增一行「今天过得怎么样？」+「写一句」「缓一缓」两个 chip（`AlmanacPanel`，仅在今天视图且卡片展开时显示）。「写一句」→ 打开独立打卡页并滚动到 `#almanac-journal`（心情手账）；「缓一缓」→ 打开独立打卡页并滚动到 `#almanac-comfort`（「此刻需要一点安慰」）。滚动行为尊重 `prefers-reduced-motion`（减少动态时直接跳转）。
 - **占卜空状态陪伴入口**：六爻 / 梅花 / 灵签 / 小六壬四个面板未起卦时，在器物纹样与提示语下方新增一行「不想起卦也没关系：写一句 / 缓一缓」（`CompanionEmptyHint`）；点击通过 `openCheckinAt()` 打开黄历浮窗的打卡页（取消隐藏/最小化）并定位到对应区块。紫微面板空状态是排盘提示，未加此入口。
 - 实现：`openCheckinAt` 写入模块级轻量 `checkinFocusStore`（`{kind, nonce}`，不持久化、不写 localStorage）后设置 `uiStore` 的 `view: 'checkin'`；`CheckinView` 订阅该 store 并在 `useEffect` 里 `scrollIntoView` 后清空，避免下次进入打卡页重复定位。
+
+## 统一时间线「回看某一天」（0.46.0）
+
+- 位置：独立打卡页「近 14 天」条下方（`CheckinView`，`#almanac-timeline`），日期选择器用纸本 `PaperDatePicker`，默认今天，非今天时多一个「回到今天」。
+- 数据来源：`src/timeline-core.ts` 的 `buildTimelineDay`（纯函数）聚合 `calendarStore` 日程、`caseStore` 卦例、`journalStore` 手账/未来信、`myProfileStore` 档案、localStorage 打卡历史；**不新增 RPC、不新建存储文件**。
+- 归日规则：日程按 `eventsOnDate`（含每年公历/农历周年与闰月跳过规则）；卦例按 `at` 折算本地日期；手账按 `date`；未来信按 `openOn`；生日按公历月日（本人 + 亲友）；打卡按 history 集合。
+- 展示：`src/timeline-ui.tsx` 的 `TimelineDayCard`（分区：日程 / 手账 / 卦例 / 未来信 / 生日，空日给「这一天没有留下记录」）。未来信正文只给 24 字预览，不外泄全文。
+
+## 「未来 30 天」与导出 .ics（0.46.0）
+
+- 位置：日程页顶部（`EventsView`）。清单来自 `src/upcoming-core.ts` 的 `upcomingOf`（窗口 30 天，上限 `UPCOMING_MAX_DAYS = 366` / `UPCOMING_MAX_ITEMS = 60`），排序：日期 → 节气 → 生日 → 未来信 → 日程。
+- 导出：`src/ics-core.ts` 的 `icsItemsOf` + `buildIcs`，文件名 `dsh-almanac-<日期>.ics`，MIME `text/calendar;charset=utf-8`，走既有 `downloadText` 本地下载。范围：日程（一次性 / 每年公历 RRULE / 每年农历按年展开）、本人与亲友生日（RRULE）、未拆的未来信（泛化标题、无正文）、未来两年节气。
+- RFC 5545 细节：行折行 ≤ 75 八位组（按码点切，不劈多字节字符）、TEXT 转义、全天 `VALUE=DATE` + 次日 `DTEND`、定时浮动时间 + 1 小时 `DTEND`、`VALARM` 用 `remindBefore` 分钟数。
