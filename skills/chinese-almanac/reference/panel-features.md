@@ -38,3 +38,10 @@
 - **年度信手账摘录**：年度信视图（年度回顾 → 年度信，`view === 'letter'` 的 `YearLetterView`）在存在当年手账时自动把真实摘录段落并入信中。
 
 - **「此刻需要一点安慰」区块**：独立打卡页手账上方（`ComfortSection`）。两个页签：「古人的一句话」先选 8 个心情场景之一，显示该场景 3 条公版古诗文原句 + 出处 + 处境共读（数据在 `src/comfort-quotes.ts`）；「缓一缓呼吸」为 4-2-6 呼吸圆环（6 轮约 1 分钟，尊重 `prefers-reduced-motion`）与可展开的 5-4-3-2-1 着陆文字引导。纯前端、无网络、不存储。
+
+## GitHub Star 提示条（2027-01-02 新增，0.44.0 候选）
+
+- 位置：黄历浮窗底部（`StarPromptBar`，仅在卡片展开时显示）；逻辑在 `src/star-prompt.ts`（纯函数，已单测）。
+- 出现条件：累计使用满 3 次（打卡天数 + 本机问卜记录条数，`STAR_PROMPT_MIN_USES = 3`）且未被用户处理过；点「以后再说」静默 14 天（`snoozed`），点「× 不再提示」永久不显示（`never`），点「去点 Star ↗」打开仓库后静默 14 天。状态存 `localStorage['dsh-almanac-star-prompt-v1']`。
+- 外链方式：`window.open('https://github.com/shuxidemosheng/dsh-almanac', '_blank', 'noopener,noreferrer')`（与宿主 `openExternalLink` 同实现；不内嵌 iframe、不请求网络）。带 `noopener` 时返回值恒为 `null`，无法据此判断弹窗是否被拦截，因此点击后条内会显示仓库地址供手动复制。
+- 常驻入口：独立打卡页底部说明行末尾的小链接「喜欢的话，去 GitHub 点个 ☆」。

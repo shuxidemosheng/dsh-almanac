@@ -45,6 +45,10 @@ import {
 } from './companion-core.js'
 import { liuyaoSchoolReading, liuyaoReadingLines } from './liuyao-reading.js'
 import { COMFORT_SCENES, comfortSceneById } from './comfort-quotes.js'
+import {
+  GITHUB_REPO_URL, STAR_PROMPT_KEY, parseStarPromptState, serializeStarPromptState,
+  shouldShowStarPrompt, snoozeStarPrompt, neverShowStarPrompt, type StarPromptState,
+} from './star-prompt.js'
 import { meihuaSchoolReading, meihuaReadingLines } from './meihua-reading.js'
 import { buildMeihua, MEIHUA_NUMBER_MAX, type MeihuaNumberInput } from './meihua.js'
 import { buildXiaoLiuRen } from './xiao-liu-ren.js'
@@ -3168,6 +3172,78 @@ function prefersReducedMotion(): boolean {
 
 // —— 浮层面板 ——
 
+/** 打开插件 GitHub 仓库（与宿主 openExternalLink 同实现：window.open + noopener,noreferrer）。 */
+function openGithubRepo(): void {
+  try { window.open(GITHUB_REPO_URL, '_blank', 'noopener,noreferrer') } catch { /* 宿主拦截新窗口时忽略 */ }
+}
+
+/**
+ * 「去 GitHub 点个 Star」细条（0.44.0）：黄历面板底部，累计使用满 3 次后才出现。
+ * 动作：去点 Star（打开仓库后静默 14 天）/ 以后再说（静默 14 天）/ × 不再提示。
+ * 注：window.open 带 noopener 时返回值恒为 null，无法据此判断是否被拦截，所以点击后在本条内
+ * 显示仓库地址（可手动复制），不弹全屏遮罩、不做倒计时。
+ */
+function StarPromptBar({ palette, checkinDays, inquiries }: {
+  palette: Palette
+  checkinDays: number
+  inquiries: number
+}): ReactElement | null {
+  const [state, setState] = useState<StarPromptState | null>(() => {
+    try { return parseStarPromptState(window.localStorage.getItem(STAR_PROMPT_KEY)) } catch { return null }
+  })
+  const [opened, setOpened] = useState(false)
+  const visible = opened || shouldShowStarPrompt(state, { now: Date.now(), checkinDays, inquiries })
+  if (!visible) return null
+  const persist = (next: StarPromptState): void => {
+    setState(next)
+    try { window.localStorage.setItem(STAR_PROMPT_KEY, serializeStarPromptState(next)) } catch { /* 配额满时仅本次会话生效 */ }
+  }
+  const secondary = 'var(--dsw-alias-label-secondary, #9a9a92)'
+  const barStyle: CSSProperties = {
+    flexShrink: 0, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap',
+    padding: '5px 12px', borderTop: `1px solid ${palette.revealBorder}`,
+    background: `color-mix(in srgb, ${palette.gold} 7%, transparent)`,
+    fontSize: 11, position: 'relative', zIndex: 1,
+  }
+  const smallBtn: CSSProperties = {
+    padding: '2px 8px', fontSize: 10, borderRadius: 6, cursor: 'pointer',
+    border: `1px solid ${palette.revealBorder}`, background: 'transparent', color: palette.ink,
+  }
+  if (opened) {
+    return (
+      <div style={barStyle}>
+        <span aria-hidden="true" style={{ color: palette.gold }}>☆</span>
+        <span style={{ flex: 1, minWidth: 120, color: palette.ink, lineHeight: 1.5 }}>
+          已尝试打开 GitHub，没弹出可手动访问：<span style={{ userSelect: 'text', color: palette.gold }}>{GITHUB_REPO_URL}</span>
+        </span>
+        <button type="button" onClick={() => { openGithubRepo() }} style={smallBtn}>再试一次</button>
+        <button type="button" onClick={() => setOpened(false)} style={smallBtn}>知道了</button>
+      </div>
+    )
+  }
+  const openGithub = (): void => {
+    openGithubRepo()
+    setOpened(true)
+    persist(snoozeStarPrompt(Date.now()))
+  }
+  return (
+    <div style={barStyle}>
+      <span aria-hidden="true" style={{ color: palette.gold }}>☆</span>
+      <span style={{ flex: 1, minWidth: 110, color: palette.ink, lineHeight: 1.5 }}>
+        觉得这个小插件还不错？去 GitHub 点个 Star 吧
+      </span>
+      <button type="button" onClick={openGithub} title={GITHUB_REPO_URL}
+        style={{ ...smallBtn, color: palette.gold, borderColor: palette.gold, fontWeight: 600 }}>
+        去点 Star ↗
+      </button>
+      <button type="button" onClick={() => persist(snoozeStarPrompt(Date.now()))} style={smallBtn}>以后再说</button>
+      <button type="button" aria-label="不再提示" title="不再提示"
+        onClick={() => persist(neverShowStarPrompt())}
+        style={{ border: 'none', background: 'transparent', color: secondary, cursor: 'pointer', fontSize: 12, lineHeight: 1, padding: '2px 4px' }}>×</button>
+    </div>
+  )
+}
+
 function AlmanacPanel(): ReactElement {
   const state = useSyncExternalStore(uiStore.subscribe, uiStore.getSnapshot)
   const snap = useSyncExternalStore(almanacStore.subscribe, almanacStore.getSnapshot)
@@ -3178,6 +3254,8 @@ function AlmanacPanel(): ReactElement {
   const calendarState = useSyncExternalStore(calendarStore.subscribe, calendarStore.getSnapshot)
   const myProfileState = useSyncExternalStore(myProfileStore.subscribe, myProfileStore.getSnapshot)
   const reminderBanner = useSyncExternalStore(reminderBannerStore.subscribe, reminderBannerStore.getSnapshot)
+  // 近期问卜记录（只用于「去 GitHub 点个 Star」提示条的使用次数门槛；不改变任何盘面逻辑）
+  const recentInquiries = useSyncExternalStore(recentInquiryStore.subscribe, recentInquiryStore.getSnapshot)
   const panelRef = useRef<HTMLDivElement | null>(null)
   // 窗口尺寸变化时锚定位置会变，强制重算一次
   const [, resizeTick] = useState(0)
@@ -3871,6 +3949,13 @@ function AlmanacPanel(): ReactElement {
         <div style={{ padding: '0 14px 10px', flexShrink: 0, overflowY: 'auto', maxHeight: '62%', position: 'relative', zIndex: 1 }}>
           <CheckInSection almanac={snap.data} palette={palette} />
         </div>
+      )}
+      {!minimized && (
+        <StarPromptBar
+          palette={palette}
+          checkinDays={totalCheckIns(checkinState)}
+          inquiries={recentInquiries.length}
+        />
       )}
       {!minimized && (
         <div style={gripStyle} onPointerDown={onGripPointerDown} onPointerMove={onGripPointerMove} onPointerUp={onGripPointerUp} />
@@ -4957,6 +5042,12 @@ function CheckinView({ palette, onBack, onOpenSummary, onOpenYear }: {
       <FutureLetterSection palette={palette} />
       <div style={{ marginTop: 6, fontSize: 9, color: secondary, lineHeight: 1.5 }}>
         打卡与运势只保存在本机，不上传；跨天自动重置「今日已打卡」。手账写入本机手账文件并与本页缓存同步，模型工具不会自动读取，只有你预览并确认后才会分享所选片段。
+        <button
+          type="button"
+          onClick={() => { openGithubRepo() }}
+          title={GITHUB_REPO_URL}
+          style={{ marginLeft: 4, padding: 0, border: 'none', background: 'none', cursor: 'pointer', fontSize: 9, color: palette.gold, textDecoration: 'underline' }}
+        >喜欢的话，去 GitHub 点个 ☆</button>
       </div>
     </div>
   )

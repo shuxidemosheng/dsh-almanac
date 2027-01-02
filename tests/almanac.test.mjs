@@ -4589,3 +4589,45 @@ test('心情场景古诗文（第 195 条）：8 个场景、出处与共读齐�
     assert.ok(!/一定会|必然|注定/.test(q.note), `共读含断言式措辞：${q.note}`)
   }
 })
+
+// —— 2027-01-02：GitHub Star 提示条（0.44.0 候选）——
+test('GitHub Star 提示条纯逻辑（第 196 条）：门槛、稍后静默 14 天、不再提示、非法存储值容错', async () => {
+  const {
+    GITHUB_REPO_URL, STAR_PROMPT_KEY, STAR_PROMPT_SNOOZE_MS, STAR_PROMPT_MIN_USES,
+    parseStarPromptState, serializeStarPromptState, snoozeStarPrompt, neverShowStarPrompt, shouldShowStarPrompt,
+  } = await import('../lib/star-prompt.js')
+  assert.equal(GITHUB_REPO_URL, 'https://github.com/shuxidemosheng/dsh-almanac')
+  assert.equal(STAR_PROMPT_KEY, 'dsh-almanac-star-prompt-v1')
+  assert.equal(STAR_PROMPT_SNOOZE_MS, 14 * 24 * 60 * 60 * 1000)
+  assert.equal(STAR_PROMPT_MIN_USES, 3)
+
+  const now = Date.UTC(2027, 0, 2, 12, 0, 0)
+  // 未达门槛不显示（打卡 1 天 + 问卜 1 条 = 2 < 3）
+  assert.equal(shouldShowStarPrompt(null, { now, checkinDays: 1, inquiries: 1 }), false)
+  // 打卡 2 + 问卜 1 = 3 → 显示
+  assert.equal(shouldShowStarPrompt(null, { now, checkinDays: 2, inquiries: 1 }), true)
+  // 问卜 3 条同样触发
+  assert.equal(shouldShowStarPrompt(null, { now, checkinDays: 0, inquiries: 3 }), true)
+
+  // 以后再说：14 天内不显示，到期后恢复
+  const snoozed = snoozeStarPrompt(now)
+  assert.equal(snoozed.status, 'snoozed')
+  assert.equal(shouldShowStarPrompt(snoozed, { now: now + 1000, checkinDays: 5, inquiries: 5 }), false)
+  assert.equal(shouldShowStarPrompt(snoozed, { now: now + STAR_PROMPT_SNOOZE_MS - 1, checkinDays: 5, inquiries: 5 }), false)
+  assert.equal(shouldShowStarPrompt(snoozed, { now: now + STAR_PROMPT_SNOOZE_MS, checkinDays: 5, inquiries: 5 }), true)
+
+  // 不再提示：永久不显示
+  assert.equal(shouldShowStarPrompt(neverShowStarPrompt(), { now: now + 10 * 365 * 86400000, checkinDays: 999, inquiries: 999 }), false)
+
+  // 序列化/反序列化往返
+  assert.deepEqual(parseStarPromptState(serializeStarPromptState(snoozed)), snoozed)
+  assert.deepEqual(parseStarPromptState(serializeStarPromptState(neverShowStarPrompt())), { status: 'never' })
+  // 非法/空值容错
+  for (const bad of [null, '', 'not json', '{}', '[]', '{"status":"snoozed"}', '{"status":"snoozed","until":"x"}', '{"status":"other"}']) {
+    assert.equal(parseStarPromptState(bad), null)
+  }
+  // 负数/小数使用次数按 0/向下取整处理
+  assert.equal(shouldShowStarPrompt(null, { now, checkinDays: -5, inquiries: 0 }), false)
+  assert.equal(shouldShowStarPrompt(null, { now, checkinDays: 2.9, inquiries: 0 }), false)
+  assert.equal(shouldShowStarPrompt(null, { now, checkinDays: 3.9, inquiries: 0 }), true)
+})
